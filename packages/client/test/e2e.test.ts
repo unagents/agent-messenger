@@ -86,6 +86,8 @@ describe("mcp stdio", () => {
       "set_protocol",
       "set_summary",
       "unset_protocol",
+      "unwatch_peer",
+      "watch_peer",
     ]);
 
     expect(await c.request("ping")).toEqual({});

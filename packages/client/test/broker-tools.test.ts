@@ -55,7 +55,7 @@ describe("get_broker / set_broker tools", () => {
   it("are listed, need no registration, and set_broker takes url (string) and persist (boolean)", () => {
     const d = toolDescriptors();
     const names = d.map((t) => t.name);
-    expect(names.slice(-2)).toEqual(["get_broker", "set_broker"]);
+    expect(names.slice(-4, -2)).toEqual(["get_broker", "set_broker"]);
     const set = d.find((t) => t.name === "set_broker")!;
     expect(set.inputSchema.properties.url!.type).toBe("string");
     expect(set.inputSchema.properties.persist!.type).toBe("boolean");

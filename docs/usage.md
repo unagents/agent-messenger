@@ -5,7 +5,7 @@
 | ツール | 内容 |
 |---|---|
 | `list_peers` | 接続中セッション一覧。`scope`: `all`(既定) / `host` / `directory` / `repo`。`protocol` / `version` を渡すと、その protocol（と version）を宣言中のセッションだけ返す（`scope` と併用可） |
-| `send_message` | `to`（名前または id）へ送信。ホストをまたいで届く。`delivery`: `pull`(既定) / `push`。`meta`: `{protocol, version}` で従う protocol を付ける（両方必須） |
+| `send_message` | `to`（名前または id）へ送信。ホストをまたいで届く。`delivery`: `pull`(既定) / `push`。`meta`: `{protocol, version}` で従う protocol を付ける（両方必須）。`await_reply: true`（既定 false）で、送信の成功後に同じ相手を `watch_peer` する（watch だけ失敗した時は、送信成功と watch 失敗の両方を返す） |
 | `send_ping` | `to` に生存通知を送る。`subject`（任意、1 行）に作業中のタスク名などを付けられる。受け側は 1 行の ping 通知を見るだけで、読む・返信する必要は無い |
 | `set_name` | このセッションに名前を付ける（他 peer が名前で宛先指定できる） |
 | `set_summary` | 作業内容の 1〜2 文（list_peers に表示） |
@@ -15,6 +15,8 @@
 | `get_protocol` | broker が持つ protocol の定義（`protocol.json` と `PROTOCOL.md`）を表示する。`version` 省略で最新 |
 | `get_broker` | 今繋いでいる broker（url・id・版・mesh）、その決まり方（`env` / `saved` / `discovery` / `fallback` / `set_broker`）、保存済みの broker、いま発見で見える broker を表示する |
 | `set_broker` | このセッションの接続先を `url` の broker に切り替える（名前・summary・protocol 宣言は引き継ぐ）。`url` 省略で固定を外して再解決。`persist: true` で次回以降も使う設定として保存する |
+| `watch_peer` | `to`（名前または id）からの返答を待っていると broker に登録する。相手が落ちる（heartbeat が途絶える / 登録を解除する）と、1 行の peer down 通知 `[agent-messenger] peer down（from <name>@<host>）: <理由>` が届く（読む本文・返信は不要、`check_messages` でも読める）。相手から通常の message（ping を除く）が届く・`unwatch_peer`・自分が落ちる、のどれかで登録は消える。`/watch` を持たない古い broker では error を返す |
+| `unwatch_peer` | `to` の待受の登録を外す（知らせは出ない） |
 
 ## CLI
 

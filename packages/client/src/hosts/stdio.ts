@@ -1,6 +1,7 @@
 import type { ClientConfig } from "../config.js";
 import type { InboundMessage, Notifier } from "../inbox.js";
 import { createStdioServer } from "../mcp.js";
+import { peerDownNotice } from "../peer-watch.js";
 import type { Logger } from "../resolve.js";
 import { postToSession } from "../session.js";
 import type { ToolRegistry, ToolResult } from "../tools/types.js";
@@ -101,6 +102,31 @@ export function createStdioHost(opts: { cfg: ClientConfig; log: Logger; onClose:
         log(`Channel ping notice OK from ${who}`);
       } catch (e) {
         log(`Channel ping notice FAILED from ${entry.from_id}: ${errorMessage(e)}`);
+      }
+    },
+
+    /**
+     * mode=peer_down: a watched peer went away (broker peer watch). One-line notice (session socket →
+     * channel); nothing to read or reply to.
+     */
+    async peerDown(entry: InboundMessage): Promise<void> {
+      const who = senderLabel(entry);
+      const notice = peerDownNotice(who, entry.text);
+      const useSocket = cfg.delivery === "socket" || (cfg.delivery === "auto" && cfg.sessionSocket);
+      if (useSocket) {
+        try {
+          await postToSession(cfg.sessionSocket, cfg.sessionToken, notice);
+          log(`Session socket peer_down notice OK from ${who}`);
+          return;
+        } catch (e) {
+          log(`Session socket peer_down notice FAILED from ${entry.from_id}: ${errorMessage(e)} — trying channel`);
+        }
+      }
+      try {
+        await mcp.notification("notifications/claude/channel", { content: notice, meta: channelMeta(entry) });
+        log(`Channel peer_down notice OK from ${who}`);
+      } catch (e) {
+        log(`Channel peer_down notice FAILED from ${entry.from_id}: ${errorMessage(e)}`);
       }
     },
 
