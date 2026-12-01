@@ -287,10 +287,12 @@ describe("createMessengerClient", () => {
       expect(dlogs.filter((m) => m.startsWith("Registered as peer"))).toHaveLength(1);
       proxy.arm();
       proxy.state.hold = true;
-      // the broker forgets the peer: the next heartbeat is rejected and starts a re-resolution that parks on GET /health
+      // the broker forgets the peer: whichever notices first (/events answering unknown peer on the reconnect, or the
+      // rejected heartbeat) starts a re-resolution that parks on GET /health
       await raw("/unregister", { id: d.peer.id });
+      // the stream's own reconnect also asks GET /health, so wait for the re-resolution itself, then for its parked call
+      expect(await until(() => dlogs.some((m) => /Re-resolving broker \((events: unknown peer|heartbeat rejected)\)/.test(m)), 5000)).toBe(true);
       expect(await until(() => proxy.state.held > 0, 5000)).toBe(true);
-      expect(dlogs.some((m) => m.includes("Re-resolving broker (heartbeat rejected)"))).toBe(true);
       const closing = d.close();
       proxy.state.hold = false;
       proxy.state.release();
