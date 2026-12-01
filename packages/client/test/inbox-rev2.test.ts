@@ -6,6 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { createInbox } from "../src/inbox.js";
+import { createChannelGate, type ChannelEvent } from "../src/hosts/stdio.js";
 
 interface Row {
   id: number;
@@ -122,6 +123,42 @@ describe("rev2 1: dispatch overlap", () => {
     inbox.stop();
     await sleep(1400);
     expect(got).toEqual(["a"]);
+  });
+});
+
+describe("rev2 2: order right after the channel confirm", () => {
+  it("a push fetched while the confirm flushes comes after the held ones, and the old push is not counted unread", async () => {
+    const sent: ChannelEvent[] = [];
+    const gate = createChannelGate({
+      send: async (ev) => {
+        await sleep(15);
+        sent.push(ev);
+      },
+      log: () => {},
+      onGiveUp: () => {},
+      newToken: () => "t1",
+    });
+    const broker = fakeBroker();
+    const inbox = createInbox({
+      broker: broker as never,
+      peer: { id: "p-me", cwd: "/", gitRoot: null } as never,
+      log: () => {},
+      notifier: gate.notifier,
+    });
+    await gate.start();
+    broker.add("tick", "ping");
+    broker.add("old", "push");
+    await inbox.poll(true);
+    const ok = async () => ({ content: [{ type: "text" as const, text: "real" }] });
+    const confirming = gate.call("confirm_channel", { token: "t1" }, ok);
+    await sleep(5);
+    broker.add("new", "push");
+    const polling = inbox.poll(true);
+    await confirming;
+    await polling;
+    const kinds = sent.filter((e) => e.meta.kind !== "confirm").map((e) => (e.meta.kind === "message" ? e.content : e.meta.kind));
+    expect(kinds).toEqual(["ping", "old", "new"]);
+    inbox.stop();
   });
 });
 

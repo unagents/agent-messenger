@@ -121,7 +121,7 @@ export function createChannelGate(opts: ChannelGateOptions) {
   let unconfirmedCalls = 0;
   let held: ChannelEvent[] = [];
   /** the inbox's redelivery (push + ack, unread + notified ids), run on confirm */
-  let redeliver: (() => Promise<void>) | null = null;
+  let redeliver: ((first?: () => Promise<void>) => Promise<void>) | null = null;
   let streamError: StreamError | null = null;
 
   async function sendConfirm() {
@@ -177,19 +177,31 @@ export function createChannelGate(opts: ChannelGateOptions) {
     if (held.length > HELD_LIMIT) held.shift();
   }
 
-  async function flush() {
+  /** Mark confirmed and send the held ping / peer_down notices. */
+  async function confirmAndSendHeld() {
+    confirmed = true;
+    opts.log("Channel confirmed");
     const evs = held;
     held = [];
-    for (const ev of evs) await sendLogged(ev);
-    // push / unread refused before confirm stayed in the inbox (not acked, not notified): the inbox delivers them now
-    // like any later push, so they are acked and recorded (review 1, 3)
-    if (redeliver) {
-      try {
-        await redeliver();
-      } catch (e) {
-        opts.log(`Channel redeliver FAILED: ${e instanceof Error ? e.message : String(e)}`);
-      }
+    for (let i = 0; i < evs.length; i++) await sendLogged(evs[i]);
+  }
+
+  /**
+   * push / unread refused before confirm stayed in the inbox (not acked, not notified): the inbox delivers them
+   * like any later push, so they are acked and recorded (review 1, 3). The confirm, the held notices and that
+   * redelivery run in the inbox's serialized section, so a fetch waits for them (review 2 #2: order).
+   */
+  async function confirmAndFlush() {
+    if (!redeliver) {
+      await confirmAndSendHeld();
+      return;
     }
+    try {
+      await redeliver(confirmAndSendHeld);
+    } catch (e) {
+      opts.log(`Channel redeliver FAILED: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    if (!confirmed) await confirmAndSendHeld();
   }
 
   return {
@@ -210,9 +222,7 @@ export function createChannelGate(opts: ChannelGateOptions) {
         if (confirmed) return text(JSON.stringify({ ok: true, already: true }));
         const t = typeof args.token === "string" ? args.token : "";
         if (!tokens.has(t)) return text(TOKEN_MISMATCH_TEXT, true);
-        confirmed = true;
-        opts.log("Channel confirmed");
-        await flush();
+        await confirmAndFlush();
         return text(JSON.stringify({ ok: true, already: false }));
       }
       if (!confirmed) {

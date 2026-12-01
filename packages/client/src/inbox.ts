@@ -37,7 +37,7 @@ export interface Notifier {
    * The inbox hands over its redelivery: the notifier calls it when it can deliver again (stdio: the channel confirm),
    * so a push / unread it refused before is delivered and recorded through the inbox (ack, notified ids).
    */
-  bindRedeliver?(redeliver: () => Promise<void>): void;
+  bindRedeliver?(redeliver: (first?: () => Promise<void>) => Promise<void>): void;
 }
 
 export type MessageHandler = (m: InboundMessage) => void | Promise<void>;
@@ -327,9 +327,14 @@ export function createInbox(opts: {
     if (handlers.length === 0 && push) await notifyUnread();
   }
 
-  /** After the notifier could not deliver (stdio: before the channel confirm): push the held push messages, then the unread notice. */
-  function redeliver(): Promise<void> {
+  /**
+   * After the notifier could not deliver (stdio: before the channel confirm): push the held push messages, then the
+   * unread notice. `first` (stdio: mark confirmed, send the held notices) runs at the start of the same serialized
+   * section, so a fetch cannot slip in between (review 2 #2).
+   */
+  function redeliver(first?: () => Promise<void>): Promise<void> {
     return exclusive(async () => {
+      if (first) await first();
       if (stopped || !notifier || handlers.length > 0) return;
       for (const entry of localBuffer.slice()) {
         if (stopped) return;
