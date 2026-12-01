@@ -34,7 +34,7 @@ import { VERSION } from "./version.js";
 
 /**
  * Library API: connect one peer to the broker (resolution, heartbeat, re-resolution) and
- * talk to other peers. No stdio, no process.exit, no session socket (those belong to the
+ * talk to other peers. No stdio, no process.exit, no channel notification (those belong to the
  * stdio host in `client.ts` / `hosts/stdio.ts`). Creating a client does no I/O.
  */
 

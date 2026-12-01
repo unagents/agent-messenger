@@ -7,7 +7,7 @@ import type { Logger } from "./resolve.js";
 /**
  * agent-messenger client (stdio MCP server, one per Claude Code session).
  * Registers with the broker, exposes tools, delivers inbound messages to the
- * session (inbox socket → channel notification → local buffer for check_messages).
+ * session (channel notification, after the channel is confirmed; check_messages reads the local buffer).
  *
  * The peer logic lives in `messenger.ts` (library API), the tools in `tools/`, the stdio
  * transport and notifications in `hosts/stdio.ts`. This file wires them together and

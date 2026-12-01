@@ -20,7 +20,7 @@ export interface InboundMessage extends Message {
   protocol_warning?: string;
 }
 
-/** The host's way to reach the conversation (stdio: session socket, then channel notification). */
+/** The host's way to reach the conversation (stdio: channel notification). */
 export interface Notifier {
   /**
    * Pull unread notice. `latest` = last buffered message, `count` = buffer size. Resolves true when delivered.
