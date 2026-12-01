@@ -16,26 +16,17 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { InboundMessage } from "../src/inbox.js";
 import { createMessengerClient } from "../src/messenger.js";
 import type { MessengerClient } from "../src/messenger.js";
-import { baseEnv, sleep, startBroker } from "./helpers.js";
+import { baseEnv, sleep, startBrokerPort, listenFree } from "./helpers.js";
 
 const TOKEN = "lib-test-token";
-const PORTS = [17944, 17945, 17946, 17947, 17948, 17949];
-
-function canListen(port: number): Promise<boolean> {
-  return new Promise((resolve) => {
-    const s = createServer();
-    s.once("error", () => resolve(false));
-    s.listen(port, "127.0.0.1", () => s.close(() => resolve(true)));
-  });
-}
-
+/** A port nothing listens on (for the unreachable-broker case): the OS picks it, then it is released. */
 async function freePorts(n: number): Promise<number[]> {
   const out: number[] = [];
-  for (const p of PORTS) {
-    if (out.length === n) break;
-    if (await canListen(p)) out.push(p);
+  for (let i = 0; i < n; i++) {
+    const s = createServer();
+    out.push(await listenFree(s));
+    await new Promise((r) => s.close(r));
   }
-  if (out.length < n) throw new Error("no free port in 17944-17949");
   return out;
 }
 
@@ -80,7 +71,7 @@ function healthHoldingProxy(listenPort: number, targetPort: number) {
   return {
     state,
     arm,
-    listen: () => new Promise<void>((r) => server.listen(listenPort, "127.0.0.1", () => r())),
+    listen: () => listenFree(server, listenPort),
     stop: () => {
       for (const k of sockets) k.destroy();
       return new Promise<void>((r) => server.close(() => r()));
@@ -91,7 +82,6 @@ function healthHoldingProxy(listenPort: number, targetPort: number) {
 let dir: string;
 let port: number;
 let spare: number;
-let proxyPort: number;
 let broker: ChildProcess;
 let origHome: string | undefined;
 let fakeB: string;
@@ -127,17 +117,17 @@ beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "am-lib-"));
   origHome = process.env.HOME;
   process.env.HOME = dir;
-  [port, spare, proxyPort] = await freePorts(3);
-  broker = await startBroker({
+  [spare] = await freePorts(1);
+  ({ proc: broker, port } = await startBrokerPort({
     ...baseEnv(),
     HOME: dir,
-    AGENT_MESSENGER_PORT: String(port),
+    AGENT_MESSENGER_PORT: "0",
     AGENT_MESSENGER_BIND: "127.0.0.1",
     AGENT_MESSENGER_TOKEN: TOKEN,
     AGENT_MESSENGER_STATE: join(dir, "broker.json"),
     AGENT_MESSENGER_DISCOVERY: "off",
     AGENT_MESSENGER_CONFIG: join(dir, "no-config.json"),
-  });
+  }));
   const reg = await raw<{ id: string }>("/register", {
     pid: 99999,
     hostname: "fake-host",
@@ -277,8 +267,8 @@ describe("createMessengerClient", () => {
   });
 
   it("close() during a re-resolution: the re-resolution does not register after close", async () => {
-    const proxy = healthHoldingProxy(proxyPort, port);
-    await proxy.listen();
+    const proxy = healthHoldingProxy(0, port);
+    const proxyPort = await proxy.listen();
     const dlogs: string[] = [];
     const env = { ...libEnv(proxyPort, "lib-d"), AGENT_MESSENGER_HEARTBEAT_MS: "300" };
     const d = createMessengerClient({ env, log: (m) => dlogs.push(m) });

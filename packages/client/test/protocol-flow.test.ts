@@ -20,7 +20,7 @@ import { protocolHash } from "../src/hash.js";
 import type { InboundMessage } from "../src/inbox.js";
 import { createMessengerClient } from "../src/messenger.js";
 import type { MessengerClient } from "../src/messenger.js";
-import { baseEnv, sleep, startBroker, startClientProcess } from "./helpers.js";
+import { baseEnv, sleep, listenFree, startBroker, startBrokerPort, startClientProcess } from "./helpers.js";
 
 const TOKEN = "proto-flow-token";
 
@@ -121,8 +121,8 @@ beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "am-pflow-"));
   origHome = process.env.HOME;
   process.env.HOME = dir;
-  port = await freePort();
-  broker = await startBroker(brokerEnv(port, join(dir, "broker.json")));
+  port = 0;
+  ({ proc: broker, port } = await startBrokerPort(brokerEnv(0, join(dir, "broker.json"))));
 });
 
 afterAll(async () => {
@@ -253,9 +253,10 @@ describe("library API as a caller", () => {
 
 describe("library API as a server: re-sending definitions", () => {
   it("heartbeat resend: a restarted broker that lost the bodies gets them back", async () => {
-    const p = await freePort();
+    let p = 0;
     const state = join(dir, "resend-broker.json");
-    let b = await startBroker(brokerEnv(p, state));
+    let b: ChildProcess;
+    ({ proc: b, port: p } = await startBrokerPort(brokerEnv(0, state)));
     const logs: string[] = [];
     const c = createMessengerClient({ env: envFor(p, "resend-srv", { AGENT_MESSENGER_HEARTBEAT_MS: "300" }), log: (m) => logs.push(m) });
     try {
@@ -269,7 +270,7 @@ describe("library API as a server: re-sending definitions", () => {
       expect(Array.isArray(saved.protocols)).toBe(true);
       delete saved.protocols;
       writeFileSync(state, JSON.stringify(saved));
-      b = await startBroker(brokerEnv(p, state));
+      b = (await startBrokerPort(brokerEnv(p, state))).proc;
       expect(await until(async () => (await raw("/get-protocol", { name: "resend-proto" }, p)).ok === true, 8000)).toBe(true);
       expect(logs.some((m) => m === "Protocol resend-proto@1.0.0 re-sent to the broker")).toBe(true);
       expect((await raw("/get-protocol", { name: "resend-proto" }, p)).protocol.hash).toBe(info.hash);
@@ -280,8 +281,9 @@ describe("library API as a server: re-sending definitions", () => {
   });
 
   it("re-register: a broker that forgot the peer gets the declaration and the body again", async () => {
-    const p = await freePort();
-    let b = await startBroker(brokerEnv(p, join(dir, "rereg-broker-1.json")));
+    let p = 0;
+    let b: ChildProcess;
+    ({ proc: b, port: p } = await startBrokerPort(brokerEnv(0, join(dir, "rereg-broker-1.json"))));
     const logs: string[] = [];
     const c = createMessengerClient({ env: envFor(p, "rereg-srv", { AGENT_MESSENGER_HEARTBEAT_MS: "300" }), log: (m) => logs.push(m) });
     try {
@@ -290,7 +292,7 @@ describe("library API as a server: re-sending definitions", () => {
       const oldId = c.peer.id;
       // a new broker with an empty state on the same port
       await stop(b);
-      b = await startBroker(brokerEnv(p, join(dir, "rereg-broker-2.json")));
+      b = (await startBrokerPort(brokerEnv(p, join(dir, "rereg-broker-2.json")))).proc;
       expect(await until(async () => (await raw("/get-protocol", { name: "rereg-proto" }, p)).ok === true, 10000)).toBe(true);
       expect(c.peer.id).not.toBe(oldId);
       const peers = await raw<{ name: string; protocols?: { name: string; hash: string }[] }[]>("/list-peers", { scope: "all", cwd: "/", git_root: null, protocol: "rereg-proto" }, p);
@@ -304,8 +306,8 @@ describe("library API as a server: re-sending definitions", () => {
   });
 
   it("set_protocol that meets 'unknown peer' re-registers, re-sends what was declared, and then succeeds", async () => {
-    const p = await freePort();
-    const b = await startBroker(brokerEnv(p, join(dir, "unk-broker.json")));
+    // OS-picked port
+    const { proc: b, port: p } = await startBrokerPort(brokerEnv(0, join(dir, "unk-broker.json")));
     // no heartbeat within the test: only the explicit re-send after register can bring the first definition back
     const c = createMessengerClient({ env: envFor(p, "unk-srv", { AGENT_MESSENGER_HEARTBEAT_MS: "60000" }), log: () => {} });
     try {
@@ -332,7 +334,7 @@ describe("a 0.9 broker (no protocol routes)", () => {
   const seen: { path: string; body: any }[] = [];
 
   beforeAll(async () => {
-    p = await freePort();
+    p = 0;
     server = createHttpServer((req, res) => {
       const chunks: Buffer[] = [];
       req.on("data", (d: Buffer) => chunks.push(d));
@@ -363,7 +365,7 @@ describe("a 0.9 broker (no protocol routes)", () => {
         }
       });
     });
-    await new Promise<void>((r) => server.listen(p, "127.0.0.1", () => r()));
+    p = await listenFree(server);
   });
 
   afterAll(async () => {

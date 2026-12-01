@@ -1,39 +1,19 @@
 /**
  * channel-push end to end: library clients (child processes, test/fixtures/push-peer.mjs) against the real
- * broker. Isolation like library.test.ts: 127.0.0.1, ports from 17960-17969, discovery off, temp state dir.
+ * broker. Isolation like library.test.ts: 127.0.0.1, OS-picked ports (port 0), discovery off, temp state dir.
  */
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
-import { createServer as createNetServer } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { baseEnv, sleep, startBroker } from "./helpers.js";
+import { baseEnv, listenFree, sleep, startBrokerPort } from "./helpers.js";
 
 const TOKEN = "push-test-token";
-const PORTS = [17960, 17961, 17962, 17963, 17964, 17965, 17966, 17967, 17968, 17969];
 const FIXTURE = fileURLToPath(new URL("./fixtures/push-peer.mjs", import.meta.url));
 const WORK = fileURLToPath(new URL("../.test-work/", import.meta.url));
-
-function canListen(port: number): Promise<boolean> {
-  return new Promise((resolve) => {
-    const s = createNetServer();
-    s.once("error", () => resolve(false));
-    s.listen(port, "127.0.0.1", () => s.close(() => resolve(true)));
-  });
-}
-
-async function freePorts(n: number): Promise<number[]> {
-  const out: number[] = [];
-  for (const p of PORTS) {
-    if (out.length === n) break;
-    if (await canListen(p)) out.push(p);
-  }
-  if (out.length < n) throw new Error("no free port in 17960-17969");
-  return out;
-}
 
 /** Measured latencies: appended to `$CHANNEL_PUSH_METRICS` when set (the test log is quiet otherwise). */
 function metric(s: string) {
@@ -94,7 +74,7 @@ async function post(port: number, path: string, body: unknown) {
 
 let dir = "";
 let port = 0;
-let fakePort = 0;
+
 let broker: ChildProcess | null = null;
 const peers: Peer[] = [];
 
@@ -140,10 +120,10 @@ async function stopBroker() {
 }
 
 beforeAll(async () => {
-  [port, fakePort] = await freePorts(2);
+  port = 0;
   mkdirSync(WORK, { recursive: true });
   dir = mkdtempSync(join(WORK, "push-"));
-  broker = await startBroker(brokerEnv());
+  ({ proc: broker, port } = await startBrokerPort(brokerEnv()));
 }, 15_000);
 
 afterAll(async () => {
@@ -161,7 +141,15 @@ describe("channel-push end to end (real broker)", () => {
     await b.wait((l) => l.type === "state" && l.state === "streaming");
     const t0 = Date.now();
     a.send("cp-b", "hello-a");
-    const got = await b.wait((l) => l.type === "msg" && l.text === "hello-a", 5000);
+    let got: Line;
+    try {
+      got = await b.wait((l) => l.type === "msg" && l.text === "hello-a", 5000);
+    } catch (e) {
+      const listed = await post(port, "/list-peers", { scope: "all", cwd: "/" });
+      const bufs = [];
+      for (const l of listed as Array<{ id: string }>) bufs.push([l.id, await post(port, "/get-buffered-messages", { id: l.id })]);
+      throw new Error(`DIAG a=${JSON.stringify(a.lines)} peers=${JSON.stringify(listed)} bufs=${JSON.stringify(bufs)} ${String(e).slice(0, 2000)}`);
+    }
     const ms = got.t - t0;
     metric(`a: delivered in ${ms} ms`);
     expect(ms).toBeLessThan(1000);
@@ -215,12 +203,22 @@ describe("channel-push end to end (real broker)", () => {
     await c.wait((l) => l.type === "state" && l.state === "streaming");
     await stopBroker();
     await c.wait((l) => l.type === "state" && l.state === "backoff", 5000);
-    broker = await startBroker(brokerEnv());
+    // counted before the start: the client may be streaming again before startBroker() returns
     const reopened = c.lines.length;
+    broker = (await startBrokerPort(brokerEnv())).proc;
     await c.wait((l) => l.type === "state" && l.state === "streaming" && c.lines.indexOf(l) >= reopened, 15_000);
     await sleep(300);
+    const aFrom = a.lines.length;
     a.send("cp-c", "after-restart");
-    await c.wait((l) => l.type === "msg" && l.text === "after-restart", 15_000);
+    try {
+      await c.wait((l) => l.type === "msg" && l.text === "after-restart", 15_000);
+    } catch (e) {
+      const listed = await post(port, "/list-peers", { scope: "all", cwd: "/" });
+      const cIds = c.lines.filter((l) => l.type === "ready").map((l) => l.id);
+      const bufs = [];
+      for (const l of listed as Array<{ id: string }>) bufs.push([l.id, await post(port, "/get-buffered-messages", { id: l.id })]);
+      throw new Error(`DIAG a=${JSON.stringify(a.lines.slice(aFrom))} c=${JSON.stringify(c.lines)} cIds=${JSON.stringify(cIds)} peers=${JSON.stringify(listed)} bufs=${JSON.stringify(bufs)} ${String(e).slice(0, 50)}`);
+    }
   }, 40_000);
 
   it("e: an old client (no /events, /poll-messages only) still works", async () => {
@@ -264,7 +262,7 @@ describe("channel-push end to end (real broker)", () => {
       }
       res.end(JSON.stringify({ ok: true, messages: [] }));
     });
-    await new Promise<void>((r) => fake.listen(fakePort, "127.0.0.1", () => r()));
+    const fakePort = await listenFree(fake);
     try {
       const o = peer("cp-old-broker", fakePort);
       const st = await o.wait((l) => l.type === "state" && l.state === "old_broker", 10_000);
