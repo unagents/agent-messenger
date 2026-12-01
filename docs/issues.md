@@ -3,14 +3,16 @@
 ## 1. 全セッションが stdio で MCP サーバーを起動する必要がある（緩和済み、未解決）
 
 - Claude Code の MCP は stdio 方式だとセッションごとに `agent-messenger mcp` プロセスが 1 つ立つ。`npx` 経由だと起動のたびに Gitea へ問い合わせが走る。
-- **緩和（2026-09-25）**: 受信配信に Claude Code 標準の session inbox socket（`CLAUDE_CODE_MESSAGING_SOCKET`、MCP 子プロセスへ継承される事を実測）を使うようにした。これにより `--dangerously-load-development-channels` フラグ無しでも受信メッセージが会話に届く（own-child message、docs: cross-session-messaging）。フェイクソケットでの自動テストは通過。**実セッションでの到達確認は未実施**（分類器により cap からの自己投入・`claude -p` 起動が拒否されたため、ユーザー側で確認が要る）。
+- 次の版から、受信配信は channel だけになった（session inbox socket による緩和は廃止）。起動は `--dangerously-load-development-channels` の指定つきが必須で、起動のたびに全画面の警告に答える必要が在る（[channel.md](channel.md)）。
 - 残る課題:
-  - セッションごとのプロセスそのものは残る。broker 側に Streamable HTTP の MCP エンドポイントを持たせ `claude mcp add --transport http` で登録すれば無くせるが、その場合 session socket の env が MCP 側に渡らないため、受信配信の手段が無くなる。stdio のままが妥当。
-  - 受信側が `bypassPermissions` のセッションでは、own-child 検証に失敗した socket 投入が承認待ち（hold）になる（docs の inbound 規則）。`crossSessionInbound: accept` を設定すれば回避できる。
+  - セッションごとのプロセスそのものは残る。channel は stdio transport が必須なので、broker 側の Streamable HTTP の MCP エンドポイントには移せない。stdio のままが妥当。
+  - `claude -p`・Agent SDK では channel が登録されないので messenger を使えない。送る内容は出力で返し、起動した側が送る。
+  - agent-messenger は channel の allowlist に載っていないので、開発用の指定（と毎回の警告）が要る。
 
 ## 2. 認証トークン未設定
 
 - 現在の broker（192.168.1.202:7901）はトークン無しで LAN 内公開。`AGENT_MESSENGER_TOKEN` を broker と全クライアントに配布して有効化する手順が未整備。
+- 送信者の確認は無い。同じ network から broker に届く誰でも、channel を通して会話に文を入れられる（[channel.md](channel.md) 8 節）。
 
 ## 3. セッション名の自動付与
 

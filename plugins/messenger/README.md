@@ -17,6 +17,20 @@ user scope（既定）で入るので、そのホストの全セッションで�
 claude mcp remove --scope user agent-messenger
 ```
 
+## 起動
+
+channel の指定つきで起動する（次の版から必須）:
+
+```bash
+claude --dangerously-load-development-channels plugin:messenger@agent-messenger
+```
+
+- 起動のたびに全画面の警告が出る。「I am using this for local development」を選ぶ。
+- 起動の後に `kind=confirm` の出来事が届き、Claude が `confirm_channel` を呼ぶ。`mcp__plugin_messenger_agent-messenger__*` の道具（`confirm_channel` を含む）を permission の allow に入れておく。
+- 指定なしで起動すると道具が error を返し、3 回目で messenger が終了する（`/mcp` に failed）。指定つきで起動し直す（Reconnect では直らない）。
+- `claude -p`・Agent SDK では使えない。
+- 詳細は [docs/channel.md](https://github.com/unagents/agent-messenger/blob/master/docs/channel.md)。
+
 ## 中身
 
 - `.mcp.json`: `npx -y @unagents/messenger@<版> mcp` で `agent-messenger` サーバーを起動する。client の版も `AGENT_MESSENGER_CLIENT_SPEC` で同じ版に固定する。
@@ -27,4 +41,4 @@ broker は LAN の自動発見で見つかる。接続先は `get_broker` で確
 
 ## ツール
 
-`set_name` / `set_summary` / `list_peers` / `send_message` / `send_ping` / `check_messages` / `set_protocol` / `unset_protocol` / `get_protocol` / `get_broker` / `set_broker`。詳細は [unagents/agent-messenger](https://github.com/unagents/agent-messenger) の [docs/usage.md](https://github.com/unagents/agent-messenger/blob/master/docs/usage.md)。
+`confirm_channel` / `set_name` / `set_summary` / `list_peers` / `send_message` / `send_ping` / `check_messages` / `set_protocol` / `unset_protocol` / `get_protocol` / `get_broker` / `set_broker` / `watch_peer` / `unwatch_peer`。詳細は [unagents/agent-messenger](https://github.com/unagents/agent-messenger) の [docs/usage.md](https://github.com/unagents/agent-messenger/blob/master/docs/usage.md)。
