@@ -395,6 +395,8 @@ describe("received messages: Protocol line and mismatch marks", () => {
           return { messages: [{ ...msg(1, { protocol: "demo-proto", version: "1.0.0" }), mode: "push" }, msg(2, { protocol: "demo-proto", version: "1.0.0" }, "peer-2")] };
         }
         if (path === "/list-peers") return [];
+        // channel-push: poll also takes delivered-but-unacknowledged messages (none here)
+        if (path === "/get-buffered-messages") return { messages: [] };
         return { ok: true };
       },
     };
