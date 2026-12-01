@@ -4,6 +4,7 @@
  * stopped by closing the client.
  */
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createServer as createHttpServer, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -12,6 +13,7 @@ import { loadConfig } from "../src/config.js";
 import { createMessengerClient } from "../src/messenger.js";
 import type { MessengerClient } from "../src/messenger.js";
 import { readSavedBroker } from "../src/saved-broker.js";
+import { listenFree } from "./helpers.js";
 
 interface Stored {
   id: string;
@@ -101,9 +103,11 @@ function netClient(brokers: FakeBroker[]): BrokerClient {
 
 const dirs: string[] = [];
 const clients: MessengerClient[] = [];
+const stops: (() => Promise<void>)[] = [];
 afterEach(async () => {
   while (clients.length) await clients.pop()!.close();
   while (dirs.length) rmSync(dirs.pop()!, { recursive: true, force: true });
+  while (stops.length) await stops.pop()!();
 });
 
 const A = () => new FakeBroker("http://10.0.0.1:7901", "A", true);
@@ -251,7 +255,7 @@ describe("setBroker", () => {
     const [a, b] = [A(), B()];
     const dir = mkdtempSync(join(tmpdir(), "am-setbroker-"));
     dirs.push(dir);
-    const cfg = loadConfig({ AGENT_MESSENGER_DISCOVERY: "off", AGENT_MESSENGER_HOST: "10.0.0.1", AGENT_MESSENGER_CONFIG: join(dir, "c.json"), AGENT_MESSENGER_CLIENT_STATE: join(dir, "s.json") });
+    const cfg = loadConfig({ AGENT_MESSENGER_DISCOVERY: "off", AGENT_MESSENGER_HOST: "127.0.0.1", AGENT_MESSENGER_PORT: new URL(a.url).port, AGENT_MESSENGER_CONFIG: join(dir, "c.json"), AGENT_MESSENGER_CLIENT_STATE: join(dir, "s.json") });
     const client = createMessengerClient({ config: cfg, log: () => {}, name: "alice", brokerClient: netClient([a, b]) });
     clients.push(client);
     await client.setBroker(b.url);
@@ -279,13 +283,60 @@ describe("pin and failure", () => {
   }, 15000);
 });
 
+/**
+ * A FakeBroker with a real `/events` (like the real broker: hello, then a `message` event for every
+ * message not yet delivered, and one for every message queued while connected). Listens on port 0.
+ */
+async function withEvents(id: string): Promise<{ fb: FakeBroker; stop: () => Promise<void> }> {
+  const streams = new Map<string, Set<ServerResponse>>();
+  const line = (m: { id: number }) => `{"type":"message","message_id":${m.id},"mode":"pull","from_id":"other","from_name":"other"}\n`;
+  const server = createHttpServer((req, res) => {
+    const u = new URL(req.url ?? "/", "http://x");
+    if (u.pathname !== "/events") {
+      res.statusCode = 404;
+      res.end("{}");
+      return;
+    }
+    const peer = u.searchParams.get("id") ?? "";
+    res.writeHead(200, { "content-type": "application/x-ndjson" });
+    res.write(`{"type":"hello","broker_id":"${id}","version":"0","server_time":"2026-12-01T00:00:00Z","keepalive_ms":15000}\n`);
+    for (const m of fb.messages) if (m.to === peer && !m.delivered && !m.acked) res.write(line(m));
+    if (!streams.has(peer)) streams.set(peer, new Set());
+    streams.get(peer)!.add(res);
+    res.on("close", () => streams.get(peer)?.delete(res));
+  });
+  const port = await listenFree(server);
+  const fb = new FakeBroker(`http://127.0.0.1:${port}`, id, true);
+  const health = fb.health.bind(fb);
+  fb.health = () => {
+    const h = health();
+    return h ? ({ ...h, features: ["events"] } as ReturnType<typeof health>) : null;
+  };
+  const queue = fb.queue.bind(fb);
+  fb.queue = (to: string, text: string) => {
+    const n = queue(to, text);
+    for (const r of streams.get(to) ?? []) r.write(line({ id: n }));
+    return n;
+  };
+  return {
+    fb,
+    stop: async () => {
+      server.closeAllConnections();
+      await new Promise((r) => server.close(r));
+    },
+  };
+}
+
 describe("unread notices after a switch", () => {
   it("a carried message and a new message with the same numeric id both get a notice", async () => {
-    const [a, b] = [A(), B()];
+    const ea = await withEvents("A");
+    const eb = await withEvents("B");
+    stops.push(ea.stop, eb.stop);
+    const [a, b] = [ea.fb, eb.fb];
     const notices: { latest: string; count: number }[] = [];
     const dir = mkdtempSync(join(tmpdir(), "am-setbroker-"));
     dirs.push(dir);
-    const cfg = loadConfig({ AGENT_MESSENGER_DISCOVERY: "off", AGENT_MESSENGER_HOST: "10.0.0.1", AGENT_MESSENGER_CONFIG: join(dir, "c.json"), AGENT_MESSENGER_CLIENT_STATE: join(dir, "s.json") });
+    const cfg = loadConfig({ AGENT_MESSENGER_DISCOVERY: "off", AGENT_MESSENGER_HOST: "127.0.0.1", AGENT_MESSENGER_PORT: new URL(a.url).port, AGENT_MESSENGER_CONFIG: join(dir, "c.json"), AGENT_MESSENGER_CLIENT_STATE: join(dir, "s.json") });
     const notifier = {
       unread: async (latest: { text: string }, count: number) => (notices.push({ latest: latest.text, count }), true),
       ping: async () => {},
