@@ -155,6 +155,9 @@ export function createInbox(opts: {
     for (const msg of [...result.messages, ...fresh]) {
       if (stopped) return;
       const sender = await lookupSender(msg.from_id);
+      // a concurrent poll (a `message` event while check_messages runs) may have taken it meanwhile
+      if (stopped) return;
+      if (localBuffer.some((b) => b.id === msg.id)) continue;
       const entry: InboundMessage = {
         ...msg,
         from_name: msg.from_name || sender?.name || "",
