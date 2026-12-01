@@ -37,7 +37,7 @@ broker は「誰が誰からの返答を待っているか」を帳簿に持ち�
 - `from_id` / `from_name`: 消えた相手の id と名前（`Message` に host の項目は無い）
 - `text`: JSON 文字列 `PeerDownNotice` = `{ "reason": "timeout" | "unregistered", "target_id", "target_name", "last_seen" }`
 - `reason`:
-  - `"timeout"`: heartbeat の途絶で掃除された時（`cleanStalePeers`）。mesh の複製が、元の broker の同期の一覧から外れた時・同期が途絶えた時もこれ。
+  - `"timeout"`: heartbeat の途絶、または `/events` の接続が 60 秒張り直されなかった時（切断の印、channel-push.md 5.3）に掃除された時（`cleanStalePeers`）。mesh の複製が、元の broker の同期の一覧から外れた時・同期が途絶えた時もこれ。
   - `"unregistered"`: 相手が `/unregister` した時。同じ pid・hostname の `/register` で古い登録が置き換えられた時もこれ。
 
 相手が同じ名前・同じ id で登録し直しても、消えた時点で知らせ済みなので帳簿は戻さない。

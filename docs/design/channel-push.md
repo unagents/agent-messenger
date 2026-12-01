@@ -16,6 +16,7 @@
 5. 指定の有無の判定: 確認の往復で行う。祖先の process の起動の指定は見ない。設定での申告も使わない（4 章）。
 6. 送信者の gate: 入れない。broker の token は今のまま任意（既定は認証なし）。権限の relay（`claude/channel/permission`）は宣言しない。
 7. 承認の一覧（allowlist）: 開発用の指定（`--dangerously-load-development-channels`）のまま使う。導入の注意は 3.6 節。
+8. 切断の印（2026-12-01）: broker は `/events` の接続が切れた事と張り直された事を即座に知る仕組みを残す。「落ちた」と判定する条件の長さは今までと変えず、切れた瞬間には判定しない。切れた session には切断の印を立て、張り直されたら印を消し、印が長い間（`HEARTBEAT_TIMEOUT_MS`=60 秒）消えなければ落ちたと判定する（3.3、5.3 の broker の決定 1）。
 
 ### 0.2 master-cap の決定
 
@@ -125,7 +126,7 @@ streaming 中: message → host へ渡す（3.4、4 章）
 接続確立（hello）のたびに get-buffered-messages で取りこぼしを回収
 ```
 
-- broker 側: `/events` の socket close を見たら、接続の表からその接続を外すだけ。peer は一覧に残り、名前宛ての送信も watch も有効なまま。落ちたと見るのは heartbeat 60 秒判定と登録の解除だけ（0.2-3）。
+- broker 側: `/events` の socket close を見たら、接続の表からその接続を外し、その peer に切断の印（立てた時刻つき、memory だけ）を立てる（0.1-8）。同じ peer の張り直しで古い接続を閉じた時と、broker が終わる時の bye では立てない。peer は一覧に残り、名前宛ての送信も watch も有効なまま、peer_down も出さない。同じ id が `/events` を張り直したら印を消す。見回り（`cleanStalePeers`、30 秒ごと）で、印が `HEARTBEAT_TIMEOUT_MS`（60 秒）以上残っている peer は heartbeat の途絶と同じく消す（peer_down は `timeout`）。heartbeat では印は消えない。`/events` を張らない peer（0.12 系）は印が立たず、heartbeat 60 秒判定だけで決まる。
 - 張り直し: 0.5 秒から倍々で最大 10 秒【決定 0.2-8、変えてよい値】。hello を受けたら 0.5 秒に戻す。
 - keepalive 途絶の判定は 30 秒（keepalive 2 回分）【決定 master-cap】。
 
@@ -277,7 +278,7 @@ Tools: (既存の一覧＋confirm_channel、socket の記述を除く)
 
 **broker の振る舞いの決定（master-cap、2026-12-01）**
 
-1. `/events` が切れても peer は消さず、印も付けない。接続の表から外すだけで、一覧・名前宛て・watch はそのまま。heartbeat の 60 秒で古くなれば消える（0.2-3）。
+1. `/events` が切れても peer は消さず、切断の印（時刻つき、memory だけ。保存 file に入れない）を立てる（0.1-8）。同じ peer の張り直しで古い接続を閉じた時（`bye(replaced)`）と broker の終了（`bye(shutdown)`）では立てない。印の有無で一覧・名前宛て・watch・mesh・relay・protocol の gc の扱いは変わらず、peer_down も出さない。同じ id が `/events` を張り直したら印を消す（heartbeat では消さない）。見回りで印が `HEARTBEAT_TIMEOUT_MS` 以上残る peer は消し、待つ側に peer_down（`timeout`）を出す。last_seen が 60 秒より古い peer も今までどおり消す。peer が消える時（登録の解除・置き換え・見回り）は印も消す。broker の再起動後は印の無い状態から始まる。
 2. broker は `message` の出来事を流した時点で、その message を「配信済み（delivered）」にする。client はそれを前提に本文を `/get-buffered-messages` で取り（`/poll-messages` は未配信だけを返す）、ack する。
 3. 出来事で通知する所は 4 か所: 送信・relay・mesh の受け入れ・`peer_down`。
 

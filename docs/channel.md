@@ -102,8 +102,9 @@ CHANNEL_UNCONFIRMED: channel の確認が済んでいない。確認の出来事
 
 ## 7. 落ちた相手の検知
 
-- broker が peer を落ちたと見るのは、heartbeat が 60 秒途絶えて掃除された時（掃除は 30 秒ごと、`reason` `timeout`）と、登録の解除・同じ pid・hostname の再登録での置き換え（`reason` `unregistered`）の 2 つだけ。
-- `/events` の接続が切れても、peer は一覧に残り、名前宛ての送信も watch もそのまま有効で、peer_down は出ない。張り直せば、切れていた間の message は hello の後に取られる。
+- broker が peer を落ちたと見るのは、heartbeat が 60 秒途絶えた時か `/events` の接続が 60 秒張り直されなかった時に掃除された時（掃除は 30 秒ごと、`reason` `timeout`）と、登録の解除・同じ pid・hostname の再登録での置き換え（`reason` `unregistered`）の 2 つだけ。
+- `/events` の接続が切れると、broker はその peer に切断の印を立てるが、peer は一覧に残り、名前宛ての送信も watch もそのまま有効で、peer_down は出ない。瞬断（60 秒以内の張り直し）では知らせは出ず、張り直せば印は消え、切れていた間の message は hello の後に取られる。
+- 相手が落ちた時の知らせ（peer_down `timeout`）は、今までと同じく 60〜90 秒後に出る（60 秒の判定＋30 秒ごとの掃除）。
 - `reason` は `timeout` / `unregistered` の 2 つ（[design/peer-watch.md](design/peer-watch.md) 1.4）。
 
 ## 8. 安全の注意
