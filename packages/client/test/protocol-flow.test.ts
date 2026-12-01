@@ -404,6 +404,10 @@ describe("stdio clients over JSON-RPC", () => {
     try {
       await srv.initialize();
       await caller.initialize();
+      await srv.confirm();
+      await caller.confirm();
+      // the confirm events are not part of what this test checks: count the notices from here
+      srv.notifications.length = 0;
 
       const d = repo("stdio1", "1.2.0", "# stdio doc\nspeak JSON", "stdio-proto");
       const hash = protocolHash({ name: "stdio-proto", version: "1.2.0", description: "flow 1.2.0", messages: { req: { type: "object" } } }, "# stdio doc\nspeak JSON");
@@ -466,6 +470,7 @@ describe("stdio client: hash parity with the broker", () => {
     const c = await startClientProcess(envFor(port, "p-hash"));
     try {
       await c.initialize();
+      await c.confirm();
       const d = join(dir, "tricky");
       mkdirSync(d, { recursive: true });
       const doc = "# 見出し\r\n\t\"quoted\" \\ back/slash <tag> & \u0001 \u001f \u007f     😀 é ｱ\n末尾";
