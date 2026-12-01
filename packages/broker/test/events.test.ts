@@ -189,7 +189,7 @@ describe("/events", () => {
     expect((await post("/poll-messages", { id: w })).messages).toEqual([]);
   });
 
-  test("disconnect: peer offline at once, watcher gets peer_down(disconnected) on its stream; reconnect brings it back", async () => {
+  test("disconnect is not peer death: peer stays listed, no peer_down, watch and name stay; reconnect gets what arrived meanwhile", async () => {
     const { b, post, join } = await boot();
     const a = await join("alpha", 1);
     const w = await join("watcher", 3);
@@ -198,17 +198,24 @@ describe("/events", () => {
     await sw.next((e) => e.type === "hello");
     const sa = (await open(b.port, a)).stream!;
     await sa.next((e) => e.type === "hello");
-    const t0 = Date.now();
     sa.close();
+    await sa.closed;
+    await wait(300);
+    expect((await post("/list-peers", { scope: "all" })).map((p: any) => p.id)).toContain(a);
+    expect(sw.events.filter((e) => e.type === "message")).toEqual([]);
+    expect((await post("/get-buffered-messages", { id: w })).messages).toEqual([]);
+    const sent = await post("/send-message", { from_id: w, from_name: "watcher", to: "alpha", text: "meanwhile" });
+    expect(sent.message_id).toBeTypeOf("number");
+    const again = (await open(b.port, a)).stream!;
+    expect((await again.next()).type).toBe("hello");
+    expect(await again.next((e) => e.type === "message")).toMatchObject({ message_id: sent.message_id, from_id: w });
+    expect((await post("/get-buffered-messages", { id: a })).messages.map((m: any) => m.text)).toEqual(["meanwhile"]);
+    // the watch is still there: unregistering now gives peer_down(unregistered)
+    await post("/unregister", { id: a });
     const ev = await sw.next((e) => e.type === "message");
-    expect(Date.now() - t0).toBeLessThan(1000);
     expect(ev).toMatchObject({ mode: PEER_DOWN_MODE, from_id: a });
     const msgs = (await post("/get-buffered-messages", { id: w })).messages;
-    expect(JSON.parse(msgs[0].text) as PeerDownNotice).toMatchObject({ reason: "disconnected", target_id: a });
-    expect((await post("/list-peers", { scope: "all" })).map((p: any) => p.id)).not.toContain(a);
-    const again = (await open(b.port, a)).stream!;
-    await again.next((e) => e.type === "hello");
-    expect((await post("/list-peers", { scope: "all" })).map((p: any) => p.id)).toContain(a);
+    expect(JSON.parse(msgs[0].text) as PeerDownNotice).toMatchObject({ reason: "unregistered", target_id: a });
   });
 
   test("shutdown: bye(shutdown) and the socket closes", async () => {

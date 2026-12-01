@@ -137,6 +137,6 @@ export type WatchRoute = (typeof WATCH_ROUTES)[number];
 export const PEER_DOWN_MODE = "peer_down" as const;
 
 /** Why the watched peer left: heartbeat timed out and it was swept / it unregistered itself / its `/events` stream closed. */
-export const PEER_DOWN_REASONS = ["timeout", "unregistered", "disconnected"] as const;
+export const PEER_DOWN_REASONS = ["timeout", "unregistered"] as const;
 
 export type PeerDownReason = (typeof PEER_DOWN_REASONS)[number];

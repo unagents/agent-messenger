@@ -159,21 +159,20 @@ describe("channel-push end to end (real broker)", () => {
     expect(buf.messages).toHaveLength(0);
   }, 20_000);
 
-  it("b/c: killing B tells the waiting A at once (disconnected); B reconnects with the same id and gets what arrived meanwhile", async () => {
+  it("b/c: killing B (connection lost) is not peer death for A; B reconnects with the same id and gets what arrived meanwhile", async () => {
     const a = peers[0];
     const b = peers[1];
     const aId = a.lines.find((l) => l.type === "ready")!.id as string;
     const bId = b.lines.find((l) => l.type === "ready")!.id as string;
     expect((await post(port, "/watch", { id: aId, target: bId })) as { ok: boolean }).toMatchObject({ ok: true });
-    const t0 = Date.now();
     b.proc.kill("SIGKILL");
-    const down = await a.wait((l) => l.type === "msg" && l.mode === "peer_down", 5000);
-    const ms = down.t - t0;
-    metric(`b: peer_down in ${ms} ms`);
-    expect(ms).toBeLessThan(1000);
-    expect(String(down.text)).toContain("disconnected");
+    await sleep(1500);
+    // b: no peer_down (only the heartbeat timeout / unregister mean down) and B stays listed
+    expect(a.lines.some((l) => l.type === "msg" && l.mode === "peer_down")).toBe(false);
+    const before = (await post(port, "/list-peers", { scope: "all", cwd: "/" })) as Array<{ id: string }>;
+    expect(before.some((p) => p.id === bId)).toBe(true);
 
-    // c: a message sent while B is away waits for it; an /events reopened for the same id brings B online again
+    // c: a message sent while B is away waits for it; an /events reopened for the same id gets it
     a.send(bId, "while-away");
     await a.wait((l) => l.type === "sent");
     const res = await fetch(`http://127.0.0.1:${port}/events?id=${encodeURIComponent(bId)}`, {

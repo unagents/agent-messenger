@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Usage: node scripts/e2e-peer-watch.mjs <repo root> <scratch dir> [--native]
-//   (after npm run build)
+// Usage: node scripts/e2e-peer-watch.mjs <repo root> <scratch dir> [--skip-timeout] [--native]
+//   (after npm run build; cases a and e wait ~90 s for the heartbeat sweep, --skip-timeout leaves that wait out)
 //   --native: drive packages/client-<platform>-<arch>/bin/messenger-client instead of the node client (default: node)
 // Exits 0 when every check passes, 1 otherwise (same PASS / FAIL counting as scripts/e2e-mcp.mjs).
 // Peer watch e2e: temp broker on a free localhost port + stdio clients (pattern of scripts/e2e-mcp.mjs).
@@ -12,6 +12,7 @@ import { createServer } from "node:net";
 import { join } from "node:path";
 
 const ARGS = process.argv.slice(2).filter((a) => !a.startsWith("--"));
+const SKIP_TIMEOUT = process.argv.includes("--skip-timeout");
 const ROOT = ARGS[0];
 const TMP = ARGS[1];
 mkdirSync(TMP, { recursive: true });
@@ -88,18 +89,13 @@ const downs = (c, peer) => c.events.filter((e) => e.meta?.kind === "peer_down" &
 const isDown = (peer) => (e) => e.meta?.kind === "peer_down" && e.meta.peer_name === peer;
 try {
   const A = await client("pwA");
-  // a: watch then SIGKILL -> the /events socket closes -> peer down (disconnected) right away
+  // a: watch then SIGKILL -> no peer down for the closed connection; the heartbeat sweep gives one (timeout), checked at the end
   const B1 = await client("pwB1");
   console.log("a watch:", await A.tool("watch_peer", { to: "pwB1" }));
   B1.proc.kill("SIGKILL");
   const tKill = Date.now();
-  const ea = await A.waitEvent(isDown("pwB1"), 10000);
-  result.aSeconds = ea ? (ea.at - tKill) / 1000 : null;
-  await sleep(1000);
-  result.a = downs(A, "pwB1");
-  console.log("a events:", JSON.stringify(result.a), "seconds:", result.aSeconds);
-  check("a: SIGKILL gives one peer down (disconnected) within 5 s", result.a.length === 1 && result.a[0].meta.reason === "disconnected" && result.aSeconds !== null && result.aSeconds < 5, JSON.stringify({ a: result.a, s: result.aSeconds }));
-  check("a: peer_down content and meta keys", !!ea && ea.content === "pwB1 が落ちた（待っていた返答は来ない）" && !!ea.meta.peer_id && Object.keys(ea.meta).every((k) => ["kind", "peer_name", "peer_id", "reason"].includes(k)), JSON.stringify(ea));
+  await sleep(3000);
+  check("a: SIGKILL (connection lost) gives no peer down right away", downs(A, "pwB1").length === 0, JSON.stringify(downs(A, "pwB1")));
   // b: watch then normal exit (unregistered)
   const B2 = await client("pwB2");
   console.log("b watch:", await A.tool("watch_peer", { to: "pwB2" }));
@@ -107,6 +103,8 @@ try {
   await A.waitEvent(isDown("pwB2"), 5000); await sleep(1000);
   result.b = downs(A, "pwB2");
   check("b: normal exit gives one peer down (unregistered)", result.b.length === 1 && result.b[0].meta.reason === "unregistered", JSON.stringify(result.b));
+  const eb = result.b[0];
+  check("b: peer_down content and meta keys", !!eb && eb.content === "pwB2 が落ちた（待っていた返答は来ない）" && !!eb.meta.peer_id && Object.keys(eb.meta).every((k) => ["kind", "peer_name", "peer_id", "reason"].includes(k)), JSON.stringify(eb));
   // c: await_reply, reply, then exit
   const B3 = await client("pwB3");
   console.log("c send:", await A.tool("send_message", { to: "pwB3", message: "q", await_reply: true }));
@@ -119,19 +117,26 @@ try {
   B4.proc.stdin.end(); await B4.exited; await sleep(2000);
   check("c: a replied await_reply gives no peer down", downs(A, "pwB3").length === 0, JSON.stringify(downs(A, "pwB3")));
   check("d: unwatch gives no peer down", downs(A, "pwB4").length === 0, JSON.stringify(downs(A, "pwB4")));
-  // e: send_message await_reply, then the receiver is SIGKILLed before replying -> peer down (disconnected) right away
+  // e: send_message await_reply, then the receiver is SIGKILLed before replying -> no peer down right away; timeout later
   const B5 = await client("pwB5");
   console.log("e send:", await A.tool("send_message", { to: "pwB5", message: "q2", await_reply: true }));
   B5.proc.kill("SIGKILL");
-  const tKill5 = Date.now();
-  const ee = await A.waitEvent(isDown("pwB5"), 10000);
-  result.eSeconds = ee ? (ee.at - tKill5) / 1000 : null;
-  await sleep(1000);
-  result.e = downs(A, "pwB5");
-  check("e: connection lost while awaiting a reply gives one peer down (disconnected) within 5 s", result.e.length === 1 && result.e[0].meta.reason === "disconnected" && result.eSeconds !== null && result.eSeconds < 5, JSON.stringify({ e: result.e, s: result.eSeconds }));
+  await sleep(3000);
+  check("e: connection lost while awaiting a reply gives no peer down right away", downs(A, "pwB5").length === 0, JSON.stringify(downs(A, "pwB5")));
+  // a + e: wait for the heartbeat sweep (real time, 60 s timeout + 30 s sweep)
+  if (SKIP_TIMEOUT) console.log("SKIP a/e timeout: --skip-timeout");
+  else {
+    await A.waitEvent(isDown("pwB5"), Math.max(0, 150000 - (Date.now() - tKill)));
+    await sleep(1000);
+    result.a = downs(A, "pwB1");
+    result.e = downs(A, "pwB5");
+    console.log("a/e after", Math.round((Date.now() - tKill) / 1000), "s:", JSON.stringify({ a: result.a, e: result.e }));
+    check("a: SIGKILL gives one peer down (timeout)", result.a.length === 1 && result.a[0].meta.reason === "timeout", JSON.stringify(result.a));
+    check("e: SIGKILL while awaiting a reply gives one peer down (timeout)", result.e.length === 1 && result.e[0].meta.reason === "timeout", JSON.stringify(result.e));
+  }
   console.log("RESULT", JSON.stringify(result));
 } catch (e) { failed++; console.log("FAIL ERROR", e.message); }
 finally { for (const p of procs) { try { p.kill("SIGKILL"); } catch {} } }
 const passed = results.filter((r) => r.ok).length;
-console.log(`\n${failed === 0 ? "E2E OK" : "E2E FAILED"}: ${passed} passed, ${failed} failed`);
+console.log(`\n${failed === 0 ? "E2E OK" : "E2E FAILED"}: ${passed} passed, ${failed} failed${SKIP_TIMEOUT ? " (timeout wait skipped)" : ""}`);
 process.exit(failed === 0 ? 0 : 1);

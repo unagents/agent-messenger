@@ -250,7 +250,7 @@
     },
     {
       "name": "watch_peer",
-      "description": "[agent-messenger v0.7.0] Register at the broker that this session awaits a reply from a peer. If that peer goes away before it sends a message, a channel event with kind=\"peer_down\" arrives (reason: timeout = heartbeat timeout, unregistered = it unregistered, disconnected = its connection closed). The watch ends when the peer sends a message (not a ping), with unwatch_peer, or when this session goes away.",
+      "description": "[agent-messenger v0.7.0] Register at the broker that this session awaits a reply from a peer. If that peer goes away before it sends a message, a channel event with kind=\"peer_down\" arrives (reason: timeout = heartbeat timeout, unregistered = it unregistered). The watch ends when the peer sends a message (not a ping), with unwatch_peer, or when this session goes away.",
       "inputSchema": {
         "type": "object",
         "properties": {

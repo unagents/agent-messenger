@@ -389,7 +389,7 @@ export const TOOL_DEFS: readonly ToolDef[] = [
   {
     name: "watch_peer",
     description:
-      "Register at the broker that this session awaits a reply from a peer. If that peer goes away before it sends a message, a channel event with kind=\"peer_down\" arrives (reason: timeout = heartbeat timeout, unregistered = it unregistered, disconnected = its connection closed). The watch ends when the peer sends a message (not a ping), with unwatch_peer, or when this session goes away.",
+      "Register at the broker that this session awaits a reply from a peer. If that peer goes away before it sends a message, a channel event with kind=\"peer_down\" arrives (reason: timeout = heartbeat timeout, unregistered = it unregistered). The watch ends when the peer sends a message (not a ping), with unwatch_peer, or when this session goes away.",
     inputSchema: {
       type: "object",
       properties: { to: { type: "string", description: "Peer name or id to watch" } },
