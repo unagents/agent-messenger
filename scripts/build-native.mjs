@@ -5,6 +5,8 @@
  *
  *   PERRY_HOME=/path/to/toolchain/perry node scripts/build-native.mjs [--clean]
  *
+ * Release builds use Perry 0.5.1665 (pinned since 0.12.3; see docs/development.md).
+ *
  * PERRY_HOME layout (same on Mac and 204):
  *   <PERRY_HOME>/rel/perry            perry executable
  *   <PERRY_HOME>/rel/                 perry lib dir (PERRY_LIB_DIR)

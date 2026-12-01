@@ -25,6 +25,8 @@ node scripts/e2e-mcp.mjs [--broker direct|cli]
 PERRY_HOME=<perry の rel/ と clang がある dir> node scripts/build-native.mjs [--clean]
 ```
 
+Perry は **0.5.1665** を使う（0.12.3 から固定）。0.5.1520 で build した 0.12.2 は長時間稼働で CPU・memory が増え net handle が枯渇したが、1665 で build し直した物では再現しなかった（原因箇所は未特定）。
+
 `packages/client/native/messenger-client-<platform>-<arch>` と `packages/client-<platform>-<arch>/`（`package.json` + `bin/messenger-client`）を生成する。生成されるのは実行したホストの platform のみなので、darwin-arm64 と linux-x64 はそれぞれのホストで実行し、`bin/messenger-client` を集める。
 
 前提: Perry の archive（LLVM 23.1 製の bitcode を含む）を読める `llvm-nm` / `llvm-objcopy` を PATH の先頭に置く。Perry は link 前の `[strip-dedup]` で stdlib と net 拡張の重複シンボルを取り除くが、読めないと `(non-fatal)` で飛ばし、重複を残したまま link する（darwin では新しい ld が stub 側を選び、broker に接続できない native client になる）。`build-native.mjs` は Perry の出力の `[strip-dedup]` 行を検査し、未完了ならバイナリを消し、platform package に何も書かず、非 0 で終了する。
