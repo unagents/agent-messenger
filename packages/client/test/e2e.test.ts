@@ -201,7 +201,8 @@ describe("mcp stdio", () => {
     const again = after.find((p) => p.name === "cap-reg");
     expect(again, "re-registered").toBeTruthy();
     expect(again!.id).not.toBe(me!.id);
-    expect(cap.stderrText()).toMatch(/Heartbeat rejected \(unknown peer \(re-register\)\) — re-registering/);
+    // whichever of the heartbeat and the /events stream sees the unknown peer first re-registers (once)
+    expect(cap.stderrText()).toMatch(/Heartbeat rejected \(unknown peer \(re-register\)\) — re-registering|Re-resolving broker \(events: unknown peer\)/);
 
     // and it is reachable by name again
     const sent = await post<{ ok: boolean }>("/send-message", { from_id: "cli", to: "cap-reg", text: "back" });
