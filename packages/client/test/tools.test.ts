@@ -77,6 +77,8 @@ describe("tool registry", () => {
       "get_protocol",
       "get_broker",
       "set_broker",
+      "watch_peer",
+      "unwatch_peer",
     ]);
     for (const t of list) {
       expect(Object.keys(t)).toEqual(["name", "description", "inputSchema", "annotations"]);
