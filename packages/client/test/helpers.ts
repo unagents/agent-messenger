@@ -45,6 +45,57 @@ export async function startBroker(env: Record<string, string | undefined>): Prom
   throw new Error("broker did not start");
 }
 
+/**
+ * Start the broker and learn its port from its own "listening on" log line, so a broker of another test
+ * file on the same port can never be mistaken for ours. `AGENT_MESSENGER_PORT` "0" (or unset) = the OS picks;
+ * a fixed port (restart on the port this file already held) is retried briefly while it is still busy.
+ */
+export async function startBrokerPort(env: Record<string, string | undefined>): Promise<{ proc: ChildProcess; port: number }> {
+  const fixed = env.AGENT_MESSENGER_PORT && env.AGENT_MESSENGER_PORT !== "0";
+  for (let attempt = 0; attempt < (fixed ? 30 : 1); attempt++) {
+    const p = spawn(process.execPath, [BROKER_BIN], { env: { ...env, AGENT_MESSENGER_PORT: env.AGENT_MESSENGER_PORT ?? "0", CONSOLA_LEVEL: "3" }, stdio: ["ignore", "ignore", "pipe"] });
+    const port = await new Promise<number | null>((resolve) => {
+      let buf = "";
+      const timer = setTimeout(() => resolve(null), 10_000);
+      p.stderr!.on("data", (d: Buffer) => {
+        buf += d.toString();
+        const m = /listening on [^\s]*:(\d+)/.exec(buf);
+        if (m) {
+          clearTimeout(timer);
+          resolve(Number(m[1]));
+        }
+      });
+      p.once("exit", () => {
+        clearTimeout(timer);
+        resolve(null);
+      });
+    });
+    if (port !== null) return { proc: p, port };
+    p.kill();
+    await sleep(100);
+  }
+  throw new Error(`broker did not start on port ${env.AGENT_MESSENGER_PORT ?? "0"}`);
+}
+
+/** Listen a node server on an OS-picked port (or a fixed one, retried briefly while busy); returns the port. */
+export async function listenFree(server: import("node:net").Server, port = 0): Promise<number> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await new Promise<void>((resolve, reject) => {
+        server.once("error", reject);
+        server.listen(port, "127.0.0.1", () => {
+          server.off("error", reject);
+          resolve();
+        });
+      });
+      return (server.address() as import("node:net").AddressInfo).port;
+    } catch (e) {
+      if (port === 0 || attempt >= 30 || (e as NodeJS.ErrnoException).code !== "EADDRINUSE") throw e;
+      await sleep(100);
+    }
+  }
+}
+
 export function clientCommand(): { command: string; args: string[] } {
   const bin = process.env.AGENT_MESSENGER_CLIENT_BIN;
   if (bin) return { command: bin, args: [] };
