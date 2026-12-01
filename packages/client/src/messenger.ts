@@ -212,6 +212,9 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       await fetchMessages();
     },
     onState: (s, e) => {
+      // the stream is the link now: a lost stream starts the grace period, a hello ends it
+      if (s === "backoff" && e?.code === "STREAM_LOST") noteFailure();
+      else if (s === "streaming") noteOk();
       if (handlers.onStreamState) handlers.onStreamState(s, e);
     },
     onUnknownPeer: () => reresolve("events: unknown peer"),
@@ -289,14 +292,14 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
   /** Runs before every stream (re)connect: re-resolve after the grace period, or at once on an old broker. */
   async function recoverLoop() {
     if (resolving || closed) return;
-    if (stream.state() === "old_broker") {
-      if (Date.now() - lastResolveAttempt < RESOLVE_RETRY_MS) return;
+    const now = Date.now();
+    const graceOver = failSince !== null && now - failSince >= cfg.graceMs;
+    if (stream.state() === "old_broker" && !graceOver) {
+      if (now - lastResolveAttempt < RESOLVE_RETRY_MS) return;
       await reresolve("broker too old (no /events)");
       return;
     }
-    if (failSince === null) return;
-    const now = Date.now();
-    if (now - failSince < cfg.graceMs || now - lastResolveAttempt < RESOLVE_RETRY_MS) return;
+    if (!graceOver || now - lastResolveAttempt < RESOLVE_RETRY_MS) return;
     if (pin !== null) {
       // the grace period was spent retrying the pinned broker: give the pin up, resolve from the top (it does not come back by itself)
       log(`Pinned broker ${pin} unreachable for ${cfg.graceMs} ms — pin dropped, resolving again`);
@@ -319,8 +322,10 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
         if (r && r.ok && Array.isArray(r.resend) && r.resend.length > 0) await resendDefinitions(protocolEnv, log, r.resend);
       }
     } catch {
-      // broker down; the grace period / re-resolve picks it up
+      // broker down: start the grace period; each heartbeat tick checks whether it is over (the stream may sit in a
+      // long backoff, so the grace must not wait for its next reconnect)
       noteFailure();
+      await recoverLoop();
     }
   }
 
