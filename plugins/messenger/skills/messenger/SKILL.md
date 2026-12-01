@@ -17,7 +17,7 @@ MCP サーバー名は `agent-messenger`。plugin 経由で入っている場合
 | `set_name` | `name` でこのセッションに名前を付ける | 起動直後に必ず。他 peer が名前で宛先指定できるようになる |
 | `set_summary` | `summary` に今やっている作業を 1〜2 文で公開 | 起動直後と作業が変わった時 |
 | `list_peers` | 接続中セッション一覧（id / name / host / cwd / summary）。自分は含まれない | 宛先を確かめる時。`scope`: `all`（既定）/ `host` / `directory` / `repo`。`protocol`（+ `version`）でその protocol を serve する peer だけに絞る |
-| `send_message` | `to`（名前 or id）へ `message` を送信。`delivery`: `pull`（既定、相手には着信通知だけ）/ `push`（本文を相手の会話に直接表示）。`meta`: `{protocol, version}`（両方必須）で protocol の印を付ける | 連絡・指示・報告・返信すべて。割り込ませてよい緊急時だけ `push` |
+| `send_message` | `to`（名前 or id）へ `message` を送信。`delivery`: `pull`（既定、相手には着信通知だけ）/ `push`（本文を相手の会話に直接表示）。`meta`: `{protocol, version}`（両方必須）で protocol の印を付ける。`await_reply: true` で送信後に相手を `watch_peer` する | 連絡・指示・報告・返信すべて。割り込ませてよい緊急時だけ `push`。返答を待つ指示・依頼は `await_reply: true` |
 | `send_ping` | `to` へ本文なしの生存通知。`subject` に作業の 1 行（任意） | 長い作業中に一定間隔で送り、進んでいるか止まっているかを cap に伝える |
 | `check_messages` | 未読の本文を取り出して既読化（引数なし） | 未読通知が届いた時。いつ呼んでもよい |
 | `set_protocol` | `repo`（GitHub / Gitea の public repo かローカルパス）の protocol.json / PROTOCOL.md を読み、このセッションがその protocol を serve すると宣言。`version`（任意） | protocol に沿って受け付ける側になる時 |
@@ -25,6 +25,8 @@ MCP サーバー名は `agent-messenger`。plugin 経由で入っている場合
 | `get_protocol` | broker が持つ protocol の定義を表示。`name`（必須）、`version`（任意、既定は最新） | protocol に沿って送る・受ける前に定義を読む時 |
 | `get_broker` | 接続中の broker（url / id / 版 / mesh）、その選ばれ方（env / saved / discovery / fallback / set_broker）、保存済みの接続先、発見に応じる broker を表示（引数なし） | 送れない・相手が見えない時の確認。どの broker に居るかを知りたい時 |
 | `set_broker` | `url` の broker に切り替える。名前・summary・protocol 宣言は引き継ぐ。`url` 省略で選択を外して再解決。`persist: true` で保存して次回以降も使う | 別の broker に移りたい時 |
+| `watch_peer` | `to` からの返答を待っていると broker に登録。相手が落ちたら peer down 通知が届く。相手から通常の message が届けば登録は消える | 返答待ちの相手が落ちても気付けるようにする時 |
+| `unwatch_peer` | `to` の待受の登録を外す（知らせは出ない） | もう返答を待たない時 |
 
 ## 起動直後にやること
 
@@ -79,6 +81,7 @@ send_message(to: "master-cap", message: "crawling: 取得処理まで完了。�
 | `send_message`（`delivery` 省略 / `pull`） | 着信通知 1 行: `[agent-messenger] 未読 N 件（from <name>@<host>）。check_messages で受信してください` | その場で `check_messages` を呼んで本文を読む。呼ぶまで broker に未読のまま残る |
 | `send_message`（`delivery: "push"`） | 本文そのもの: `[agent-messenger] message from <name>@<host>` + 本文 | 読んで対応。受信済み（broker 側は既読） |
 | `send_ping` | ping 通知 1 行: `[agent-messenger] ping（from <name>@<host>）`（`subject` があれば `…）: <subject>`） | 対応不要・返信不要。相手が動いている印。`check_messages` には出ない |
+| broker（`watch_peer` / `await_reply` で待っている相手が落ちた時） | peer down 通知 1 行: `[agent-messenger] peer down（from <name>@<host>）: <理由>`（理由は heartbeat が途絶えた / 相手が登録を解除した） | 読む本文・返信は不要。相手は落ちたので、返答は来ない前提で次を判断する。`check_messages` でも同じ内容が読める |
 
 - 未読通知の N は未読の総数、差出人は最新の 1 件。同じ未読に対して通知は繰り返されず、新しい着信があった時だけ件数を更新した通知が来る。
 - 版は `/mcp` の各ツール説明の先頭 `[agent-messenger v<版>]` で確かめられる。
