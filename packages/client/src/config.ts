@@ -14,14 +14,10 @@ import {
   HEARTBEAT_INTERVAL_MS,
   LOCAL_HOSTS,
   POLL_INTERVAL_MS,
-  SESSION_SOCKET_ENV,
-  SESSION_TOKEN_ENV,
 } from "./constants.js";
 
 /** Environment map (defaults to `process.env`). */
 export type Env = Record<string, string | undefined>;
-
-export type DeliveryMode = "auto" | "socket" | "channel";
 
 /**
  * Client configuration, read from the environment once at startup.
@@ -48,9 +44,6 @@ export interface ClientConfig {
   /** Time the previous broker URL is retried after a failure before re-resolving (`AGENT_MESSENGER_GRACE_MS`, default 30000). */
   graceMs: number;
   pollIntervalMs: number;
-  sessionSocket: string;
-  sessionToken: string;
-  delivery: DeliveryMode;
   brokerCmd: string;
 }
 
@@ -73,9 +66,6 @@ export function loadConfig(env: Env): ClientConfig {
     heartbeatIntervalMs: parseInt(env[ENV.HEARTBEAT_MS] ?? String(HEARTBEAT_INTERVAL_MS), 10),
     graceMs: parseInt(env[GRACE_MS_ENV] ?? String(DEFAULT_GRACE_MS), 10),
     pollIntervalMs: POLL_INTERVAL_MS,
-    sessionSocket: env[SESSION_SOCKET_ENV] ?? "",
-    sessionToken: env[SESSION_TOKEN_ENV] ?? "",
-    delivery: (env[ENV.DELIVERY] ?? "auto") as DeliveryMode,
     brokerCmd: env[BROKER_CMD_ENV] ?? DEFAULT_BROKER_CMD,
   };
 }

@@ -282,7 +282,6 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     peer.tty = detectTty();
     log(`v${VERSION} host=${peer.hostname} broker=${broker.getUrl()} (${resolved.isLocal ? "local" : "remote"}, via ${resolved.source})`);
     log(`cwd=${peer.cwd} git_root=${peer.gitRoot ?? "(none)"} tty=${peer.tty ?? "(unknown)"} name=${peer.name || "(unset)"}`);
-    if (notifier) log(`delivery=${cfg.delivery} session_socket=${cfg.sessionSocket || "(none)"}`);
 
     await registerPeer(broker, peer, log, wireDecls(protocols));
     if (closed) return; // close() won the race: it unregisters, no timers
