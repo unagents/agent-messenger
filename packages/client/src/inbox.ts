@@ -1,7 +1,7 @@
 import type { Message, Peer } from "@unagents/messenger-protocol";
 import type { BrokerClient } from "./broker.js";
 import type { PeerState } from "./peer.js";
-import { describeMeta, recordSeen } from "./protocols.js";
+import { describeMeta, protocolWarning, recordSeen } from "./protocols.js";
 import type { ProtocolState } from "./protocols.js";
 import type { Logger } from "./resolve.js";
 import { isPeerDown } from "./peer-watch.js";
@@ -16,6 +16,8 @@ export interface InboundMessage extends Message {
    * decided when the message was buffered.
    */
   protocol_line?: string;
+  /** The channel meta `protocol_warning` (design 3.4): the version mismatch, decided with `protocol_line`. */
+  protocol_warning?: string;
 }
 
 /** The host's way to reach the conversation (stdio: session socket, then channel notification). */
@@ -99,6 +101,7 @@ export function createInbox(opts: {
     if (!protocols || !entry.meta) return;
     recordSeen(protocols, entry.from_id, entry.from_name, entry.meta);
     entry.protocol_line = describeMeta(protocols, entry.meta);
+    entry.protocol_warning = protocolWarning(protocols, entry.meta);
   }
 
   function pushBuffer(entry: InboundMessage) {

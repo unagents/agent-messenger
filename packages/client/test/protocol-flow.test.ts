@@ -12,7 +12,6 @@ import type { ChildProcess } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
 import type { Server } from "node:http";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -20,25 +19,9 @@ import { protocolHash } from "../src/hash.js";
 import type { InboundMessage } from "../src/inbox.js";
 import { createMessengerClient } from "../src/messenger.js";
 import type { MessengerClient } from "../src/messenger.js";
-import { baseEnv, sleep, listenFree, startBroker, startBrokerPort, startClientProcess } from "./helpers.js";
+import { baseEnv, sleep, listenFree, startBrokerPort, startClientProcess } from "./helpers.js";
 
 const TOKEN = "proto-flow-token";
-
-function canListen(port: number): Promise<boolean> {
-  return new Promise((resolve) => {
-    const s = createServer();
-    s.once("error", () => resolve(false));
-    s.listen(port, "127.0.0.1", () => s.close(() => resolve(true)));
-  });
-}
-
-async function freePort(): Promise<number> {
-  for (let i = 0; i < 60; i++) {
-    const p = 19300 + Math.floor(Math.random() * 100);
-    if (await canListen(p)) return p;
-  }
-  throw new Error("no free port in 19300-19399");
-}
 
 async function until(pred: () => boolean | Promise<boolean>, ms: number): Promise<boolean> {
   const end = Date.now() + ms;
@@ -431,17 +414,24 @@ describe("stdio clients over JSON-RPC", () => {
       expect(bad.isError).toBe(true);
       expect(bad.content[0].text).toMatch(/^INVALID_META: /);
 
-      // push: the channel content starts with the Protocol line
+      // push: the body as is; the protocol and the version mismatch are meta attributes (design 3.4)
       await caller.callTool("send_message", { to: "p-srv", message: "pushed", delivery: "push", meta: { protocol: "stdio-proto", version: "1.1.0" } });
       await srv.waitFor(() => srv.notifications.length >= 1, 5000);
-      const pushed = srv.notifications[0].params as { content: string };
-      expect(pushed.content).toBe("Protocol: stdio-proto@1.1.0 (this server: 1.2.0, mismatch)\npushed");
+      const pushed = srv.notifications[0].params as { content: string; meta: Record<string, string> };
+      expect(pushed.content).toBe("pushed");
+      expect(pushed.meta).toMatchObject({
+        kind: "message",
+        protocol: "stdio-proto",
+        protocol_warning: "version mismatch: sent stdio-proto@1.1.0, this server serves stdio-proto@1.2.0",
+      });
 
-      // pull: the unread notice carries the Protocol line of the latest message
+      // pull: the unread notice carries the protocol as a meta attribute; same version, so no warning
       await caller.callTool("send_message", { to: "p-srv", message: "pulled", meta: { protocol: "stdio-proto", version: "1.2.0" } });
       await srv.waitFor(() => srv.notifications.length >= 2, 5000);
-      const notice = (srv.notifications[1].params as { content: string }).content;
-      expect(notice).toMatch(/^\[agent-messenger\] 未読 1 件（from p-caller@.*）。check_messages で受信してください\nProtocol: stdio-proto@1\.2\.0$/);
+      const notice = srv.notifications[1].params as { content: string; meta: Record<string, string> };
+      expect(notice.content).toBe("未読 1 件。check_messages で読む");
+      expect(notice.meta).toMatchObject({ kind: "unread", count: "1", from_name: "p-caller", protocol: "stdio-proto" });
+      expect(notice.meta.protocol_warning).toBeUndefined();
 
       const cm = await srv.callTool("check_messages", {});
       expect(cm.content[0].text).toMatch(/^1 message\(s\):\n\nFrom p-caller \(\w+\)@\S+ at .*:\nProtocol: stdio-proto@1\.2\.0\npulled$/s);

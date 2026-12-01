@@ -300,6 +300,13 @@ export function describeMeta(state: ProtocolState, meta: MessageMeta): string {
   return `${base} (this server: ${mine.decl.version}, mismatch)`;
 }
 
+/** The channel meta `protocol_warning` (design 3.4): set only when the sender spoke another version of a protocol served here. */
+export function protocolWarning(state: ProtocolState, meta: MessageMeta): string | undefined {
+  const mine = state.declared.find((d) => d.decl.name === meta.protocol);
+  if (mine === undefined || normalizeVersion(meta.version) === mine.decl.version) return undefined;
+  return `version mismatch: sent ${meta.protocol}@${meta.version}, this server serves ${meta.protocol}@${mine.decl.version}`;
+}
+
 // --- declarations on the wire ---
 
 /** Hash-only declarations for `/register` and `/heartbeat`; `undefined` when there is none (the 0.9 wire form). */

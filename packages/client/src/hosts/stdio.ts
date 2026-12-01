@@ -37,7 +37,7 @@ export function confirmEvent(token: string): ChannelEvent {
 export function unreadEvent(latest: InboundMessage, count: number): ChannelEvent {
   return {
     content: `未読 ${count} 件。check_messages で読む`,
-    meta: channelMeta({ kind: "unread", count, from_name: latest.from_name, from_id: latest.from_id, protocol: latest.meta?.protocol }),
+    meta: channelMeta({ kind: "unread", count, from_name: latest.from_name, from_id: latest.from_id, protocol: latest.meta?.protocol, protocol_warning: latest.protocol_warning }),
   };
 }
 
@@ -51,6 +51,7 @@ export function messageEvent(e: InboundMessage): ChannelEvent {
       from_id: e.from_id,
       reply_to: e.from_name || e.from_id,
       protocol: e.meta?.protocol,
+      protocol_warning: e.protocol_warning,
       sent_at: e.sent_at,
     }),
   };
