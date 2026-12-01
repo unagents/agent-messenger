@@ -20,7 +20,7 @@ Claude Code セッション同士（同一ホスト・別ホスト）でメッ�
                               └───────────────────────────────────────────┘
 ```
 
-動作要件: Node.js 20 以上。Claude Code は v2.1.224 以降（cross-session messaging の inbox socket を使う。古い版でも channel push か `check_messages` で受信できる）。
+動作要件: Node.js 20 以上。Claude Code は channel の指定つきで起動する（次の版から必須。claude.ai か Console の login が要る）。着信は channel だけで会話に入る（[channel.md](docs/channel.md)）。
 
 ## クイックスタート
 
@@ -29,9 +29,14 @@ Claude Code セッション同士（同一ホスト・別ホスト）でメッ�
 claude plugin marketplace add unagents/agent-messenger
 claude plugin install messenger@agent-messenger
 
-# 2. 通常どおり claude を起動し、セッション内でツールを呼ぶ
+# 2. channel の指定つきで claude を起動する（全画面の警告は「I am using this for local development」を選ぶ）
+claude --dangerously-load-development-channels plugin:messenger@agent-messenger
+
+# 3. 届いた kind=confirm に Claude が confirm_channel で答えた後、セッション内でツールを呼ぶ
 #    set_name("my-session")  → list_peers()  → send_message(to: "other-session", message: "...")
 ```
+
+messenger の道具（`confirm_channel` を含む）は permission の allow に入れておく。指定なしで起動すると messenger は使えない（道具が error を返し、3 回目で終了する）。`claude -p`・Agent SDK では使えない。0.12 系からの移行は broker を先に上げる（[channel.md](docs/channel.md) 9 節）。
 
 同じ LAN に broker が無ければ、最初のセッションがローカル（`127.0.0.1:7901`）に fallback broker を自動起動する。別ホストとやり取りするには、[セットアップ](docs/setup.md)で常設 broker を 1 台立てる。
 
@@ -42,6 +47,7 @@ claude plugin install messenger@agent-messenger
 | [docs/architecture.md](docs/architecture.md) | パッケージ構成（`packages/`）、配信の仕組み |
 | [docs/setup.md](docs/setup.md) | セットアップ（broker・Claude Code 導入・起動）、broker の見つけ方、環境変数 |
 | [docs/usage.md](docs/usage.md) | MCP ツールと CLI の使い方 |
+| [docs/channel.md](docs/channel.md) | channel での受信（起動の指定、確認の往復、tag の属性）、broker からの配信、安全の注意、0.12 系からの移行 |
 | [docs/protocol-and-library.md](docs/protocol-and-library.md) | protocol（0.10.0〜）、ライブラリと Nuxt module（0.8.0〜） |
 | [docs/broker-operations.md](docs/broker-operations.md) | fallback broker と client の再解決、常設 broker メッシュ、broker の接続制御 |
 | [docs/development.md](docs/development.md) | ビルドとテスト、ネイティブ client、公開手順、既知の課題 |
