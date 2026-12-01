@@ -329,7 +329,9 @@ export function createEventStream(opts: EventStreamOptions): EventStream {
     armKeepalive(g); // also bounds the connect + header phase
 
     const handleBody = async (buf: Buffer) => {
-      const pieces = dechunk ? dechunk.push(buf) : [buf];
+      let pieces: Buffer[];
+      if (dechunk !== null) pieces = dechunk.push(buf);
+      else pieces = [buf];
       for (const p of pieces) {
         let lines: DecodedLine[];
         try {
