@@ -153,7 +153,7 @@ describe("channel-push end to end (real broker)", () => {
     const b = peer("cp-b");
     await a.wait((l) => l.type === "ready");
     await b.wait((l) => l.type === "ready");
-    await b.wait((l) => l.type === "state" && l.state === "open");
+    await b.wait((l) => l.type === "state" && l.state === "streaming");
     const t0 = Date.now();
     a.send("cp-b", "hello-a");
     const got = await b.wait((l) => l.type === "msg" && l.text === "hello-a", 5000);
@@ -207,12 +207,12 @@ describe("channel-push end to end (real broker)", () => {
   it("d: the broker restarts; the client reconnects and keeps receiving", async () => {
     const a = peers[0];
     const c = peer("cp-c");
-    await c.wait((l) => l.type === "state" && l.state === "open");
+    await c.wait((l) => l.type === "state" && l.state === "streaming");
     await stopBroker();
     await c.wait((l) => l.type === "state" && l.state === "backoff", 5000);
     broker = await startBroker(brokerEnv());
     const reopened = c.lines.length;
-    await c.wait((l) => l.type === "state" && l.state === "open" && c.lines.indexOf(l) >= reopened, 15_000);
+    await c.wait((l) => l.type === "state" && l.state === "streaming" && c.lines.indexOf(l) >= reopened, 15_000);
     await sleep(300);
     a.send("cp-c", "after-restart");
     await c.wait((l) => l.type === "msg" && l.text === "after-restart", 15_000);
