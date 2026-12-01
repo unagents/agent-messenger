@@ -159,10 +159,9 @@ describe("mcp stdio", () => {
   });
 
   it("check_messages returns buffered messages when channel push is disabled", async () => {
-    // AGENT_MESSENGER_DELIVERY=channel with the poll timer racing: send before the client polls,
-    // then read via check_messages. A pushed message is acknowledged; a message that arrives
+    // send before the client polls, then read via check_messages. A message that arrives
     // between polls is picked up by check_messages itself (pollBroker(false)).
-    const cap = await mcpClient("cap-buf", { AGENT_MESSENGER_DELIVERY: "channel" });
+    const cap = await mcpClient("cap-buf");
     await cap.initialize();
     const peers = await post<{ id: string; name: string }[]>("/list-peers", { scope: "all", cwd: "/", git_root: null });
     const me = peers.find((p) => p.name === "cap-buf")!;

@@ -19,7 +19,6 @@ export function baseEnv(): Record<string, string | undefined> {
   const env: Record<string, string | undefined> = { ...process.env };
   delete env.CLAUDE_CODE_MESSAGING_SOCKET;
   delete env.CLAUDE_CODE_MESSAGING_TOKEN;
-  delete env.AGENT_MESSENGER_DELIVERY;
   delete env.AGENT_MESSENGER_BROKER_CMD;
   for (const k of Object.keys(env)) if (k.startsWith("AGENT_MESSENGER_")) delete env[k];
   // a broker saved with set_broker(persist) on this machine must never steer a test: point at a file that does not exist
