@@ -19,7 +19,7 @@ npm test             # vitest（全 workspace）
 node scripts/e2e-mcp.mjs [--broker direct|cli] [--no-native] [--no-node]
 ```
 
-peer watch の確認（確認の往復の後、watch した相手の通常の終了で `peer_down`（reason `unregistered`）、SIGKILL・接続の切断で即時の `peer_down`（reason `disconnected`））:
+peer watch の確認（確認の往復の後、watch した相手の通常の終了で `peer_down`（reason `unregistered`）、SIGKILL・接続の切断では即時の `peer_down` が出ず、heartbeat の途絶で `peer_down`（reason `timeout`）。長い待ちは `--skip-timeout` で飛ばせる）:
 
 ```bash
 node scripts/e2e-peer-watch.mjs <repo root> <作業 dir> [--native]

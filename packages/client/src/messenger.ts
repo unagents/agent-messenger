@@ -380,7 +380,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     heartbeatTimer = null;
     // a re-resolution already in progress must finish (it will not register) before we unregister
     if (inflightReresolve) await inflightReresolve.catch(() => {});
-    // unregister → wait for the answer → close /events, so watchers see reason "unregistered", not "disconnected"
+    // unregister → wait for the answer → close /events, so watchers see reason "unregistered"
     if (peer.id) {
       try {
         await broker.post("/unregister", { id: peer.id });

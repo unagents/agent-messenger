@@ -380,8 +380,7 @@ export type UnwatchResponse = { ok: true; removed: number } | { ok: false; error
 
 /** JSON body (`text`) of a `"peer_down"` message. */
 export interface PeerDownNotice {
-  /** `"disconnected"`: its `/events` stream closed (channel-push). */
-  reason: "timeout" | "unregistered" | "disconnected";
+  reason: "timeout" | "unregistered";
   target_id: string;
   target_name: string;
   /** ISO 8601 `last_seen` of the target when it was removed. */

@@ -16,12 +16,13 @@
 5. 指定の有無の判定: 確認の往復で行う。祖先の process の起動の指定は見ない。設定での申告も使わない（4 章）。
 6. 送信者の gate: 入れない。broker の token は今のまま任意（既定は認証なし）。権限の relay（`claude/channel/permission`）は宣言しない。
 7. 承認の一覧（allowlist）: 開発用の指定（`--dangerously-load-development-channels`）のまま使う。導入の注意は 3.6 節。
+8. 切断の印（2026-12-01）: broker は `/events` の接続が切れた事と張り直された事を即座に知る仕組みを残す。「落ちた」と判定する条件の長さは今までと変えず、切れた瞬間には判定しない。切れた session には切断の印を立て、張り直されたら印を消し、印が長い間（`HEARTBEAT_TIMEOUT_MS`=60 秒）消えなければ落ちたと判定する（3.3、5.3 の broker の決定 1）。
 
 ### 0.2 master-cap の決定
 
 1. client→broker に 1 本の接続を張りっぱなしにし、broker がその上に出来事を流す（生 TCP 上の流れ続ける HTTP 応答）。流すのは出来事だけ。本文は今の受け取り＋ack で取る。定期 polling は無くす。
 2. broker は流れを終える時 socket も閉じる。client は close を見て張り直す（応答終了だけでは keep-alive で 6 秒残った）。
-3. 接続切れ = その peer を即時に落ちたと見る。heartbeat 60 秒判定は無言の切断の保険として残す。
+3. 接続の切断は peer の生死の判断に使わない（利用者の指示に無い変更だったので、戻した）。落ちたと見るのは heartbeat の途絶 60 秒（`timeout`）と登録の解除（`unregistered`）だけ。
 4. broker は /poll-messages を残し 0.12 系 client も動かす。
 5. 新 client が旧 broker（流れの入口を持たない）につないだ時は polling に戻さない。「broker が古い。broker を上げよ」という error にし、client は broker の再解決を続ける。
 6. 起動不可（client の終了）は stdio の MCP の host だけ。nuxt の module と library の利用者には掛けない。
@@ -112,7 +113,7 @@
 | `bye` | `reason`（`replaced` / `shutdown`） | broker が流れを終える前。直後に socket close |
 
 - peer-watch の `Message` に host の項目は無い（peer-watch.md 1.4）。`from_host` は出来事にも meta にも載せない。要るなら list_peers で取る。
-- 流れの切断で落ちたと見た時の peer_down の `reason` は `"disconnected"` を足す（peer-watch の `"timeout"` / `"unregistered"` に加える。protocol の `PeerDownNotice` の型を広げる）。
+- peer_down の `reason` は peer-watch のとおり `"timeout"` / `"unregistered"` の 2 つ。流れの切断では peer_down を出さない（0.2-3）。
 
 ### 3.3 状態の遷移（client の受信）
 
@@ -125,7 +126,7 @@ streaming 中: message → host へ渡す（3.4、4 章）
 接続確立（hello）のたびに get-buffered-messages で取りこぼしを回収
 ```
 
-- broker 側: `/events` の socket close を見たら即その peer を落ちたと見て、帳簿の待つ側へ peer_down（reason `disconnected`）を入れる。heartbeat 60 秒判定はそのまま残す。
+- broker 側: `/events` の socket close を見たら、接続の表からその接続を外し、その peer に切断の印（立てた時刻つき、memory だけ）を立てる（0.1-8）。同じ peer の張り直しで古い接続を閉じた時と、broker が終わる時の bye では立てない。peer は一覧に残り、名前宛ての送信も watch も有効なまま、peer_down も出さない。同じ id が `/events` を張り直したら印を消す。見回り（`cleanStalePeers`、30 秒ごと）で、印が `HEARTBEAT_TIMEOUT_MS`（60 秒）以上残っている peer は heartbeat の途絶と同じく消す（peer_down は `timeout`）。heartbeat では印は消えない。`/events` を張らない peer（0.12 系）は印が立たず、heartbeat 60 秒判定だけで決まる。
 - 張り直し: 0.5 秒から倍々で最大 10 秒【決定 0.2-8、変えてよい値】。hello を受けたら 0.5 秒に戻す。
 - keepalive 途絶の判定は 30 秒（keepalive 2 回分）【決定 master-cap】。
 
@@ -184,7 +185,7 @@ Tools: (既存の一覧＋confirm_channel、socket の記述を除く)
 | 未知の id で /events | `404 {error:"unknown peer (re-register)"}` | 再登録して張り直す |
 | token 不一致 | `401` | log に出し、張り直さない |
 | 同じ id で 2 本目 | 古い方に `bye(replaced)`→close | 新しい方を使う |
-| 出来事の書込失敗 | その peer を落ちたと見る（peer_down `disconnected`） | — |
+| 出来事の書込失敗 | 接続の表から外す（peer は落ちたと見ない。0.2-3） | — |
 | 旧 broker（events 無し） | — | 道具は `broker が古い（/events が無い）。broker を上げよ` の error。broker の再解決を続ける（0.2-5） |
 | channel 未確認で道具 | — | 4 章の error と確認の送り直し。3 回目は error の後に終了 |
 | channel 通知の書込失敗 | — | stdio が閉じている＝終了処理 |
@@ -233,8 +234,8 @@ Tools: (既存の一覧＋confirm_channel、socket の記述を除く)
 
 | 単位 | 触る package | 入口と出来事の形（単位の間の取り決め） | 完了の条件 | test |
 |---|---|---|---|---|
-| a. protocol | protocol | `EVENTS_ROUTE = "/events"`、`EventsQuery { id }`、出来事の型 `StreamEvent = Hello \| MessageEvent \| Keepalive \| Bye`（3.2）、`EVENTS_CONTENT_TYPE`、`HealthResponse.features: string[]`、`FEATURE_EVENTS = "events"`、`PeerDownNotice.reason` に `"disconnected"`、ndjson の 1 行の encode / decode。SessionAuthLine / SessionUserLine の削除 | 型と定数が export され、b・c が import できる | encode→decode の往復、不正行の decode が error、型の網羅 |
-| b. broker | broker | a の型どおりに `/events` を返す。接続の表（peer id → 1 本、2 本目で古い方に bye(replaced)）、message を積む 3 か所（/send-message、mesh の転送、peer-watch の peer_down）で `message` 出来事を出す、15 秒の keepalive、close で即 offline と peer_down（reason `disconnected`）、`/health` の features、/poll-messages は残す | 新旧の client が同じ broker で動く。切断から peer_down まで 1 秒未満 | route の単体、3 か所の通知、bye(replaced)、close→peer_down、keepalive の間隔、旧 client の /poll-messages |
+| a. protocol | protocol | `EVENTS_ROUTE = "/events"`、`EventsQuery { id }`、出来事の型 `StreamEvent = Hello \| MessageEvent \| Keepalive \| Bye`（3.2）、`EVENTS_CONTENT_TYPE`、`HealthResponse.features: string[]`、`FEATURE_EVENTS = "events"`、ndjson の 1 行の encode / decode。SessionAuthLine / SessionUserLine の削除 | 型と定数が export され、b・c が import できる | encode→decode の往復、不正行の decode が error、型の網羅 |
+| b. broker | broker | a の型どおりに `/events` を返す。接続の表（peer id → 1 本、2 本目で古い方に bye(replaced)）、message を積む 3 か所（/send-message、mesh の転送、peer-watch の peer_down）で `message` 出来事を出す、15 秒の keepalive、close では接続の表から外すだけ（peer は残る）、`/health` の features、/poll-messages は残す | 新旧の client が同じ broker で動く。切断で peer_down が出ない | route の単体、3 か所の通知、bye(replaced)、close で peer が残る、keepalive の間隔、旧 client の /poll-messages |
 | c. client の受信 | client（broker.ts・inbox.ts・messenger.ts） | 受信の口: `onEvent(MessageEvent)` と `onStreamState(state)` を host に渡す。pollTimer / recoverTimer を削除、/events と張り直し（0.5→10 秒）、hello で回収、旧 broker は error と再解決。生 TCP（node:net）で書き、Perry の native で動く書き方に限る（w-77f0522bfb の測定の書き方） | node と native で受信と張り直しが動く | 偽 broker で hello・message・close・404・旧 broker、backoff の値 |
 | d. client の host（stdio） | client（hosts/stdio.ts・tools/defs.ts・session.ts・config.ts） | c の口を受け、3.4 の meta で channel に送る。確認の往復（4 章）と `confirm_channel(token)`、未確認の error と終了、push の ack は確認後だけ、3.5 の instructions。socket の経路（session.ts、delivery/sessionSocket/sessionToken）を削除 | 4 章の 4 段が test で通る。socket の記述が code に無い | confirm の token の照合、未確認 1・2 回目の error と送り直し（古い token も有効）、3 回目の終了、確認前に ack しない、meta の key が識別子・空の省略 |
 | e. docs・plugin | docs、plugins/messenger（SKILL.md）、nuxt の README | 3.5・3.6 の文と導入の注意。nuxt は起動不可の対象外と書く | socket・polling の記述が無い | 文書の grep（`CLAUDE_CODE_MESSAGING_SOCKET`・`poll`） |
@@ -277,13 +278,13 @@ Tools: (既存の一覧＋confirm_channel、socket の記述を除く)
 
 **broker の振る舞いの決定（master-cap、2026-12-01）**
 
-1. `/events` が切れた peer は消さず、offline の印を付ける。一覧から外し、待っている peer に `peer_down`（`disconnected`）を出し、待ちの帳簿を整理する。同じ id で `/events` を張り直せば online に戻る。heartbeat の 60 秒で古くなれば消える。理由: 消すと張り直した client の id が変わり、配信済みで未 ack の message を失う。
+1. `/events` が切れても peer は消さず、切断の印（時刻つき、memory だけ。保存 file に入れない）を立てる（0.1-8）。同じ peer の張り直しで古い接続を閉じた時（`bye(replaced)`）と broker の終了（`bye(shutdown)`）では立てない。印の有無で一覧・名前宛て・watch・mesh・relay・protocol の gc の扱いは変わらず、peer_down も出さない。同じ id が `/events` を張り直したら印を消す（heartbeat では消さない）。見回りで印が `HEARTBEAT_TIMEOUT_MS` 以上残る peer は消し、待つ側に peer_down（`timeout`）を出す。last_seen が 60 秒より古い peer も今までどおり消す。peer が消える時（登録の解除・置き換え・見回り）は印も消す。broker の再起動後は印の無い状態から始まる。
 2. broker は `message` の出来事を流した時点で、その message を「配信済み（delivered）」にする。client はそれを前提に本文を `/get-buffered-messages` で取り（`/poll-messages` は未配信だけを返す）、ack する。
 3. 出来事で通知する所は 4 か所: 送信・relay・mesh の受け入れ・`peer_down`。
 
 **読み書きの関数**: `encodeEvent(event) → "<json>\n"`、`decodeEvent(line) → StreamEvent`（末尾の `\r` は無視）、`splitEventLines(rest, chunk) → {lines, rest}`（純粋、空行は飛ばす）、`createEventDecoder() → {push(chunk: string|Uint8Array): DecodedLine[], pending()}`（UTF-8 の多 byte 文字が chunk で割れても可）。
 
-**peer_down**: `PeerDownNotice.reason` と `PEER_DOWN_REASONS` に `"disconnected"`（`/events` の socket が閉じた）を足した。
+**peer_down**: `PeerDownNotice.reason` と `PEER_DOWN_REASONS` は `"timeout"` / `"unregistered"` のまま（0.2-3）。
 
 **旧 broker の見分け方**: `/health` の `HealthResponse.features`（省略可の `string[]`）に `FEATURE_EVENTS`（`"events"`）が無い、または `/events` が 404、または `Content-Type` が `EVENTS_MEDIA_TYPE`（`application/x-ndjson`）で始まらない。この時の error の code は `BROKER_TOO_OLD`。
 

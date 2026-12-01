@@ -17,7 +17,8 @@ interface Conn {
 
 /**
  * `/events` streams (design channel-push.md 3 章, 5.3): one open stream per peer id.
- * A second stream of the same id gets the first one `bye(replaced)`; a closed stream makes the peer offline at once.
+ * A second stream of the same id gets the first one `bye(replaced)`; a closed stream leaves the table and flags the peer
+ * as disconnected (the peer stays; the handlers' sweep drops it when the flag is left `HEARTBEAT_TIMEOUT_MS`).
  */
 export class EventHub {
   private readonly conns = new Map<string, Conn>();
@@ -53,10 +54,11 @@ export class EventHub {
     this.conns.set(id, conn);
     res.on("close", () => {
       clearInterval(conn.timer);
-      if (this.conns.get(id) !== conn) return; // replaced or shut down: not a disconnect of the peer
+      if (this.conns.get(id) !== conn) return; // replaced or shut down
+      // the peer stays, flagged as disconnected: a reconnect clears the flag; a flag left HEARTBEAT_TIMEOUT_MS makes it down
       this.conns.delete(id);
-      log.info(`events: stream of ${id} closed`);
-      h.streamClosed(id);
+      this.handlers?.streamClosed(id);
+      log.info(`events: stream of ${id} closed (disconnect flag set)`);
     });
     this.write(id, conn, {
       type: "hello",
