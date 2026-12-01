@@ -219,8 +219,17 @@ describe("channel-push end to end (real broker)", () => {
     const reopened = c.lines.length;
     await c.wait((l) => l.type === "state" && l.state === "streaming" && c.lines.indexOf(l) >= reopened, 15_000);
     await sleep(300);
+    const aFrom = a.lines.length;
     a.send("cp-c", "after-restart");
-    await c.wait((l) => l.type === "msg" && l.text === "after-restart", 15_000);
+    try {
+      await c.wait((l) => l.type === "msg" && l.text === "after-restart", 15_000);
+    } catch (e) {
+      const listed = await post(port, "/list-peers", { scope: "all", cwd: "/" });
+      const cIds = c.lines.filter((l) => l.type === "ready").map((l) => l.id);
+      const bufs = [];
+      for (const l of listed as Array<{ id: string }>) bufs.push([l.id, await post(port, "/get-buffered-messages", { id: l.id })]);
+      throw new Error(`DIAG a=${JSON.stringify(a.lines.slice(aFrom))} c=${JSON.stringify(c.lines)} cIds=${JSON.stringify(cIds)} peers=${JSON.stringify(listed)} bufs=${JSON.stringify(bufs)} ${String(e).slice(0, 50)}`);
+    }
   }, 40_000);
 
   it("e: an old client (no /events, /poll-messages only) still works", async () => {

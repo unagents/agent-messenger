@@ -5,8 +5,12 @@ import { createMessengerClient } from "../../dist/index.mjs";
 
 const out = (o) => process.stdout.write(JSON.stringify({ ...o, t: Date.now() }) + "\n");
 const client = createMessengerClient({
-  log: () => {},
-  streamHandlers: { onStreamState: (state, error) => out({ type: "state", state, code: error?.code ?? null }) },
+  // diagnostics: only printed by a failing test (DIAG)
+  log: (s) => out({ type: "log", s: String(s) }),
+  streamHandlers: {
+    onStreamState: (state, error) => out({ type: "state", state, code: error?.code ?? null }),
+    onEvent: (ev) => out({ type: "event", ev }),
+  },
   streamTiming: { reconnectMinMs: 100, reconnectMaxMs: 300 },
 });
 client.onMessage((m) => out({ type: "msg", id: m.id, text: m.text, mode: m.mode, from_name: m.from_name }));

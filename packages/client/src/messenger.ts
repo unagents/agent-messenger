@@ -192,6 +192,8 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
   /** the re-resolution in progress (close() waits for it) */
   let inflightReresolve: Promise<void> | null = null;
   let streamRestartPending = false;
+  /** a fetch was skipped while resolving: run it when the resolution is over */
+  let fetchPending = false;
 
   const handlers = options.streamHandlers ?? {};
   const stream = createEventStream({
@@ -267,6 +269,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     } finally {
       if (inflightReresolve === p) inflightReresolve = null;
       restartStreamIfPending();
+      if (fetchPending) void fetchMessages();
     }
   }
 
@@ -279,7 +282,13 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
 
   /** Fetch bodies through /poll-messages + ack (the existing path) after `hello` / a `message` event. */
   async function fetchMessages() {
-    if (resolving || closed) return;
+    if (closed) return;
+    if (resolving) {
+      // a `message` event / hello during a re-resolution: fetch once it is over (the broker counts it delivered already)
+      fetchPending = true;
+      return;
+    }
+    fetchPending = false;
     try {
       await inbox.poll(true);
       noteOk();
@@ -509,6 +518,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       resolving = false;
       if (inflightReresolve !== null) inflightReresolve = null;
       restartStreamIfPending();
+      if (fetchPending) void fetchMessages();
     }
   }
 
