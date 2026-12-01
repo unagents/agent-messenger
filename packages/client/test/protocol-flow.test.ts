@@ -295,7 +295,8 @@ describe("library API as a server: re-sending definitions", () => {
       expect(c.peer.id).not.toBe(oldId);
       const peers = await raw<{ name: string; protocols?: { name: string; hash: string }[] }[]>("/list-peers", { scope: "all", cwd: "/", git_root: null, protocol: "rereg-proto" }, p);
       expect(peers.map((x) => [x.name, x.protocols?.[0]?.hash])).toEqual([["rereg-srv", info.hash]]);
-      expect(logs.some((m) => m.includes("re-registering"))).toBe(true);
+      // whichever notices the forgotten peer first re-registers: the /events reconnect (unknown peer) or the heartbeat
+      expect(logs.some((m) => m.includes("re-registering") || m.includes("Re-resolving broker (events: unknown peer)"))).toBe(true);
     } finally {
       await c.close().catch(() => {});
       await stop(b);
