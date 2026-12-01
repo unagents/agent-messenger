@@ -48,6 +48,8 @@ PATH=<その dir>:$PATH PERRY_HOME=<perry の rel/ と clang がある dir> node
 
 linux-x64 では GNU binutils 2.42 の `nm` / `objcopy` だけでも `[strip-dedup]` が完了することを確認している。release の build は上の `llvm-tools` を PATH に入れて行う。
 
+0.12.3 の linux-x64 は 202 で build した。clang が無い host では、LLVM 公式の `LLVM-23.1.1-Linux-X64` を作業 dir に展開して使った。
+
 ### 公開手順
 
 publish の順序は protocol → broker → client → platform 2 種 → cli。基本手順と broker 切替・ロールバックは [`release-0.5.0.md`](release-0.5.0.md)、各版の変更点と互換性は `release-<version>.md` を参照。
