@@ -13,13 +13,14 @@ broker は「誰が誰からの返答を待っているか」を帳簿に持ち�
 | `POST /watch` | `{ id: 待つ側の peer id, target: 相手の peer id か名前 }` | `{ ok: true, target_id, target_name }` |
 | `POST /unwatch` | `{ id, target }` | `{ ok: true, removed: 件数 }` |
 
-- `/watch` の `target` は `/send-message` の `to` と同じ解決をする。相手が居ない時・名前が複数に当たる時は `/send-message` と同じ error（`{ ok: false, error }`）。`id` が自 broker に登録した peer でない時は `{ ok: false, error: "unknown peer" }`。
+- `/watch` の `target` は `/send-message` の `to` と同じ解決をする。相手が居ない時・名前が複数に当たる時は `/send-message` と同じ error（`{ ok: false, error }`）。`id` が自 broker に登録した peer でない時は `{ ok: false, error: "unknown peer" }`。`target` が `id` 自身に当たる時は `{ ok: false, error: "cannot watch yourself" }`（自分は待てない。自分宛ての message は他の組に影響しない）。
 - `/unwatch` の `target` は id、または今の一覧に居る peer の名前。該当が無くても `{ ok: true, removed: 0 }`。
 
 ### 1.2 帳簿
 
 - `(待つ側 id, 相手 id)` の組の集合。同じ組の登録は 1 件にまとめる。
 - `broker.json` の `watches` に、message と同じ仕組み（debounce 付きの snapshot）で保存する。空の時は項目ごと省く。
+- 保存 file を読む時、待つ側か相手が peers に居ない組は捨てる。
 
 ### 1.3 帳簿から消える時
 
@@ -44,3 +45,9 @@ broker は「誰が誰からの返答を待っているか」を帳簿に持ち�
 ### 1.5 mesh
 
 相手が別の broker に居る（自 broker に複製として居る）場合も `/watch` できる。同期でその相手が一覧から外れた時、または元の broker の同期が途絶えて複製が掃除された時に d を行う。待つ側は自 broker に登録した peer に限る。
+
+### 1.6 今の版の限り
+
+- 待つ側の client が登録し直して id が変わると、古い id の待受は c で消える。張り直しは client がする事で、今の版の client は自動で張り直さない。
+- 相手の session が別の broker に移った時、待つ側の broker が気付く経路によって `reason` は `"timeout"`（複製が同期から外れた・同期が途絶えた）にも `"unregistered"`（同じ pid・hostname の登録で置き換えられた）にもなり得る。
+- fallback broker から relay された message（`/relay-messages`）は、a の返答の判定に使わない（帳簿から消さない）。
