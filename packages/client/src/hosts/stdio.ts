@@ -1,12 +1,7 @@
 import { randomBytes } from "node:crypto";
-import {
-  channelMeta,
-  CONFIRM_TOOL,
-  UNCONFIRMED_CALL_LIMIT,
-  type ChannelKind,
-  type StreamError,
-  type StreamState,
-} from "@unagents/messenger-protocol";
+import type { ChannelKind, StreamError, StreamState } from "@unagents/messenger-protocol";
+import { channelMeta } from "../channel-meta.js";
+import { CONFIRM_TOOL, UNCONFIRMED_CALL_LIMIT } from "../constants.js";
 import type { ClientConfig } from "../config.js";
 import type { InboundMessage, Notifier } from "../inbox.js";
 import { createStdioServer } from "../mcp.js";

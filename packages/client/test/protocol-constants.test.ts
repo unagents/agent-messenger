@@ -5,6 +5,7 @@
 import { createHash } from "node:crypto";
 import * as protocol from "@unagents/messenger-protocol";
 import { describe, expect, it } from "vitest";
+import { channelMeta as localChannelMeta } from "../src/channel-meta.js";
 import * as local from "../src/constants.js";
 import { canonicalJSON, protocolHash } from "../src/hash.js";
 
@@ -20,6 +21,27 @@ describe("client protocol constants match @unagents/messenger-protocol", () => {
 
   it("peer watch mode", () => {
     expect(local.PEER_DOWN_MODE).toBe(protocol.PEER_DOWN_MODE);
+  });
+
+  it("channel confirm and meta key pattern", () => {
+    expect(local.CONFIRM_TOOL).toBe(protocol.CONFIRM_TOOL);
+    expect(local.UNCONFIRMED_CALL_LIMIT).toBe(protocol.UNCONFIRMED_CALL_LIMIT);
+    expect(local.CHANNEL_META_KEY_PATTERN.source).toBe(protocol.CHANNEL_META_KEY_PATTERN.source);
+    expect(local.CHANNEL_META_KEY_PATTERN.flags).toBe(protocol.CHANNEL_META_KEY_PATTERN.flags);
+  });
+});
+
+const META_SAMPLES: Record<string, string | number | boolean | undefined | null>[] = [
+  {},
+  { kind: "confirm", token: "abc" },
+  { kind: "unread", count: 3, from_name: "a", from_id: "", protocol: undefined, protocol_warning: null },
+  { kind: "message", "bad-key": "x", "日本": "y", ok_key: true, zero: 0, f: false },
+  { kind: "peer_down", peer_name: "n", reason: "timeout", " sp": "z" },
+];
+
+describe("channelMeta matches @unagents/messenger-protocol", () => {
+  it("same output on every sample", () => {
+    for (const s of META_SAMPLES) expect(localChannelMeta(s)).toEqual(protocol.channelMeta(s));
   });
 });
 

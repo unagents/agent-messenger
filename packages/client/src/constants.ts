@@ -104,3 +104,11 @@ export const KEEPALIVE_TIMEOUT_MS = 30_000;
 export const RECONNECT_MIN_MS = 500;
 export const RECONNECT_MAX_MS = 10_000;
 export const EVENT_LINE_MAX_BYTES = 64 * 1024;
+
+/**
+ * Channel confirm and channel meta (design channel-push 3.4 / 4 章). Copies of the values in
+ * `@unagents/messenger-protocol` for the same reason as above; `test/protocol-constants.test.ts` pins them.
+ */
+export const CONFIRM_TOOL = "confirm_channel";
+export const UNCONFIRMED_CALL_LIMIT = 3;
+export const CHANNEL_META_KEY_PATTERN = /^[A-Za-z0-9_]+$/;
