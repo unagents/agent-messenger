@@ -163,6 +163,90 @@ export function createDechunker(): { push(buf: Buffer): Buffer[]; done(): boolea
   };
 }
 
+// --- receive path used by the stream (Perry native safe) ---
+// Perry native: an array returned from a closure-object method (createDechunker().push / createEventDecoder().push)
+// does not arrive as an array at the caller. So the stream uses module functions with explicit state objects,
+// returning a count and pushing results into an array the caller passes in.
+
+export interface DechunkState {
+  pending: Buffer;
+  /** bytes left in the current chunk; -1 = expecting a size line; -2 = expecting CRLF after data */
+  remaining: number;
+  finished: boolean;
+}
+
+export function newDechunkState(): DechunkState {
+  return { pending: Buffer.alloc(0), remaining: -1, finished: false };
+}
+
+/** Feed `buf` to the chunked decoder; payload pieces are pushed to `out`. Returns the number pushed. */
+export function dechunkInto(st: DechunkState, buf: Buffer, out: Buffer[]): number {
+  let n = 0;
+  st.pending = st.pending.length > 0 ? Buffer.concat([st.pending, buf]) : buf;
+  while (!st.finished) {
+    if (st.remaining === -1) {
+      const eol: number = st.pending.indexOf("\r\n");
+      if (eol === -1) break;
+      const size: number = parseInt(st.pending.subarray(0, eol).toString("ascii").split(";")[0], 16);
+      st.pending = st.pending.subarray(eol + 2);
+      if (!Number.isFinite(size)) throw new Error("bad chunk size");
+      if (size === 0) {
+        st.finished = true;
+        break;
+      }
+      st.remaining = size;
+    } else if (st.remaining === -2) {
+      if (st.pending.length < 2) break;
+      st.pending = st.pending.subarray(2);
+      st.remaining = -1;
+    } else {
+      if (st.pending.length === 0) break;
+      const take: number = Math.min(st.remaining, st.pending.length);
+      out.push(st.pending.subarray(0, take));
+      n++;
+      st.pending = st.pending.subarray(take);
+      st.remaining -= take;
+      if (st.remaining === 0) st.remaining = -2;
+    }
+  }
+  return n;
+}
+
+export interface LineState {
+  /** bytes after the last `\n` */
+  pending: Buffer;
+}
+
+export function newLineState(): LineState {
+  return { pending: Buffer.alloc(0) };
+}
+
+/**
+ * Split `buf` into ndjson lines (bytes are kept until `\n`, so split UTF-8 is safe) and decode each;
+ * results are pushed to `out`. Returns the number pushed. Throws EventDecodeError on a line over `maxBytes`.
+ */
+export function decodeLinesInto(st: LineState, buf: Buffer, out: DecodedLine[], maxBytes: number = EVENT_LINE_MAX_BYTES): number {
+  let n = 0;
+  st.pending = st.pending.length > 0 ? Buffer.concat([st.pending, buf]) : buf;
+  let j: number = st.pending.indexOf(10);
+  while (j !== -1) {
+    const lb: Buffer = st.pending.subarray(0, j);
+    st.pending = st.pending.subarray(j + 1);
+    j = st.pending.indexOf(10);
+    if (lb.length === 0 || (lb.length === 1 && lb[0] === 13)) continue;
+    const line: string = lb.toString("utf8");
+    if (lb.length > maxBytes) throw new EventDecodeError("line too long", line.slice(0, 80));
+    try {
+      out.push({ ok: true, event: decodeEvent(line) });
+    } catch (e) {
+      out.push({ ok: false, error: e instanceof EventDecodeError ? e : new EventDecodeError(String(e), line) });
+    }
+    n++;
+  }
+  if (st.pending.length > maxBytes) throw new EventDecodeError("line too long", st.pending.subarray(0, 80).toString("utf8"));
+  return n;
+}
+
 // --- receiver ---
 
 export interface EventStreamOptions {
@@ -324,8 +408,8 @@ export function createEventStream(opts: EventStreamOptions): EventStream {
     sock = s;
     let head: Buffer = Buffer.alloc(0);
     let headerDone = false;
-    let dechunk: ReturnType<typeof createDechunker> | null = null;
-    const decoder = createEventDecoder();
+    let dechunk: DechunkState | null = null;
+    const lineSt: LineState = newLineState();
     /** a 404 answer's body read so far (null: not a 404); `len404` = its Content-Length (-1: read to the close) */
     let body404: Buffer | null = null;
     let len404 = -1;
@@ -350,16 +434,20 @@ export function createEventStream(opts: EventStreamOptions): EventStream {
     };
 
     const handleBody = async (buf: Buffer) => {
-      const pieces = dechunk ? dechunk.push(buf) : [buf];
-      for (const p of pieces) {
-        let lines: DecodedLine[];
+      const pieces: Buffer[] = [];
+      if (dechunk !== null) dechunkInto(dechunk, buf, pieces);
+      else pieces.push(buf);
+      for (let pi = 0; pi < pieces.length; pi++) {
+        const p: Buffer = pieces[pi];
+        const lines: DecodedLine[] = [];
         try {
-          lines = decoder.push(p);
+          decodeLinesInto(lineSt, p, lines);
         } catch (e) {
           lost(streamError("BAD_EVENT", e instanceof Error ? e.message : String(e)));
           return;
         }
-        for (const l of lines) {
+        for (let li = 0; li < lines.length; li++) {
+          const l: DecodedLine = lines[li];
           if (g !== gen) return;
           armKeepalive(g);
           if (!l.ok) {
@@ -436,7 +524,7 @@ export function createEventStream(opts: EventStreamOptions): EventStream {
           oldBroker(`content-type ${hd["content-type"] ?? "(none)"}`);
           return;
         }
-        if ((hd["transfer-encoding"] ?? "").toLowerCase() === "chunked") dechunk = createDechunker();
+        if ((hd["transfer-encoding"] ?? "").toLowerCase() === "chunked") dechunk = newDechunkState();
         if (rest.length > 0) chain = chain.then(() => handleBody(rest));
         return;
       }

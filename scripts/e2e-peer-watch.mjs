@@ -56,14 +56,20 @@ class Mcp {
 }
 
 const port = await freePort();
-const benv = { ...baseEnv(), AGENT_MESSENGER_PORT: String(port), AGENT_MESSENGER_BIND: "127.0.0.1", AGENT_MESSENGER_TOKEN: TOKEN, AGENT_MESSENGER_DISCOVERY: "off", AGENT_MESSENGER_STATE: join(TMP, "broker.json"), AGENT_MESSENGER_BROKER_ID: "e2e-pw" };
+const benv = { ...baseEnv(), HOME: TMP, AGENT_MESSENGER_PORT: String(port), AGENT_MESSENGER_BIND: "127.0.0.1", AGENT_MESSENGER_TOKEN: TOKEN, AGENT_MESSENGER_DISCOVERY: "off", AGENT_MESSENGER_STATE: join(TMP, "broker.json"), AGENT_MESSENGER_BROKER_ID: "e2e-pw" };
 const broker = spawn(process.execPath, [BROKER], { env: benv, stdio: ["ignore", "ignore", "pipe"] });
 procs.push(broker);
-await sleep(1500);
+// wait until the broker answers /health (a slow start must not send the client to a fallback broker)
+for (let i = 0; ; i++) {
+  try { if ((await fetch(`http://127.0.0.1:${port}/health`)).ok) break; } catch {}
+  if (i >= 300) throw new Error(`broker did not answer /health on ${port}`);
+  await sleep(100);
+}
 let n = 0;
 async function client(name) {
   n++;
-  const env = { ...baseEnv(), AGENT_MESSENGER_HOST: "127.0.0.1", AGENT_MESSENGER_PORT: String(port), AGENT_MESSENGER_TOKEN: TOKEN, AGENT_MESSENGER_CONFIG: join(TMP, "no-config.json"), AGENT_MESSENGER_CLIENT_STATE: join(TMP, `cs-${n}.json`), AGENT_MESSENGER_DISCOVERY: "off" };
+  // HOME → TMP: the client's state dir (~/.agent-messenger) stays inside TMP; BROKER_CMD "false": never start a fallback broker
+  const env = { ...baseEnv(), HOME: TMP, AGENT_MESSENGER_HOST: "127.0.0.1", AGENT_MESSENGER_PORT: String(port), AGENT_MESSENGER_TOKEN: TOKEN, AGENT_MESSENGER_CONFIG: join(TMP, "no-config.json"), AGENT_MESSENGER_CLIENT_STATE: join(TMP, `cs-${n}.json`), AGENT_MESSENGER_DISCOVERY: "off", AGENT_MESSENGER_BROKER_CMD: "false" };
   const c = new Mcp(name, env); await c.init();
   console.log(name, "confirm_channel:", await c.confirm());
   await sleep(800);

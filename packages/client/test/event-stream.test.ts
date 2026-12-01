@@ -8,8 +8,8 @@ import * as protocol from "@unagents/messenger-protocol";
 import type { MessageEvent, StreamError, StreamState } from "@unagents/messenger-protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import * as local from "../src/constants.js";
-import { createEventDecoder, createEventStream, decodeEvent, splitEventLines } from "../src/event-stream.js";
-import type { EventStream } from "../src/event-stream.js";
+import { createEventDecoder, createEventStream, dechunkInto, decodeEvent, decodeLinesInto, newDechunkState, newLineState, splitEventLines } from "../src/event-stream.js";
+import type { DecodedLine, EventStream } from "../src/event-stream.js";
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -65,6 +65,37 @@ describe("client copies match @unagents/messenger-protocol", () => {
       const part = bytes.subarray(i, i + 7);
       expect(JSON.stringify(c.push(part))).toBe(JSON.stringify(p.push(part)));
     }
+  });
+
+  it("decodeLinesInto / dechunkInto (native-safe path) agree with the protocol decoder", () => {
+    const text = LINES.join("\n") + '\n\r\n{"type":"message","message_id":1,"mode":"push","from_id":"x","from_name":"日本語"}\n';
+    const bytes = Buffer.from(text, "utf8");
+    for (const step of [1, 3, 7, 64]) {
+      const p = protocol.createEventDecoder();
+      const want: unknown[] = [];
+      const st = newLineState();
+      const got: DecodedLine[] = [];
+      for (let i = 0; i < bytes.length; i += step) {
+        const part = bytes.subarray(i, i + step);
+        want.push(...p.push(part));
+        decodeLinesInto(st, part, got);
+      }
+      expect(JSON.stringify(got)).toBe(JSON.stringify(want));
+    }
+    // chunked: same bytes wrapped in chunks, fed in odd pieces
+    let wire = "";
+    for (let i = 0; i < bytes.length; i += 10) {
+      const c = bytes.subarray(i, i + 10);
+      wire += c.length.toString(16) + "\r\n" + c.toString("latin1") + "\r\n";
+    }
+    wire += "0\r\n\r\n";
+    const wireBytes = Buffer.from(wire, "latin1");
+    const ds = newDechunkState();
+    const out: Buffer[] = [];
+    for (let i = 0; i < wireBytes.length; i += 5) dechunkInto(ds, wireBytes.subarray(i, i + 5), out);
+    expect(Buffer.concat(out).equals(bytes)).toBe(true);
+    expect(ds.finished).toBe(true);
+    expect(() => decodeLinesInto(newLineState(), Buffer.from("x".repeat(20)), [], 10)).toThrow("line too long");
   });
 });
 
