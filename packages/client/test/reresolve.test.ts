@@ -79,7 +79,7 @@ function setup() {
     AGENT_MESSENGER_BROKER_CMD: `${process.execPath} ${wrapper}`,
     AGENT_MESSENGER_NAME: "reresolve-client",
   };
-  cleanups.push(() => {
+  cleanups.push(async () => {
     let pids: string[] = [];
     try {
       pids = readFileSync(pidFile, "utf8").split("\n").filter(Boolean);
@@ -93,6 +93,19 @@ function setup() {
         // already gone
       }
     }
+    // a detached fallback broker writes its state file on SIGTERM: wait until it is gone before removing the dir
+    const gone = (pid: string) => {
+      try {
+        process.kill(Number(pid), 0);
+        return false;
+      } catch {
+        return true;
+      }
+    };
+    if (!(await until(() => pids.every(gone), 5000))) {
+      for (const pid of pids.filter((p) => !gone(p))) process.kill(Number(pid), "SIGKILL");
+      await until(() => pids.every(gone), 2000);
+    }
     rmSync(dir, { recursive: true, force: true });
   });
   return { originalEnv, clientEnv };
@@ -103,6 +116,7 @@ async function startClient(env: Record<string, string | undefined>) {
   cleanups.push(() => c.close().then(() => undefined));
   expect(await c.waitFor(() => /Registered as peer/.test(c.stderrText()), 15000)).toBe(true);
   await c.initialize();
+  await c.confirm();
   return c;
 }
 
