@@ -84,7 +84,7 @@ describe("http", () => {
     const res = await fetch(`${url}/health`);
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toBe("application/json");
-    expect(await res.json()).toEqual({ status: "ok", version: VERSION, id: "test-broker", port: b.port, peers: 0 });
+    expect(await res.json()).toEqual({ status: "ok", version: VERSION, id: "test-broker", port: b.port, peers: 0, features: ["events"] });
   });
 
   test("non-POST returns the text banner; unknown POST is 404; bad JSON is 500", async () => {
