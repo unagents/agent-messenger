@@ -101,22 +101,29 @@ export function splitEventLines(rest: string, chunk: string, maxBytes = EVENT_LI
 
 export type DecodedLine = { ok: true; event: StreamEvent } | { ok: false; error: EventDecodeError };
 
-export function createEventDecoder(maxBytes = EVENT_LINE_MAX_BYTES): { push(chunk: string | Uint8Array): DecodedLine[]; pending(): string } {
+// `feed` is the name used by the receiver: under Perry (native) a method call named `.push(...)`
+// on a non-array object can be dispatched as Array.prototype.push. `push` stays for the tests.
+export function createEventDecoder(maxBytes = EVENT_LINE_MAX_BYTES): { push(chunk: string | Uint8Array): DecodedLine[]; feed(chunk: string | Uint8Array): DecodedLine[]; pending(): string } {
   const td = new TextDecoder("utf-8");
   let rest = "";
+  const feed = (chunk: string | Uint8Array): DecodedLine[] => {
+    const text = typeof chunk === "string" ? chunk : td.decode(chunk, { stream: true });
+    const r = splitEventLines(rest, text, maxBytes);
+    rest = r.rest;
+    const out: DecodedLine[] = [];
+    for (let i = 0; i < r.lines.length; i++) {
+      const line = r.lines[i];
+      try {
+        out.push({ ok: true, event: decodeEvent(line) });
+      } catch (e) {
+        out.push({ ok: false, error: e instanceof EventDecodeError ? e : new EventDecodeError(String(e), line) });
+      }
+    }
+    return out;
+  };
   return {
-    push(chunk) {
-      const text = typeof chunk === "string" ? chunk : td.decode(chunk, { stream: true });
-      const r = splitEventLines(rest, text, maxBytes);
-      rest = r.rest;
-      return r.lines.map((line): DecodedLine => {
-        try {
-          return { ok: true, event: decodeEvent(line) };
-        } catch (e) {
-          return { ok: false, error: e instanceof EventDecodeError ? e : new EventDecodeError(String(e), line) };
-        }
-      });
-    },
+    push: feed,
+    feed,
     pending: () => rest,
   };
 }
@@ -124,12 +131,11 @@ export function createEventDecoder(maxBytes = EVENT_LINE_MAX_BYTES): { push(chun
 // --- chunked transfer decoding (incremental) ---
 
 /** Incremental `Transfer-Encoding: chunked` decoder. Returns the payload bytes of each fed piece. */
-export function createDechunker(): { push(buf: Buffer): Buffer[]; done(): boolean } {
+export function createDechunker(): { push(buf: Buffer): Buffer[]; feed(buf: Buffer): Buffer[]; done(): boolean } {
   let pending: Buffer = Buffer.alloc(0);
   let remaining = -1; // bytes left in the current chunk; -1 = expecting a size line; -2 = expecting CRLF after data
   let finished = false;
-  return {
-    push(buf) {
+  const feed = (buf: Buffer): Buffer[] => {
       const out: Buffer[] = [];
       pending = pending.length ? Buffer.concat([pending, buf]) : buf;
       while (!finished) {
@@ -158,7 +164,10 @@ export function createDechunker(): { push(buf: Buffer): Buffer[]; done(): boolea
         }
       }
       return out;
-    },
+  };
+  return {
+    push: feed,
+    feed,
     done: () => finished,
   };
 }
@@ -329,16 +338,34 @@ export function createEventStream(opts: EventStreamOptions): EventStream {
     armKeepalive(g); // also bounds the connect + header phase
 
     const handleBody = async (buf: Buffer) => {
-      const pieces = dechunk ? dechunk.push(buf) : [buf];
-      for (const p of pieces) {
+      try {
+        await handleBodyInner(buf);
+      } catch (e) {
+        if (g !== gen) return;
+        opts.log(`Event stream handling failed: ${e instanceof Error ? e.message : String(e)} — reconnecting`);
+        lost(streamError("STREAM_LOST", e instanceof Error ? e.message : String(e)));
+      }
+    };
+
+    const handleBodyInner = async (buf: Buffer) => {
+      let pieces: Buffer[];
+      try {
+        pieces = dechunk ? dechunk.feed(buf) : [buf];
+      } catch (e) {
+        lost(streamError("BAD_EVENT", e instanceof Error ? e.message : String(e)));
+        return;
+      }
+      for (let pi = 0; pi < pieces.length; pi++) {
+        const p = pieces[pi];
         let lines: DecodedLine[];
         try {
-          lines = decoder.push(p);
+          lines = decoder.feed(p);
         } catch (e) {
           lost(streamError("BAD_EVENT", e instanceof Error ? e.message : String(e)));
           return;
         }
-        for (const l of lines) {
+        for (let li = 0; li < lines.length; li++) {
+          const l = lines[li];
           if (g !== gen) return;
           armKeepalive(g);
           if (!l.ok) {
