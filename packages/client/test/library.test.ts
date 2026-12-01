@@ -228,6 +228,9 @@ describe("createMessengerClient", () => {
       if (calls === 1) throw new Error("first attempt fails");
     });
     await raw("/send-message", { to: "lib-a2", from_id: "cli", from_name: "tester", text: "in2" });
+    // channel-push: no retry timer; the next fetch (here: the next message event) retries the failed one first
+    expect(await until(() => ids.length >= 1, 5000)).toBe(true);
+    await raw("/send-message", { to: "lib-a2", from_id: "cli", from_name: "tester", text: "in2-next" });
     expect(await until(() => ids.length >= 2, 8000)).toBe(true);
     expect(ids[0]).toBe(ids[1]);
     expect(await until(async () => (await buffered(a.peer.id as string)).messages.length === 0, 5000)).toBe(true);
