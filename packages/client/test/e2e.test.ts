@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CAPABILITIES, INSTRUCTIONS, TOOLS, VERSION } from "../src/index.js";
+import { CONFIRM_TOOL_DESCRIPTOR } from "../src/hosts/stdio.js";
 import { baseEnv, McpTestClient, sleep, startBroker, startClientProcess } from "./helpers.js";
 
 const PORT = 17901 + Math.floor(Math.random() * 1000);
@@ -67,14 +68,16 @@ describe("mcp stdio", () => {
     });
     expect(init.capabilities).toEqual(CAPABILITIES);
     c.notify("notifications/initialized");
+    await c.confirm();
 
     const tools = await c.request<{ tools: unknown[] }>("tools/list");
-    expect(tools).toEqual({ tools: TOOLS });
+    expect(tools).toEqual({ tools: [...TOOLS, CONFIRM_TOOL_DESCRIPTOR] });
     expect(INSTRUCTIONS.startsWith(`agent-messenger v${VERSION}\n`)).toBe(true);
     for (const t of TOOLS) expect(t.description.startsWith(`[agent-messenger v${VERSION}] `)).toBe(true);
     for (const t of TOOLS) expect(t.annotations.title).toBe(`${t.name} (v${VERSION})`);
     expect((tools.tools as { name: string }[]).map((t) => t.name).sort()).toEqual([
       "check_messages",
+      "confirm_channel",
       "get_broker",
       "get_protocol",
       "list_peers",
@@ -117,6 +120,8 @@ describe("mcp stdio", () => {
     const master = await mcpClient("master");
     await cap.initialize();
     await master.initialize();
+    await cap.confirm();
+    await master.confirm();
 
     const sn = await cap.callTool("set_name", { name: "cap-renamed" });
     expect(sn.content[0].text).toBe('Name set: "cap-renamed"');
@@ -127,14 +132,16 @@ describe("mcp stdio", () => {
     const sm = await master.callTool("send_message", { to: "cap-renamed", message: "ping from master", delivery: "push" });
     expect(sm.content[0].text).toMatch(/Message sent to cap-renamed/);
 
-    await cap.waitFor(() => cap.notifications.length > 0, 4000);
-    expect(cap.notifications.length, "channel notification should arrive").toBe(1);
-    const n = cap.notifications[0];
+    const msgs = () => cap.notifications.filter((x) => (x.params as { meta?: { kind?: string } }).meta?.kind === "message");
+    await cap.waitFor(() => msgs().length > 0, 4000);
+    expect(msgs().length, "channel notification should arrive").toBe(1);
+    const n = msgs()[0];
     expect(n.method).toBe("notifications/claude/channel");
     const params = n.params as { content: string; meta: Record<string, string> };
     expect(params.content).toBe("ping from master");
     expect(params.meta.from_name).toBe("master");
-    expect(params.meta.from_cwd).toBe(process.cwd());
+    expect(params.meta.kind).toBe("message");
+    expect(params.meta.reply_to).toBe("master");
     expect(typeof params.meta.from_id).toBe("string");
     expect(typeof params.meta.sent_at).toBe("string");
 
@@ -162,6 +169,7 @@ describe("mcp stdio", () => {
     // between polls is picked up by check_messages itself (pollBroker(false)).
     const cap = await mcpClient("cap-buf");
     await cap.initialize();
+    await cap.confirm();
     const peers = await post<{ id: string; name: string }[]>("/list-peers", { scope: "all", cwd: "/", git_root: null });
     const me = peers.find((p) => p.name === "cap-buf")!;
     // deliver through the broker directly, mark delivered (poll) so the client's own poll does not push it

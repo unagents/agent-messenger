@@ -1,16 +1,15 @@
 /**
- * send_message delivery "pull" (default): the session receives only an unread
- * notice line (no message text); the text stays at the broker until
- * check_messages. send_ping: a one-line ping notice, never in check_messages.
+ * send_message delivery "pull" (default): the session receives only a kind=unread channel
+ * event (no message text); the text stays at the broker until check_messages.
+ * send_ping: a kind=ping channel event, never in check_messages.
+ * Before confirm_channel nothing but kind=confirm goes out (design 4 章).
  */
 import type { ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
-import { createServer } from "node:net";
-import type { Server } from "node:net";
-import { hostname, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { baseEnv, sleep, startBroker, startClientProcess } from "./helpers.js";
+import { baseEnv, type McpTestClient, sleep, startBroker, startClientProcess } from "./helpers.js";
 
 const PORT = 18901 + Math.floor(Math.random() * 1000);
 const TOKEN = "test-token";
@@ -29,22 +28,19 @@ const env = {
 
 let broker: ChildProcess;
 
-/** unix socket server standing in for the Claude Code session inbox; collects posted lines */
-function sessionInbox(sockPath: string): Promise<{ server: Server; lines: any[] }> {
-  const lines: any[] = [];
-  const server = createServer((c) => {
-    let buf = "";
-    c.on("data", (d) => {
-      buf += d;
-      let i: number;
-      while ((i = buf.indexOf("\n")) !== -1) {
-        lines.push(JSON.parse(buf.slice(0, i)));
-        buf = buf.slice(i + 1);
-      }
-    });
-    c.on("end", () => c.end());
+async function post<T = any>(path: string, body: unknown): Promise<T> {
+  const res = await fetch(`http://127.0.0.1:${PORT}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` },
+    body: JSON.stringify(body),
   });
-  return new Promise((r) => server.listen(sockPath, () => r({ server, lines })));
+  return res.json() as Promise<T>;
+}
+
+type Ev = { content: string; meta: Record<string, string> };
+/** channel events of one kind, in arrival order */
+function events(c: McpTestClient, kind: string): Ev[] {
+  return c.notifications.map((n) => n.params as Ev).filter((p) => p?.meta?.kind === kind);
 }
 
 beforeAll(async () => {
@@ -61,102 +57,114 @@ afterAll(async () => {
 });
 
 describe("delivery=pull (default) and send_ping", () => {
-  it("session socket gets one unread notice per new message set; check_messages returns the text and stops the notices", async () => {
-    const { server, lines } = await sessionInbox(join(dir, "session.sock"));
-    const cap = await startClientProcess({
-      ...env,
-      AGENT_MESSENGER_NAME: "cap-pull",
-      CLAUDE_CODE_MESSAGING_SOCKET: join(dir, "session.sock"),
-      CLAUDE_CODE_MESSAGING_TOKEN: "tok",
-    });
+  it("one kind=unread event per new message set; check_messages returns the text and stops the events", async () => {
+    const cap = await startClientProcess({ ...env, AGENT_MESSENGER_NAME: "cap-pull" });
     await cap.initialize();
+    await cap.confirm();
     const master = await startClientProcess({ ...env, AGENT_MESSENGER_NAME: "master-pull" });
     await master.initialize();
+    await master.confirm();
 
-    // 1st message → exactly one notice line (auth + user), no text
+    // 1st message → exactly one unread event, no text
     await master.callTool("send_message", { to: "cap-pull", message: "secret body one" });
-    await cap.waitFor(() => lines.filter((l) => l.type === "user").length >= 1, 5000);
-    const users = () => lines.filter((l) => l.type === "user").map((l) => l.message.content as string);
-    expect(lines[0]).toEqual({ type: "auth", token: "tok" });
-    expect(users()).toEqual([`[agent-messenger] 未読 1 件（from master-pull@${hostname()}）。check_messages で受信してください`]);
-    expect(users()[0]).not.toMatch(/secret body/);
-    expect(cap.notifications.length, "no channel push").toBe(0);
+    await cap.waitFor(() => events(cap, "unread").length >= 1, 5000);
+    const u = () => events(cap, "unread");
+    expect(u()[0].content).toBe("未読 1 件。check_messages で読む");
+    expect(u()[0].meta).toMatchObject({ kind: "unread", count: "1", from_name: "master-pull" });
+    expect(JSON.stringify(u()[0])).not.toMatch(/secret body/);
+    expect(events(cap, "message").length, "no message event").toBe(0);
 
-    // polls keep running but the same message does not produce another notice
+    // the same message does not produce another event
     await sleep(2500);
-    expect(users().length).toBe(1);
+    expect(u().length).toBe(1);
 
-    // 2nd message → the notice is renewed with the unread total
+    // 2nd message → the event is renewed with the unread total
     await master.callTool("send_message", { to: "cap-pull", message: "secret body two", delivery: "pull" });
-    await cap.waitFor(() => users().length >= 2, 5000);
-    expect(users()[1]).toBe(`[agent-messenger] 未読 2 件（from master-pull@${hostname()}）。check_messages で受信してください`);
-    expect(users()[1]).not.toMatch(/secret body/);
+    await cap.waitFor(() => u().length >= 2, 5000);
+    expect(u()[1].content).toBe("未読 2 件。check_messages で読む");
+    expect(u()[1].meta.count).toBe("2");
+    expect(JSON.stringify(u()[1])).not.toMatch(/secret body/);
 
     // check_messages returns both texts (not acknowledged before this call)
     const cm = await cap.callTool("check_messages", {});
     expect(cm.content[0].text).toMatch(/^2 message\(s\):\n\n/);
     expect(cm.content[0].text).toMatch(/From master-pull \(\w+\)@\S+ at .*:\nsecret body one\n\n---\n\nFrom master-pull \(\w+\)@\S+ at .*:\nsecret body two$/s);
-    expect(cap.stderrText()).toMatch(/Session socket unread notice OK \(1\) from master-pull@/);
-    expect(cap.stderrText()).toMatch(/Session socket unread notice OK \(2\) from master-pull@/);
 
-    // afterwards polling stays quiet and nothing is left
+    // afterwards it stays quiet and nothing is left
     await sleep(2500);
-    expect(users().length).toBe(2);
+    expect(u().length).toBe(2);
     const again = await cap.callTool("check_messages", {});
     expect(again.content[0].text).toMatch(/No new messages/);
 
     await cap.close();
     await master.close();
-    server.close();
   });
 
-  it("channel route: unread notice only, text via check_messages", async () => {
-    const cap = await startClientProcess({ ...env, AGENT_MESSENGER_NAME: "cap-pull-ch" });
+  it("before confirm: pull, ping and peer_down are not shown; after confirm_channel they arrive (unread, ping, peer_down)", async () => {
+    const cap = await startClientProcess({ ...env, AGENT_MESSENGER_NAME: "cap-pre" });
     await cap.initialize();
-    const master = await startClientProcess({ ...env, AGENT_MESSENGER_NAME: "master-pull-ch" });
+    const master = await startClientProcess({ ...env, AGENT_MESSENGER_NAME: "master-pre" });
     await master.initialize();
-    await master.callTool("send_message", { to: "cap-pull-ch", message: "channel secret" });
-    await cap.waitFor(() => cap.notifications.length > 0, 5000);
-    expect(cap.notifications.length).toBe(1);
-    const params = cap.notifications[0].params as { content: string; meta: Record<string, string> };
-    expect(params.content).toBe(`[agent-messenger] 未読 1 件（from master-pull-ch@${hostname()}）。check_messages で受信してください`);
-    expect(params.meta.from_name).toBe("master-pull-ch");
+    await master.confirm();
+    const doomed = await startClientProcess({ ...env, AGENT_MESSENGER_NAME: "doomed-pre" });
+    await doomed.initialize();
+
+    const peers = await post<{ id: string; name: string }[]>("/list-peers", { scope: "all", cwd: "/", git_root: null });
+    const capId = peers.find((p) => p.name === "cap-pre")!.id;
+    // cap's own tools are gated before confirm: ask the broker directly to watch doomed-pre for cap
+    const w = await post<{ ok?: boolean }>("/watch", { id: capId, target: "doomed-pre" });
+    expect(w.ok).toBe(true);
+
+    await master.callTool("send_message", { to: "cap-pre", message: "pre secret" });
+    await master.callTool("send_ping", { to: "cap-pre", subject: "pre-ping" });
+    await doomed.close();
+
     await sleep(2500);
-    expect(cap.notifications.length).toBe(1);
+    const kinds = () => cap.notifications.map((n) => (n.params as Ev).meta?.kind);
+    expect(kinds().every((k) => k === "confirm"), `only confirm before confirm_channel: ${kinds().join(",")}`).toBe(true);
+
+    const r = await cap.confirm();
+    expect(r.isError).toBeFalsy();
+    await cap.waitFor(() => events(cap, "unread").length > 0 && events(cap, "ping").length > 0 && events(cap, "peer_down").length > 0, 5000);
+    expect(events(cap, "unread")[0].meta).toMatchObject({ count: "1", from_name: "master-pre" });
+    expect(JSON.stringify(events(cap, "unread")[0])).not.toMatch(/pre secret/);
+    expect(events(cap, "ping")[0].meta.from_name).toBe("master-pre");
+    expect(events(cap, "peer_down")[0].meta.peer_name).toBe("doomed-pre");
+    expect(events(cap, "message").length).toBe(0);
+
     const cm = await cap.callTool("check_messages", {});
-    expect(cm.content[0].text).toMatch(/^1 message\(s\):\n\nFrom master-pull-ch .*:\nchannel secret$/s);
+    // the peer_down entry is also kept for check_messages (as in peer-watch.test.ts)
+    expect(cm.content[0].text).toMatch(/^2 message\(s\):\n\nFrom master-pre .*:\npre secret\n\n---\n\nFrom doomed-pre .*peer down/s);
     await cap.close();
     await master.close();
   });
 
-  it("send_ping: one ping notice with the sender, acknowledged, not in check_messages", async () => {
-    const { server, lines } = await sessionInbox(join(dir, "session-ping.sock"));
-    const cap = await startClientProcess({
-      ...env,
-      AGENT_MESSENGER_NAME: "cap-ping",
-      CLAUDE_CODE_MESSAGING_SOCKET: join(dir, "session-ping.sock"),
-      CLAUDE_CODE_MESSAGING_TOKEN: "tok",
-    });
+  it("send_ping: one kind=ping event with the sender, acknowledged, not in check_messages", async () => {
+    const cap = await startClientProcess({ ...env, AGENT_MESSENGER_NAME: "cap-ping" });
     await cap.initialize();
+    await cap.confirm();
     const worker = await startClientProcess({ ...env, AGENT_MESSENGER_NAME: "worker-ping" });
     await worker.initialize();
+    await worker.confirm();
 
     const r = await worker.callTool("send_ping", { to: "cap-ping" });
     expect(r.content[0].text).toMatch(/^Ping sent to cap-ping/);
-    const users = () => lines.filter((l) => l.type === "user").map((l) => l.message.content as string);
-    await cap.waitFor(() => users().length >= 1, 5000);
-    expect(users()).toEqual([`[agent-messenger] ping（from worker-ping@${hostname()}）`]);
+    const pings = () => events(cap, "ping");
+    await cap.waitFor(() => pings().length >= 1, 5000);
+    expect(pings().length).toBe(1);
+    expect(pings()[0].meta.from_name).toBe("worker-ping");
 
-    // no unread notice follows and nothing is left to read
+    // no unread event follows and nothing is left to read
     await sleep(2500);
-    expect(users().length).toBe(1);
+    expect(pings().length).toBe(1);
+    expect(events(cap, "unread").length).toBe(0);
     const cm = await cap.callTool("check_messages", {});
     expect(cm.content[0].text).toMatch(/No new messages/);
 
-    // a second ping with a subject shows it in the notice
+    // a second ping with a subject carries it as the content
     await worker.callTool("send_ping", { to: "cap-ping", subject: "task-42 crawl" });
-    await cap.waitFor(() => users().length >= 2, 5000);
-    expect(users()[1]).toBe(`[agent-messenger] ping（from worker-ping@${hostname()}）: task-42 crawl`);
+    await cap.waitFor(() => pings().length >= 2, 5000);
+    expect(pings()[1].content).toBe("task-42 crawl");
     const cm2 = await cap.callTool("check_messages", {});
     expect(cm2.content[0].text).toMatch(/No new messages/);
 
@@ -165,12 +173,12 @@ describe("delivery=pull (default) and send_ping", () => {
 
     await cap.close();
     await worker.close();
-    server.close();
   });
 
   it("send_message rejects an unknown delivery", async () => {
     const a = await startClientProcess({ ...env, AGENT_MESSENGER_NAME: "deliv-a" });
     await a.initialize();
+    await a.confirm();
     const r = await a.callTool("send_message", { to: "deliv-a", message: "x", delivery: "loud" });
     expect(r.isError).toBe(true);
     expect(r.content[0].text).toMatch(/Invalid delivery: loud/);
