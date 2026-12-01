@@ -5,28 +5,26 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CAPABILITIES, INSTRUCTIONS, TOOLS, VERSION } from "../src/index.js";
 import { CONFIRM_TOOL_DESCRIPTOR } from "../src/hosts/stdio.js";
-import { baseEnv, McpTestClient, sleep, startBroker, startClientProcess } from "./helpers.js";
+import { baseEnv, McpTestClient, sleep, startBrokerPort, startClientProcess } from "./helpers.js";
 
-const PORT = 17901 + Math.floor(Math.random() * 1000);
+let PORT = 0; // the OS picks it when the broker starts (beforeAll)
 const TOKEN = "test-token";
 const dir = mkdtempSync(join(tmpdir(), "am-client-e2e-"));
 
 const env = {
   ...baseEnv(),
   AGENT_MESSENGER_HOST: "127.0.0.1",
-  AGENT_MESSENGER_PORT: String(PORT),
+  AGENT_MESSENGER_PORT: "0",
   AGENT_MESSENGER_BIND: "127.0.0.1",
   AGENT_MESSENGER_TOKEN: TOKEN,
   AGENT_MESSENGER_STATE: join(dir, "broker.json"),
   AGENT_MESSENGER_DISCOVERY: "off",
   AGENT_MESSENGER_CONFIG: join(dir, "no-config.json"),
 };
-const URL_ = `http://127.0.0.1:${PORT}`;
-
 let broker: ChildProcess;
 
 async function post<T = any>(path: string, body: unknown): Promise<T> {
-  const res = await fetch(`${URL_}${path}`, {
+  const res = await fetch(`http://127.0.0.1:${PORT}${path}`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` },
     body: JSON.stringify(body),
@@ -39,7 +37,10 @@ function mcpClient(name: string, extraEnv: Record<string, string> = {}) {
 }
 
 beforeAll(async () => {
-  broker = await startBroker(env);
+  const started = await startBrokerPort(env);
+  broker = started.proc;
+  PORT = started.port;
+  env.AGENT_MESSENGER_PORT = String(PORT);
 });
 
 afterAll(async () => {
