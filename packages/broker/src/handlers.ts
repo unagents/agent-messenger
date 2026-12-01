@@ -513,6 +513,8 @@ export class BrokerHandlers {
     const resolved = this.resolvePeer(body.target);
     if (resolved.error !== undefined) return { ok: false, error: resolved.error };
     const { peer } = resolved;
+    // a peer cannot wait for itself: its own message would count as the reply, and its leaving has no one to tell
+    if (peer.id === body.id) return { ok: false, error: "cannot watch yourself" };
     if (!this.state.watches.some((w) => w.watcher_id === body.id && w.target_id === peer.id)) {
       this.state.watches.push({ watcher_id: body.id, target_id: peer.id });
       this.state.scheduleSave();

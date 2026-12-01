@@ -1,17 +1,18 @@
 /**
  * Peer watch (client side): helpers over the `/watch` / `/unwatch` routes and the `peer_down`
- * message mode. Route names, types and constants come from `@unagents/messenger-protocol`.
+ * message mode. Route names and types come from `@unagents/messenger-protocol`;
+ * the `peer_down` mode value is a copy kept in `./constants.js` (the client imports only types from protocol).
  */
-import {
-  PEER_DOWN_MODE,
-  type PeerDownNotice,
-  type UnwatchRequest,
-  type UnwatchResponse,
-  type WatchRequest,
-  type WatchResponse,
-  type WatchRoute,
+import type {
+  PeerDownNotice,
+  UnwatchRequest,
+  UnwatchResponse,
+  WatchRequest,
+  WatchResponse,
+  WatchRoute,
 } from "@unagents/messenger-protocol";
 import type { BrokerClient } from "./broker.js";
+import { PEER_DOWN_MODE } from "./constants.js";
 
 export const WATCH_ROUTE: WatchRoute = "/watch";
 export const UNWATCH_ROUTE: WatchRoute = "/unwatch";

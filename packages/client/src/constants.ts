@@ -91,3 +91,9 @@ export const PROTOCOL_DOC_MAX_BYTES = 64 * 1024;
 export const PROTOCOL_TOTAL_MAX_BYTES = 128 * 1024;
 export const PROTOCOL_META_MAX_LENGTH = 128;
 export const PROTOCOL_NAME_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+
+/**
+ * Peer watch: the message mode of a `peer_down` notice. A copy of the value in `@unagents/messenger-protocol` for
+ * the same reason as above; `test/protocol-constants.test.ts` pins it.
+ */
+export const PEER_DOWN_MODE = "peer_down";

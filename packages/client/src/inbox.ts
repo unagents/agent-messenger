@@ -110,7 +110,8 @@ export function createInbox(opts: {
   /** body=pull: one unread notice when the buffer holds ids not yet covered by a notice. */
   async function notifyUnread() {
     if (!notifier) return;
-    const all = [...carried, ...localBuffer];
+    // peer_down notices are told on their own (like ping), so they are not counted as unread
+    const all = [...carried, ...localBuffer].filter((b) => !isPeerDown(b.mode));
     if (all.length === 0) return;
     if (!localBuffer.some((b) => !notifiedIds.has(b.id)) && (carried.length === 0 || carriedNotified)) return;
     const latest = all[all.length - 1];
@@ -166,11 +167,10 @@ export function createInbox(opts: {
       }
       if (isPeerDown(msg.mode) && notifier && notifier.peerDown) {
         // one-line notice now; the message stays buffered (readable with check_messages) without an unread notice
+        // like ping: the notice goes out whatever the delivery setting, and it is never counted as unread
         pushBuffer(entry);
-        if (push) {
-          await notifier.peerDown(entry);
-          notifiedIds.add(msg.id);
-        }
+        await notifier.peerDown(entry);
+        notifiedIds.add(msg.id);
         continue;
       }
       pushBuffer(entry);

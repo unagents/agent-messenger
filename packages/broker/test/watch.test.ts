@@ -153,6 +153,62 @@ describe("wait ledger (/watch, /unwatch)", () => {
     expect(got[0]).toMatchObject({ mode: "peer_down", from_id: "remote01", from_name: "far" });
   });
 
+  test("(a) mesh: a reply forwarded from another broker (meshAccept) drops the entry without a notice", () => {
+    const { state, handlers, join, inbox } = bare();
+    const a = join("alpha", 1);
+    const now = new Date().toISOString();
+    const remote = { id: "remote01", name: "far", pid: 9, hostname: "h2", cwd: "/", git_root: null, tty: null, summary: "", registered_at: now, last_seen: now };
+    handlers.meshApplyPeers("broker-y", [remote]);
+    handlers.watch({ id: a, target: "far" });
+    const fwd: Message = { id: 41, from_id: "remote01", from_name: "far", to_id: a, text: "answer", mode: "pull", sent_at: now, delivered: 0, acknowledged: 0 };
+    expect(handlers.meshAccept("broker-y", [fwd])).toEqual([41]);
+    expect(state.watches).toEqual([]);
+    handlers.meshApplyPeers("broker-y", []);
+    expect(inbox(a).map((m) => m.mode)).toEqual(["pull"]);
+  });
+
+  test("(d) re-registration with the same pid and hostname gives the watcher an \"unregistered\" notice", () => {
+    const { state, handlers, join, inbox } = bare();
+    const a = join("alpha", 1);
+    const b = join("beta", 2);
+    handlers.watch({ id: a, target: b });
+    const b2 = join("beta", 2);
+    expect(b2).not.toBe(b);
+    expect(state.watches).toEqual([]);
+    const got = inbox(a);
+    expect(got).toHaveLength(1);
+    expect(got[0]).toMatchObject({ mode: "peer_down", from_id: b });
+    expect((JSON.parse(got[0]!.text) as PeerDownNotice).reason).toBe("unregistered");
+  });
+
+  test("a peer cannot watch itself; a message to itself leaves its other entries alone", () => {
+    const { state, handlers, join, inbox } = bare();
+    const a = join("alpha", 1);
+    const b = join("beta", 2);
+    expect(handlers.watch({ id: a, target: a })).toEqual({ ok: false, error: "cannot watch yourself" });
+    expect(handlers.watch({ id: a, target: "alpha" })).toEqual({ ok: false, error: "cannot watch yourself" });
+    expect(state.watches).toEqual([]);
+    handlers.watch({ id: a, target: b });
+    expect(handlers.sendMessage({ from_id: a, from_name: "alpha", to: a, text: "note" }).ok).toBe(true);
+    expect(state.watches).toEqual([{ watcher_id: a, target_id: b }]);
+    expect(inbox(a).map((m) => m.text)).toEqual(["note"]);
+  });
+
+  test("load drops saved pairs whose watcher or target is not a peer", () => {
+    const file = join(tmp(), "broker.json");
+    const s1 = new BrokerState(file);
+    s1.scheduleSave = () => {};
+    const h1 = new BrokerHandlers(s1, {});
+    const a = h1.register({ pid: 1, hostname: "h", cwd: "/", name: "alpha" }).id;
+    const b = h1.register({ pid: 2, hostname: "h", cwd: "/", name: "beta" }).id;
+    h1.watch({ id: a, target: b });
+    s1.watches.push({ watcher_id: "gone0001", target_id: b }, { watcher_id: a, target_id: "gone0002" });
+    s1.saveNow();
+    const s2 = new BrokerState(file);
+    s2.load();
+    expect(s2.watches).toEqual([{ watcher_id: a, target_id: b }]);
+  });
+
   test("ledger survives a restart (saved with the state file)", () => {
     const file = join(tmp(), "broker.json");
     const s1 = new BrokerState(file);

@@ -66,7 +66,15 @@ export class BrokerState {
       this.messages = raw.messages ?? [];
       this.nextMsgId = raw.nextMsgId ?? 1;
       this.pending = raw.pending ?? [];
-      this.watches = (raw.watches ?? []).filter((w) => w && typeof w.watcher_id === "string" && typeof w.target_id === "string");
+      // a pair whose watcher or target is no longer a peer can never fire or be cleared, so it is dropped
+      this.watches = (raw.watches ?? []).filter(
+        (w) =>
+          w &&
+          typeof w.watcher_id === "string" &&
+          typeof w.target_id === "string" &&
+          this.peers.has(w.watcher_id) &&
+          this.peers.has(w.target_id)
+      );
       for (const sp of raw.protocols ?? []) {
         if (sp && typeof sp.name === "string" && typeof sp.version === "string") this.protocols.set(`${sp.name}@${sp.version}`, sp);
       }

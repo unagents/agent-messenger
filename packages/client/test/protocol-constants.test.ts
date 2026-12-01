@@ -17,6 +17,10 @@ describe("client protocol constants match @unagents/messenger-protocol", () => {
     expect(local.PROTOCOL_NAME_PATTERN.source).toBe(protocol.PROTOCOL_NAME_PATTERN.source);
     expect(local.PROTOCOL_NAME_PATTERN.flags).toBe(protocol.PROTOCOL_NAME_PATTERN.flags);
   });
+
+  it("peer watch mode", () => {
+    expect(local.PEER_DOWN_MODE).toBe(protocol.PEER_DOWN_MODE);
+  });
 });
 
 const SAMPLES: unknown[] = [

@@ -152,6 +152,37 @@ describe("peer_down message", () => {
     expect(r.content[0].text).toContain("[agent-messenger] peer down（from bob）: heartbeat が途絶えた（timeout）");
     expect(seen).toHaveLength(1);
   });
+
+  it("poll(false) still gives the peer down notice, and a later unread notice does not count it", async () => {
+    const seen: string[] = [];
+    const notifier: Notifier = {
+      async unread(_l: InboundMessage, n: number) {
+        seen.push(`unread ${n}`);
+        return true;
+      },
+      async ping() {
+        seen.push("ping");
+      },
+      async push() {
+        return true;
+      },
+      async peerDown(e: InboundMessage) {
+        seen.push(peerDownNotice(e.from_name || e.from_id, e.text));
+      },
+    };
+    let pending: unknown[] = [];
+    const s = setupInbox(notifier, () => {
+      const m = pending;
+      pending = [];
+      return m;
+    });
+    pending = [{ id: 7, from_id: "b-id", from_name: "bob", to_id: "me-id", text: body("timeout"), mode: "peer_down", sent_at: "t" }];
+    await s.inbox.poll(false);
+    expect(seen).toEqual(["[agent-messenger] peer down（from bob）: heartbeat が途絶えた（timeout）"]);
+    pending = [{ id: 8, from_id: "c-id", from_name: "carol", to_id: "me-id", text: "hello", mode: "pull", sent_at: "t" }];
+    await s.inbox.poll(true);
+    expect(seen).toEqual(["[agent-messenger] peer down（from bob）: heartbeat が途絶えた（timeout）", "unread 1"]);
+  });
 });
 
 function setupInbox(notifier: Notifier, next: () => unknown[]) {
