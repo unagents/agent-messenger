@@ -84,7 +84,7 @@ send_message(to: "master-cap", message: "crawling: 取得処理まで完了。�
 | `send_message`（`delivery` 省略 / `pull`） | `kind="unread" count from_name from_id`（`protocol`）、本文 `未読 N 件。check_messages で読む` | その場で `check_messages` を呼んで本文を読む。呼ぶまで broker に未読のまま残る |
 | `send_message`（`delivery: "push"`） | `kind="message" message_id from_name from_id reply_to sent_at`（`protocol`）、本文そのもの | 読んで対応。返信は `send_message(to: reply_to)`。受信済み（broker 側は既読） |
 | `send_ping` | `kind="ping" from_name from_id`、本文は `subject`（無ければ `ping`） | 対応不要・返信不要。相手が動いている印。`check_messages` には出ない |
-| broker（`watch_peer` / `await_reply` で待っている相手が落ちた時） | `kind="peer_down" peer_name peer_id reason`、本文 `<name> が落ちた（待っていた返答は来ない）`。`reason` は `disconnected`（broker への接続が切れた、即時）/ `timeout`（heartbeat の途絶）/ `unregistered`（登録の解除） | 読む本文・返信は不要。相手は落ちたので、返答は来ない前提で次を判断する。`check_messages` でも同じ内容が読める |
+| broker（`watch_peer` / `await_reply` で待っている相手が落ちた時） | `kind="peer_down" peer_name peer_id reason`、本文 `<name> が落ちた（待っていた返答は来ない）`。`reason` は `timeout`（heartbeat の途絶 60 秒）/ `unregistered`（登録の解除） | 読む本文・返信は不要。相手は落ちたので、返答は来ない前提で次を判断する。`check_messages` でも同じ内容が読める |
 
 - 送り手の host・cwd・summary は属性に載らない。要る時は `list_peers` で取る。
 - 未読の知らせの N は未読の総数、差出人は最新の 1 件。

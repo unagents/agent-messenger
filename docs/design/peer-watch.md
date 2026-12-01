@@ -35,9 +35,8 @@ broker は「誰が誰からの返答を待っているか」を帳簿に持ち�
 
 - `mode`: `"peer_down"`（`PEER_DOWN_MODE`）
 - `from_id` / `from_name`: 消えた相手の id と名前（`Message` に host の項目は無い）
-- `text`: JSON 文字列 `PeerDownNotice` = `{ "reason": "timeout" | "unregistered" | "disconnected", "target_id", "target_name", "last_seen" }`
+- `text`: JSON 文字列 `PeerDownNotice` = `{ "reason": "timeout" | "unregistered", "target_id", "target_name", "last_seen" }`
 - `reason`:
-  - `"disconnected"`: 相手の `/events` の接続が切れた時（次の版、[channel-push.md](channel-push.md) 3.2・3.3）。即時に知らせる。`/events` を張らない 0.12 系の client は今までどおり `"timeout"`（60〜90 秒）で知らせる。
   - `"timeout"`: heartbeat の途絶で掃除された時（`cleanStalePeers`）。mesh の複製が、元の broker の同期の一覧から外れた時・同期が途絶えた時もこれ。
   - `"unregistered"`: 相手が `/unregister` した時。同じ pid・hostname の `/register` で古い登録が置き換えられた時もこれ。
 

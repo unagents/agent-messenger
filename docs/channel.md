@@ -64,7 +64,7 @@ CHANNEL_UNCONFIRMED: channel の確認が済んでいない。確認の出来事
 | `unread` | `未読 N 件。check_messages で読む` | `count`, `from_name`, `from_id`, `protocol`（在る時だけ） | `check_messages` で本文を読む |
 | `message` | 送られた本文（`delivery: "push"`） | `message_id`, `from_name`, `from_id`, `reply_to`, `protocol`, `sent_at` | 読んで対応。返信は `send_message(to: reply_to)` |
 | `ping` | `subject`（無ければ `ping`） | `from_name`, `from_id` | 対応・返信は不要 |
-| `peer_down` | `<name> が落ちた（待っていた返答は来ない）` | `peer_name`, `peer_id`, `reason`（`timeout` / `unregistered` / `disconnected`） | 返答は来ない前提で次を判断する |
+| `peer_down` | `<name> が落ちた（待っていた返答は来ない）` | `peer_name`, `peer_id`, `reason`（`timeout` / `unregistered`） | 返答は来ない前提で次を判断する |
 
 例:
 
@@ -72,7 +72,7 @@ CHANNEL_UNCONFIRMED: channel の確認が済んでいない。確認の出来事
 <channel source="agent-messenger" kind="unread" count="2" from_name="master-cap" from_id="a1b2c3">未読 2 件。check_messages で読む</channel>
 <channel source="agent-messenger" kind="message" message_id="42" from_name="master-cap" from_id="a1b2c3" reply_to="a1b2c3" sent_at="…">本文</channel>
 <channel source="agent-messenger" kind="ping" from_name="cap-1" from_id="d4e5f6">task-12</channel>
-<channel source="agent-messenger" kind="peer_down" peer_name="cap-1" peer_id="d4e5f6" reason="disconnected">cap-1 が落ちた（待っていた返答は来ない）</channel>
+<channel source="agent-messenger" kind="peer_down" peer_name="cap-1" peer_id="d4e5f6" reason="timeout">cap-1 が落ちた（待っていた返答は来ない）</channel>
 ```
 
 - 送り手の host・cwd・summary は属性に載らない。要る時は `list_peers` で取る。
@@ -102,9 +102,9 @@ CHANNEL_UNCONFIRMED: channel の確認が済んでいない。確認の出来事
 
 ## 7. 落ちた相手の検知
 
-- broker は `/events` の接続が切れた時点で、その peer を落ちたと見る。`watch_peer`（`await_reply`）で待っている側には即時に peer_down が届き、`reason` は `disconnected`。
-- heartbeat の 60 秒判定（`reason` `timeout`）は無言の切断の保険として残る。古い client（0.12 系）は `/events` を張らないので、今までどおり 60〜90 秒で検知される。
-- `reason` は `timeout` / `unregistered` / `disconnected` の 3 つ（[design/peer-watch.md](design/peer-watch.md) 1.4）。
+- broker が peer を落ちたと見るのは、heartbeat が 60 秒途絶えて掃除された時（掃除は 30 秒ごと、`reason` `timeout`）と、登録の解除・同じ pid・hostname の再登録での置き換え（`reason` `unregistered`）の 2 つだけ。
+- `/events` の接続が切れても、peer は一覧に残り、名前宛ての送信も watch もそのまま有効で、peer_down は出ない。張り直せば、切れていた間の message は hello の後に取られる。
+- `reason` は `timeout` / `unregistered` の 2 つ（[design/peer-watch.md](design/peer-watch.md) 1.4）。
 
 ## 8. 安全の注意
 
