@@ -335,7 +335,7 @@ async function exchange(a, b, toName, text) {
   return { sent: s, viaCheck, viaChannel, checkText: c.text };
 }
 
-const TOOL_NAMES = "list_peers,send_message,send_ping,set_name,set_summary,check_messages,set_protocol,unset_protocol,get_protocol,get_broker,set_broker";
+const TOOL_NAMES = "list_peers,send_message,send_ping,set_name,set_summary,check_messages,set_protocol,unset_protocol,get_protocol,get_broker,set_broker,watch_peer,unwatch_peer";
 
 // ---------------------------------------------------------------- protocol scenarios
 const PROTO_NAME = "e2e-proto";
@@ -466,7 +466,7 @@ async function mcpFlow(a, b, aName, bName) {
   const ib = await b.initialize();
   check(`${b.label}: initialize`, ib.serverInfo?.name === "agent-messenger", `serverInfo=${JSON.stringify(ib.serverInfo)}`);
   const tlb = await b.request("tools/list");
-  check(`${b.label}: tools/list`, (tlb.tools ?? []).length === 11, `${(tlb.tools ?? []).length} tools`);
+  check(`${b.label}: tools/list`, (tlb.tools ?? []).length === 13, `${(tlb.tools ?? []).length} tools`);
   const snb = await b.tool("set_name", { name: bName });
   check(`${b.label}: set_name`, snb.text === `Name set: "${bName}"`, snb.text);
 

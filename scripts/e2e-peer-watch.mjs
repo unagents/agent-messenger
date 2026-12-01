@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Usage: node scripts/e2e-peer-watch.mjs <repo root> <scratch dir> [--skip-timeout]
+// Usage: node scripts/e2e-peer-watch.mjs <repo root> <scratch dir> [--skip-timeout] [--native]
 //   (after npm run build; case a waits ~90 s for the heartbeat sweep, --skip-timeout leaves it out)
+//   --native: drive packages/client-<platform>-<arch>/bin/messenger-client instead of the node client (default: node)
 // Exits 0 when every check passes, 1 otherwise (same PASS / FAIL counting as scripts/e2e-mcp.mjs).
 // Peer watch e2e: temp broker on a free localhost port + node stdio clients (pattern of scripts/e2e-mcp.mjs).
 import { spawn } from "node:child_process";
@@ -14,7 +15,8 @@ const ROOT = ARGS[0];
 const TMP = ARGS[1];
 mkdirSync(TMP, { recursive: true });
 const BROKER = join(ROOT, "packages/broker/dist/main.mjs");
-const CLIENT = join(ROOT, "packages/client/dist/main.mjs");
+const NATIVE = process.argv.includes("--native");
+const CLIENT = NATIVE ? join(ROOT, "packages", `client-${process.platform}-${process.arch}`, "bin", "messenger-client") : join(ROOT, "packages/client/dist/main.mjs");
 const TOKEN = "e2etok" + process.pid;
 const procs = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -24,7 +26,7 @@ const baseEnv = () => { const e = { ...process.env }; for (const k of Object.key
 class Mcp {
   constructor(label, env) {
     this.label = label; this.pending = new Map(); this.nextId = 1; this.buf = ""; this.stderr = "";
-    this.proc = spawn(process.execPath, [CLIENT], { env, stdio: ["pipe", "pipe", "pipe"] });
+    this.proc = spawn(NATIVE ? CLIENT : process.execPath, NATIVE ? [] : [CLIENT], { env, stdio: ["pipe", "pipe", "pipe"] });
     procs.push(this.proc);
     this.proc.stdout.setEncoding("utf8").on("data", (c) => { this.buf += c; let i; while ((i = this.buf.indexOf("\n")) !== -1) { const l = this.buf.slice(0, i); this.buf = this.buf.slice(i + 1); try { const m = JSON.parse(l); const p = this.pending.get(m.id); if (p) { this.pending.delete(m.id); m.error ? p.rej(new Error(m.error.message)) : p.res(m.result); } } catch {} } });
     this.proc.stderr.setEncoding("utf8").on("data", (d) => (this.stderr += d));
