@@ -3,20 +3,41 @@
  * (env, config, UDP discovery, local fallback spawn); fallback broker hands over and exits; a second outage
  * repeats the whole thing.
  *
- * Isolation: every broker and client here binds / probes 127.0.0.1 only (HTTP 17911 "original", 17913 local
- * fallback, discovery 17912 pinned to 127.0.0.1) and uses temp config / state files, so nothing reaches the LAN.
+ * Isolation: every broker and client here binds / probes 127.0.0.1 only (HTTP "original" on an OS-picked
+ * port, local fallback and UDP discovery on ports picked free per test) and uses temp config / state files,
+ * so nothing reaches the LAN and no two tests / files share a port.
  */
 import type { ChildProcess } from "node:child_process";
+import { createSocket } from "node:dgram";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { baseEnv, BROKER_BIN, McpTestClient, sleep, startBroker } from "./helpers.js";
+import { baseEnv, BROKER_BIN, listenFree, McpTestClient, sleep, startBrokerPort } from "./helpers.js";
 
-const ORIGINAL = 17911;
-const DISCOVERY = 17912;
-const LOCAL = 17913;
 const GRACE_MS = 2500;
+
+/**
+ * A free TCP port for the local fallback broker. The client spawns that broker itself on the port of its own
+ * broker URL (AGENT_MESSENGER_PORT, see ensureBroker in src/messenger.ts), so it cannot be port 0: take one
+ * the OS hands out (not a fixed number shared with other runs / files) and release it for the fallback.
+ */
+async function freeTcpPort(): Promise<number> {
+  const s = createServer();
+  const port = await listenFree(s);
+  await new Promise<void>((r) => s.close(() => r()));
+  return port;
+}
+
+/** A free UDP port for discovery (the brokers bind it), picked the same way. */
+async function freeUdpPort(): Promise<number> {
+  const s = createSocket("udp4");
+  await new Promise<void>((r) => s.bind(0, "127.0.0.1", () => r()));
+  const port = s.address().port;
+  await new Promise<void>((r) => s.close(() => r()));
+  return port;
+}
 
 const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
@@ -46,10 +67,11 @@ function stop(p: ChildProcess): Promise<void> {
   });
 }
 
-function setup() {
+async function setup() {
   const dir = mkdtempSync(join(tmpdir(), "am-reresolve-"));
   const config = join(dir, "config.json");
-  writeFileSync(config, JSON.stringify({ brokers: [`http://127.0.0.1:${ORIGINAL}`] }));
+  const DISCOVERY = await freeUdpPort();
+  const LOCAL = await freeTcpPort();
   // wrapper: record the pid of every spawned (detached) fallback broker so the test can stop it
   const pidFile = join(dir, "fallback.pid");
   const wrapper = join(dir, "broker-wrapper.mjs");
@@ -66,7 +88,6 @@ function setup() {
     AGENT_MESSENGER_DISCOVERY_ADDR: "127.0.0.1",
     AGENT_MESSENGER_CONFIG: config,
   };
-  const originalEnv = { ...common, AGENT_MESSENGER_PORT: String(ORIGINAL), AGENT_MESSENGER_STATE: join(dir, "original.json"), AGENT_MESSENGER_BROKER_ID: "original" };
   const clientEnv = {
     ...common,
     // the local fallback listens on LOCAL; the original is reached through the config file
@@ -108,8 +129,22 @@ function setup() {
     }
     rmSync(dir, { recursive: true, force: true });
   });
-  return { originalEnv, clientEnv };
+  // the original starts on an OS-picked port (stopped before the dir goes); restarts reuse that port, which
+  // the config file points at (startBrokerPort retries a fixed port briefly while it is still busy)
+  const originalEnv0 = { ...common, AGENT_MESSENGER_PORT: "0", AGENT_MESSENGER_STATE: join(dir, "original.json"), AGENT_MESSENGER_BROKER_ID: "original" };
+  const first = await startBrokerPort(originalEnv0);
+  cleanups.push(() => stop(first.proc));
+  const ORIGINAL = first.port;
+  const originalEnv = { ...originalEnv0, AGENT_MESSENGER_PORT: String(ORIGINAL) };
+  writeFileSync(config, JSON.stringify({ brokers: [`http://127.0.0.1:${ORIGINAL}`] }));
+  return { original: first.proc, originalEnv, clientEnv, ORIGINAL, LOCAL };
 }
+
+const restartOriginal = async (env: Record<string, string | undefined>) => {
+  const { proc } = await startBrokerPort(env);
+  cleanups.push(() => stop(proc));
+  return proc;
+};
 
 async function startClient(env: Record<string, string | undefined>) {
   const c = new McpTestClient(env);
@@ -124,9 +159,8 @@ const count = (s: string, re: RegExp) => (s.match(new RegExp(re.source, "g")) ??
 
 describe("client re-resolve", () => {
   it("falls back after the grace period, returns when the original comes back, and falls back again on the next outage", async () => {
-    const { originalEnv, clientEnv } = setup();
-    let original = await startBroker(originalEnv);
-    cleanups.push(() => stop(original));
+    const { original: first, originalEnv, clientEnv, ORIGINAL, LOCAL } = await setup();
+    let original = first;
 
     const c = await startClient(clientEnv);
     expect(c.stderrText()).toMatch(new RegExp(`broker=http://127\\.0\\.0\\.1:${ORIGINAL} \\(local, via config`));
@@ -140,7 +174,9 @@ describe("client re-resolve", () => {
     expect(await until(() => /Broker started/.test(c.stderrText()), 15000)).toBe(true);
     const fellBackAfter = Date.now() - t0;
     expect(fellBackAfter).toBeGreaterThanOrEqual(GRACE_MS);
-    expect(c.stderrText()).toMatch(new RegExp(`broker=http://127\\.0\\.0\\.1:${LOCAL} \\(local, via local fallback\\)`));
+    // "Broker started" comes before the client re-registers and logs the new broker: wait for that line
+    const onFallback = new RegExp(`broker=http://127\\.0\\.0\\.1:${LOCAL} \\(local, via local fallback\\)`);
+    expect(await until(() => onFallback.test(c.stderrText()), 10000)).toBe(true);
     expect(await alive(LOCAL)).toMatchObject({ fallback: true });
 
     // a message for a peer that is registered on the fallback but has not polled yet (it will move later)
@@ -150,8 +186,7 @@ describe("client re-resolve", () => {
     await post("/send-message", { to: ghost, from_id: "cli", from_name: "tester", text: "survives the hand-over" });
 
     // --- recovery: original comes back -> fallback relays and exits -> client returns to the original
-    original = await startBroker(originalEnv);
-    cleanups.push(() => stop(original));
+    original = await restartOriginal(originalEnv);
     expect(await until(async () => (await alive(LOCAL)) === null, 15000)).toBe(true);
     expect(await until(() => new RegExp(`broker=http://127\\.0\\.0\\.1:${ORIGINAL} .*was http://127\\.0\\.0\\.1:${LOCAL}`).test(c.stderrText()), 20000)).toBe(true);
     expect(await alive(ORIGINAL)).toMatchObject({ peers: 1 });
@@ -172,16 +207,13 @@ describe("client re-resolve", () => {
   }, 120_000);
 
   it("a short flap inside the grace period does not start a local broker", async () => {
-    const { originalEnv, clientEnv } = setup();
-    let original = await startBroker(originalEnv);
-    cleanups.push(() => stop(original));
+    const { original, originalEnv, clientEnv, LOCAL } = await setup();
     const c = await startClient({ ...clientEnv, AGENT_MESSENGER_GRACE_MS: "8000" });
 
     await stop(original);
     expect(await until(() => /unreachable/.test(c.stderrText()), 5000)).toBe(true);
     await sleep(1500);
-    original = await startBroker(originalEnv); // same state file: the client is still known
-    cleanups.push(() => stop(original));
+    await restartOriginal(originalEnv); // same state file: the client is still known
     expect(await until(() => /reachable again/.test(c.stderrText()), 10000)).toBe(true);
     await sleep(500);
     expect(c.stderrText()).not.toMatch(/Starting local broker daemon|Re-resolving/);
@@ -190,19 +222,18 @@ describe("client re-resolve", () => {
   }, 60_000);
 
   it("a rejected heartbeat re-runs the resolution", async () => {
-    const { originalEnv, clientEnv } = setup();
-    let original = await startBroker(originalEnv);
-    cleanups.push(() => stop(original));
+    const { original, originalEnv, clientEnv, ORIGINAL } = await setup();
     const c = await startClient({ ...clientEnv, AGENT_MESSENGER_HEARTBEAT_MS: "400" });
 
     await stop(original);
     // restart on a fresh state file: the broker is up again but has forgotten the client
-    original = await startBroker({ ...originalEnv, AGENT_MESSENGER_STATE: originalEnv.AGENT_MESSENGER_STATE + ".fresh" });
-    cleanups.push(() => stop(original));
+    await restartOriginal({ ...originalEnv, AGENT_MESSENGER_STATE: originalEnv.AGENT_MESSENGER_STATE + ".fresh" });
     // the /events stream or the heartbeat, whichever meets the rejection first, starts the one re-resolution
     expect(await until(() => /Re-resolving broker \((heartbeat rejected|events: unknown peer)\)/.test(c.stderrText()) && count(c.stderrText(), /Registered as peer/) >= 2, 10000)).toBe(true);
+    // the broker= line follows the re-registration: wait for it before checking the count and the source
+    const backOnOriginal = new RegExp(`broker=http://127\\.0\\.0\\.1:${ORIGINAL} .*via config`);
+    expect(await until(() => backOnOriginal.test(c.stderrText()), 10000)).toBe(true);
     expect(count(c.stderrText(), /Re-resolving broker/)).toBe(1);
-    expect(c.stderrText()).toMatch(new RegExp(`broker=http://127\\.0\\.0\\.1:${ORIGINAL} .*via config`));
     expect(await alive(ORIGINAL)).toMatchObject({ peers: 1 });
   }, 60_000);
 });
