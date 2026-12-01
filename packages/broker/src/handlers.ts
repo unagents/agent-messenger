@@ -210,8 +210,8 @@ export class BrokerHandlers {
     const gone = this.state.peers.get(id);
     this.state.peers.delete(id);
     this.offline.delete(id);
-    // drop messages that can never be delivered
-    this.state.messages = this.state.messages.filter((m) => !(m.to_id === id && m.delivered === 0));
+    // drop messages that can never be delivered or acknowledged (announced on /events = delivered, still unacked)
+    this.state.messages = this.state.messages.filter((m) => !(m.to_id === id && m.acknowledged === 0));
     this.dropWatches(id, gone, reason);
   }
 

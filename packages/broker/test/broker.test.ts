@@ -164,6 +164,20 @@ describe("http", () => {
     expect(await post("/list-peers", { scope: "all" })).toEqual([]);
   });
 
+  test("removing a peer drops its unacknowledged messages, delivered or not (review 7)", async () => {
+    const stateFile = join(tmp(), "broker.json");
+    const { b, post } = await boot({ stateFile });
+    const a = await post("/register", { pid: 1, hostname: "hostA", cwd: "/a", name: "alpha" });
+    const c = await post("/register", { pid: 2, hostname: "hostB", cwd: "/b", name: "gamma" });
+    await post("/send-message", { from_id: c.id, to: "alpha", text: "delivered, not acked" });
+    expect((await post("/poll-messages", { id: a.id })).messages).toHaveLength(1);
+    await post("/send-message", { from_id: c.id, to: "alpha", text: "not delivered" });
+    expect(await post("/unregister", { id: a.id })).toEqual({ ok: true });
+    await b.close();
+    const state = JSON.parse(readFileSync(stateFile, "utf8")) as BrokerStateFile;
+    expect(state.messages.filter((m) => m.to_id === a.id)).toEqual([]);
+  });
+
   test("heartbeat keeps a peer; unknown peer gets ok:false", async () => {
     const { post } = await boot();
     const a = await post("/register", { pid: 1, hostname: "h", cwd: "/" });
