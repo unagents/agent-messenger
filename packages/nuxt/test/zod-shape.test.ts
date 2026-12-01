@@ -11,8 +11,8 @@ const def = (name: string) => {
 }
 
 describe('jsonSchemaToZodShape', () => {
-  it('converts all eleven tool definitions', () => {
-    expect(TOOL_DEFS).toHaveLength(11)
+  it('converts all thirteen tool definitions', () => {
+    expect(TOOL_DEFS).toHaveLength(13)
     for (const d of TOOL_DEFS) {
       const shape = jsonSchemaToZodShape(d.inputSchema)
       expect(Object.keys(shape)).toEqual(Object.keys(d.inputSchema.properties))

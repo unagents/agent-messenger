@@ -5,6 +5,8 @@ import type {
   HealthResponse,
   ProtocolRoute,
   ProtocolRouteMap,
+  WatchRoute,
+  WatchRouteMap,
 } from "@unagents/messenger-protocol";
 import { HEALTH_ROUTE } from "./constants.js";
 
@@ -17,9 +19,9 @@ import { HEALTH_ROUTE } from "./constants.js";
  * sent) — see `reports/20260928-ts-03-client.md`. The same code path is used
  * under node.
  */
-/** Every POST route: the legacy table plus the protocol registry routes. */
-type PostRoute = BrokerPostRoute | ProtocolRoute;
-type PostRouteMap = BrokerRouteMap & ProtocolRouteMap;
+/** Every POST route: the legacy table plus the protocol registry and wait-ledger routes. */
+type PostRoute = BrokerPostRoute | ProtocolRoute | WatchRoute;
+type PostRouteMap = BrokerRouteMap & ProtocolRouteMap & WatchRouteMap;
 
 export interface BrokerClient {
   setUrl(url: string): void;

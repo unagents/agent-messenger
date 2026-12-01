@@ -24,11 +24,11 @@ function fakeClient(peerId: string | null = 'x'): { client: MessengerClient, pos
 }
 
 describe('toMcpToolDefinitions', () => {
-  it('maps the eleven tools in order with title / description from toolDescriptors()', () => {
+  it('maps the thirteen tools in order with title / description from toolDescriptors()', () => {
     const defs = toMcpToolDefinitions(() => undefined)
     const desc = toolDescriptors()
     expect(defs.map((d) => d.name)).toEqual(TOOL_DEFS.map((d) => d.name))
-    expect(defs).toHaveLength(11)
+    expect(defs).toHaveLength(13)
     defs.forEach((d, i) => {
       expect(d.title).toBe(desc[i].annotations.title)
       expect(d.annotations).toEqual({ title: desc[i].annotations.title })
@@ -37,7 +37,7 @@ describe('toMcpToolDefinitions', () => {
     })
   })
 
-  it('exposes the eleven tools by name, in order', () => {
+  it('exposes the thirteen tools by name, in order', () => {
     expect(toMcpToolDefinitions(() => undefined).map((d) => d.name)).toEqual([
       'list_peers',
       'send_message',
@@ -50,12 +50,14 @@ describe('toMcpToolDefinitions', () => {
       'get_protocol',
       'get_broker',
       'set_broker',
+      'watch_peer',
+      'unwatch_peer',
     ])
   })
 
   it('send_message.meta is an object in the input schema', () => {
     const send = toMcpToolDefinitions(() => undefined).find((d) => d.name === 'send_message')!
-    expect(Object.keys(send.inputSchema)).toEqual(['to', 'message', 'delivery', 'meta'])
+    expect(Object.keys(send.inputSchema)).toEqual(['to', 'message', 'delivery', 'meta', 'await_reply'])
     expect(send.inputSchema.meta.safeParse({ protocol: 'p', version: '1' }).success).toBe(true)
     expect(send.inputSchema.meta.safeParse({ protocol: 'p' }).success).toBe(false)
   })

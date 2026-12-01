@@ -128,7 +128,7 @@ export default defineNuxtConfig({
 })
 ```
 
-`/mcp` then lists `set_name`, `set_summary`, `list_peers`, `send_message`, `send_ping`, `check_messages`, `set_protocol`, `unset_protocol`, `get_protocol`, `get_broker`, `set_broker`, with the same
+`/mcp` then lists `set_name`, `set_summary`, `list_peers`, `send_message`, `send_ping`, `check_messages`, `set_protocol`, `unset_protocol`, `get_protocol`, `get_broker`, `set_broker`, `watch_peer`, `unwatch_peer` (and `send_message` takes `await_reply`), with the same
 texts and error messages as the stdio client (for example `Invalid delivery: bogus (use "pull" or "push")`). The tools
 are added per request through the toolkit's `mcp:config:resolved` hook; a tool with the same name that you define yourself
 is kept and the module's is skipped. They also appear on named handlers (`/mcp/<name>`). Set `mcp.instructions` yourself if

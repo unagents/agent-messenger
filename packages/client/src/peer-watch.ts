@@ -1,44 +1,23 @@
 /**
- * Peer watch (client side): provisional definitions of the `/watch` / `/unwatch` routes and the
- * `peer_down` message mode.
- *
- * TODO(統合): 統合の時に packages/protocol の定義（route の型・MessageMode・定数）へ差し替える。
- * packages/protocol は broker 側の作業（feature/peer-watch-broker）と衝突するため、ここに仮に置いている。
+ * Peer watch (client side): helpers over the `/watch` / `/unwatch` routes and the `peer_down`
+ * message mode. Route names, types and constants come from `@unagents/messenger-protocol`.
  */
+import {
+  PEER_DOWN_MODE,
+  type PeerDownNotice,
+  type UnwatchRequest,
+  type UnwatchResponse,
+  type WatchRequest,
+  type WatchResponse,
+  type WatchRoute,
+} from "@unagents/messenger-protocol";
 import type { BrokerClient } from "./broker.js";
 
-export const WATCH_ROUTE = "/watch";
-export const UNWATCH_ROUTE = "/unwatch";
-/** Message mode the broker uses for "the watched peer went away". */
-export const PEER_DOWN_MODE = "peer_down";
+export const WATCH_ROUTE: WatchRoute = "/watch";
+export const UNWATCH_ROUTE: WatchRoute = "/unwatch";
 
-export interface WatchRequest {
-  /** watcher peer id */
-  id: string;
-  /** target peer id or name */
-  target: string;
-}
-export interface WatchResponse {
-  ok: boolean;
-  target_id?: string;
-  target_name?: string;
-  error?: string;
-}
-export interface UnwatchResponse {
-  ok: boolean;
-  removed?: number;
-  error?: string;
-}
-
-export type PeerDownReason = "timeout" | "unregistered";
-
-/** Body (`text`) of a `peer_down` message, a JSON string. */
-export interface PeerDownBody {
-  reason: PeerDownReason | string;
-  target_id?: string;
-  target_name?: string;
-  last_seen?: string;
-}
+/** A `peer_down` body as read here; fields are left out when the body is malformed. */
+type ParsedPeerDown = { reason: PeerDownNotice["reason"] | string } & Partial<Omit<PeerDownNotice, "reason">>;
 
 type Poster = Pick<BrokerClient, "post">;
 
@@ -53,20 +32,18 @@ export function unsupportedMessage(route: string): string {
 }
 
 export async function postWatch(broker: Poster, body: WatchRequest): Promise<WatchResponse> {
-  const post = broker.post as unknown as (path: string, body: unknown) => Promise<WatchResponse>;
-  return post(WATCH_ROUTE, body);
+  return broker.post("/watch", body);
 }
 
-export async function postUnwatch(broker: Poster, body: WatchRequest): Promise<UnwatchResponse> {
-  const post = broker.post as unknown as (path: string, body: unknown) => Promise<UnwatchResponse>;
-  return post(UNWATCH_ROUTE, body);
+export async function postUnwatch(broker: Poster, body: UnwatchRequest): Promise<UnwatchResponse> {
+  return broker.post("/unwatch", body);
 }
 
 export function isPeerDown(mode: unknown): boolean {
   return mode === PEER_DOWN_MODE;
 }
 
-export function parsePeerDown(text: string): PeerDownBody {
+export function parsePeerDown(text: string): ParsedPeerDown {
   try {
     const v = JSON.parse(text) as unknown;
     if (typeof v === "object" && v !== null && !Array.isArray(v)) {
