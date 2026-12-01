@@ -120,7 +120,7 @@ describe("peer_down message", () => {
     expect(peerDownNotice("bob@h2", body("unregistered"))).toBe("[agent-messenger] peer down（from bob@h2）: 相手が登録を解除した（unregistered）");
   });
 
-  it("poll gives a one-line peer down notice (no unread notice), and check_messages still reads it", async () => {
+  it("poll gives a one-line peer down notice (no unread notice), and check_messages does not keep it (like ping)", async () => {
     const seen: string[] = [];
     const notifier: Notifier = {
       async unread(_l: InboundMessage, n: number) {
@@ -149,7 +149,7 @@ describe("peer_down message", () => {
     await s.inbox.poll(true);
     expect(seen).toEqual(["[agent-messenger] peer down（from bob）: heartbeat が途絶えた（timeout）"]);
     const r = await s.registry.call("check_messages", {});
-    expect(r.content[0].text).toContain("[agent-messenger] peer down（from bob）: heartbeat が途絶えた（timeout）");
+    expect(r.content[0].text).not.toContain("peer down");
     expect(seen).toHaveLength(1);
   });
 

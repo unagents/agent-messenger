@@ -367,18 +367,20 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     } catch {
       // connect failed; nothing was started
     }
-    stream.stop();
     if (heartbeatTimer) clearInterval(heartbeatTimer);
     heartbeatTimer = null;
     // a re-resolution already in progress must finish (it will not register) before we unregister
     if (inflightReresolve) await inflightReresolve.catch(() => {});
-    if (!peer.id) return;
-    try {
-      await broker.post("/unregister", { id: peer.id });
-      log("Unregistered from broker");
-    } catch {
-      // best effort
+    // unregister → wait for the answer → close /events, so watchers see reason "unregistered", not "disconnected"
+    if (peer.id) {
+      try {
+        await broker.post("/unregister", { id: peer.id });
+        log("Unregistered from broker");
+      } catch {
+        // best effort
+      }
     }
+    stream.stop();
   }
 
   function close(): Promise<void> {

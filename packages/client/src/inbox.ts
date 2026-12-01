@@ -175,11 +175,10 @@ export function createInbox(opts: {
         continue;
       }
       if (isPeerDown(msg.mode) && notifier && notifier.peerDown) {
-        // one-line notice now; the message stays buffered (readable with check_messages) without an unread notice
-        // like ping: the notice goes out whatever the delivery setting, and it is never counted as unread
-        pushBuffer(entry);
+        // same as ping: the notice goes out on the channel (held until confirm), it is never counted as unread
+        // and it is not left for check_messages
         await notifier.peerDown(entry);
-        notifiedIds.add(msg.id);
+        await acknowledge(msg.id);
         continue;
       }
       pushBuffer(entry);
