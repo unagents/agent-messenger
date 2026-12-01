@@ -23,7 +23,7 @@
 2. 新着の出来事を受けたら、本文を `/get-buffered-messages` で取る。
 3. 起動時の確認の往復（channel の `kind=confirm` → Claude が `confirm_channel`）が済んだ後、channel 通知（`notifications/claude/channel`）で会話に入れ、書込の時点で ack する。確認前は送らず broker に残す。
 4. `kind=unread` の知らせの本文は `check_messages` で取り出す。
-5. heartbeat は 15 秒ごと。60 秒途絶えた peer は broker から消える（未配信メッセージも破棄）。`/events` の接続が切れた peer は即時に落ちたと見る。
+5. heartbeat は 15 秒ごと。60 秒途絶えた peer は broker から消える（未配信メッセージも破棄）。`/events` の接続が切れた peer には切断の印を付け、60 秒のうちに張り直されなければ落ちたと見る（timeout）。瞬断で張り直せば何も起きない。
 6. 0.12 系の client は今までどおり 1 秒ごとの `/poll-messages` で受け取る（新しい broker も受け付ける）。
 
 同一マシン内のセッション間は Claude Code 標準の cross-session messaging（`SendMessage` / `ListAgents`、`/list-agents`）でも送れる。agent-messenger が要るのはホストをまたぐ場合（Remote Control を使わない構成）。
