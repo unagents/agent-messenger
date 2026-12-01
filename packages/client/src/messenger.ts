@@ -194,11 +194,18 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
   let streamRestartPending = false;
   /** a fetch was skipped while resolving: run it when the resolution is over */
   let fetchPending = false;
+  /** registration generation: +1 on every successful /register; a failure seen under an older one is already handled */
+  let regGen = 0;
+  /** the generation of the id the stream connected with */
+  let streamGen = 0;
 
   const handlers = options.streamHandlers ?? {};
   const stream = createEventStream({
     getUrl: () => broker.getUrl(),
-    getPeerId: () => peer.id,
+    getPeerId: () => {
+      streamGen = regGen;
+      return peer.id;
+    },
     token: cfg.token,
     log,
     health: () => broker.health(),
@@ -219,7 +226,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       else if (s === "streaming") noteOk();
       if (handlers.onStreamState) handlers.onStreamState(s, e);
     },
-    onUnknownPeer: () => reresolve("events: unknown peer"),
+    onUnknownPeer: () => reresolveFor(streamGen, "events: unknown peer"),
     beforeConnect: () => recoverLoop(),
     ...options.streamTiming,
   });
@@ -247,6 +254,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       await ensureBroker(cfg, env, broker, r, log, autoStart);
       if (closed) return; // close() won the race: never re-register after it
       await registerPeer(broker, peer, log, wireDecls(protocols));
+      regGen = regGen + 1;
       // a re-registered peer starts without bodies at the broker: send every definition again (design 5.5)
       await resendDefinitions(protocolEnv, log);
       log(`broker=${broker.getUrl()} (${r.isLocal ? "local" : "remote"}, via ${r.source})${prev === broker.getUrl() ? "" : ` — was ${prev}`}`);
@@ -271,6 +279,22 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       restartStreamIfPending();
       if (fetchPending) void fetchMessages();
     }
+  }
+
+  /**
+   * A failure that says the broker forgot us, seen while registration generation `seen` was current. When a
+   * re-registration has finished since then, it is already handled: do nothing. When one is running, wait for it.
+   */
+  async function reresolveFor(seen: number, reason: string) {
+    if (seen !== regGen) {
+      log(`Re-resolve skipped (${reason}): already registered again`);
+      return;
+    }
+    if (inflightReresolve !== null) {
+      await inflightReresolve;
+      return;
+    }
+    await reresolve(reason);
   }
 
   /** The broker changed (fallback → real, set_broker): connect the stream to the new one. */
@@ -319,12 +343,13 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
 
   async function heartbeat() {
     if (resolving || closed) return;
+    const seen = regGen;
     try {
       const decls = wireDecls(protocols);
       const r = await broker.post("/heartbeat", decls === undefined ? { id: peer.id as string } : { id: peer.id as string, protocols: decls });
       if (r && r.ok === false) {
         log(`Heartbeat rejected (${r.error}) — re-registering`);
-        await reresolve("heartbeat rejected");
+        await reresolveFor(seen, "heartbeat rejected");
       } else {
         noteOk();
         // the broker lacks the body of some declarations (restart, GC): send them again (design 5.5)
@@ -349,6 +374,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     log(`cwd=${peer.cwd} git_root=${peer.gitRoot ?? "(none)"} tty=${peer.tty ?? "(unknown)"} name=${peer.name || "(unset)"}`);
 
     await registerPeer(broker, peer, log, wireDecls(protocols));
+    regGen = regGen + 1;
     if (closed) return; // close() won the race: it unregisters, no timers
 
     // Messages arrive on the /events stream (no polling timer). The heartbeat stays: a safety net for a silent
@@ -465,11 +491,13 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
         try {
           if (closed) throw new Error("client closed");
           await registerPeer(broker, peer, log, wireDecls(protocols));
+          regGen = regGen + 1;
           await resendDefinitions(protocolEnv, log);
         } catch (e) {
           broker.setUrl(prev);
           try {
             await registerPeer(broker, peer, log, wireDecls(protocols));
+            regGen = regGen + 1;
             await resendDefinitions(protocolEnv, log);
           } catch (e2) {
             log(`Could not register again on ${prev}: ${errorMessage(e2)}`);
