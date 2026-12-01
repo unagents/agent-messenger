@@ -154,6 +154,7 @@ function baseEnv(extra = {}) {
   delete env.TEST;
   delete env.VITEST;
   env.NO_COLOR = "1";
+  env.HOME = TMP; // state dirs (~/.agent-messenger) stay inside TMP
   env.npm_config_cache = NPM_CACHE;
   env.npm_config_update_notifier = "false";
   return { ...env, ...extra };
@@ -169,6 +170,7 @@ function cliEnv(registryUrl, pkgsDir, extra = {}) {
     AGENT_MESSENGER_CLIENT_STATE: join(TMP, "no-client.json"),
     AGENT_MESSENGER_DISCOVERY_PORT: String(DISCOVERY_PORT),
     AGENT_MESSENGER_DISCOVERY_ADDR: DISCOVERY_ADDR,
+    AGENT_MESSENGER_BROKER_CMD: "false", // never start a fallback broker
     ...(REMOTE_HOST ? { AGENT_MESSENGER_HOST: REMOTE_HOST } : {}),
     ...extra,
   });

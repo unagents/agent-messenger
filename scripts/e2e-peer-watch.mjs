@@ -56,7 +56,7 @@ class Mcp {
 }
 
 const port = await freePort();
-const benv = { ...baseEnv(), AGENT_MESSENGER_PORT: String(port), AGENT_MESSENGER_BIND: "127.0.0.1", AGENT_MESSENGER_TOKEN: TOKEN, AGENT_MESSENGER_DISCOVERY: "off", AGENT_MESSENGER_STATE: join(TMP, "broker.json"), AGENT_MESSENGER_BROKER_ID: "e2e-pw" };
+const benv = { ...baseEnv(), HOME: TMP, AGENT_MESSENGER_PORT: String(port), AGENT_MESSENGER_BIND: "127.0.0.1", AGENT_MESSENGER_TOKEN: TOKEN, AGENT_MESSENGER_DISCOVERY: "off", AGENT_MESSENGER_STATE: join(TMP, "broker.json"), AGENT_MESSENGER_BROKER_ID: "e2e-pw" };
 const broker = spawn(process.execPath, [BROKER], { env: benv, stdio: ["ignore", "ignore", "pipe"] });
 procs.push(broker);
 // wait until the broker answers /health (a slow start must not send the client to a fallback broker)

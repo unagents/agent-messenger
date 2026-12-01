@@ -329,10 +329,13 @@ export function createEventStream(opts: EventStreamOptions): EventStream {
     armKeepalive(g); // also bounds the connect + header phase
 
     const handleBody = async (buf: Buffer) => {
-      let pieces: Buffer[];
-      if (dechunk !== null) pieces = dechunk.push(buf);
-      else pieces = [buf];
-      for (const p of pieces) {
+      const pieces: Buffer[] = [];
+      if (dechunk !== null) {
+        const got: Buffer[] = dechunk.push(buf);
+        for (let k = 0; k < got.length; k++) pieces.push(got[k]);
+      } else pieces.push(buf);
+      for (let pi = 0; pi < pieces.length; pi++) {
+        const p: Buffer = pieces[pi];
         let lines: DecodedLine[];
         try {
           lines = decoder.push(p);
@@ -340,7 +343,8 @@ export function createEventStream(opts: EventStreamOptions): EventStream {
           lost(streamError("BAD_EVENT", e instanceof Error ? e.message : String(e)));
           return;
         }
-        for (const l of lines) {
+        for (let li = 0; li < lines.length; li++) {
+          const l: DecodedLine = lines[li];
           if (g !== gen) return;
           armKeepalive(g);
           if (!l.ok) {
