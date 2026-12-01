@@ -61,8 +61,8 @@ describe("re-resolution runs once per lost registration", () => {
           res.end("unknown peer");
           return;
         }
-        res.writeHead(200, { "Content-Type": "text/event-stream", "Transfer-Encoding": "chunked" });
-        res.flushHeaders();
+        res.writeHead(200, { "Content-Type": "application/x-ndjson" });
+        res.write(JSON.stringify({ type: "hello", broker_id: "fake", version: "0.12.2", server_time: new Date().toISOString(), keepalive_ms: 15000 }) + "\n");
         streams.set(id, res);
         return;
       }
@@ -122,6 +122,7 @@ describe("re-resolution runs once per lost registration", () => {
     // the stream notices too (reconnect → 404 unknown peer) and re-registers as p2
     streams.get("p1")!.destroy();
     expect(await until(() => registered.length === 2 && logs.some((m) => m.startsWith("broker=")), 5000)).toBe(true);
+    expect(logs).toContain("Re-resolving broker (events: unknown peer)");
 
     // now the held heartbeat(s) for p1 are rejected: that registration is already replaced
     holdHeartbeats = false;
