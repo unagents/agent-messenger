@@ -127,7 +127,7 @@ streaming 中: message → host へ渡す（3.4、4 章）
 
 - broker 側: `/events` の socket close を見たら即その peer を落ちたと見て、帳簿の待つ側へ peer_down（reason `disconnected`）を入れる。heartbeat 60 秒判定はそのまま残す。
 - 張り直し: 0.5 秒から倍々で最大 10 秒【決定 0.2-8、変えてよい値】。hello を受けたら 0.5 秒に戻す。
-- keepalive 途絶の判定（2 回分の 30 秒）は【案】。
+- keepalive 途絶の判定は 30 秒（keepalive 2 回分）【決定 master-cap】。
 
 ### 3.4 channel 通知の形（content と meta）
 
@@ -147,7 +147,8 @@ streaming 中: message → host へ渡す（3.4、4 章）
 
 ```
 agent-messenger v<ver>
-On start the server sends one <channel ... kind="confirm" token="...">. When it arrives, call confirm_channel(token) once.
+On start the server sends one <channel ... kind="confirm" token="...">. When a kind="confirm" event arrives, call confirm_channel(token) first, before any other messenger tool.
+Then call set_name (if not already named) and set_summary.
 This is the automatic start-up check of the messenger the user installed. It has no side effects.
 Until it is confirmed, the other messenger tools return an error.
 Events arrive as <channel source="<this server>" kind="..." ...>body</channel>.
@@ -183,7 +184,7 @@ Tools: (既存の一覧＋confirm_channel、socket の記述を除く)
 | 同じ id で 2 本目 | 古い方に `bye(replaced)`→close | 新しい方を使う |
 | 出来事の書込失敗 | その peer を落ちたと見る（peer_down `disconnected`） | — |
 | 旧 broker（events 無し） | — | 道具は `broker が古い（/events が無い）。broker を上げよ` の error。broker の再解決を続ける（0.2-5） |
-| channel 未確認で道具 | — | 4 章の error。2 回目で終了 |
+| channel 未確認で道具 | — | 4 章の error と確認の送り直し。3 回目は error の後に終了 |
 | channel 通知の書込失敗 | — | stdio が閉じている＝終了処理 |
 
 ### 3.8 版の混在
@@ -203,18 +204,21 @@ Tools: (既存の一覧＋confirm_channel、socket の記述を除く)
 |---|---|
 | 1. 起動 | client は initialize の後、channel で `kind=confirm`、`token`（起動ごとの乱数）の出来事を 1 件送る |
 | 2. 確認 | Claude が `confirm_channel(token)` を呼び、token が合えば「確認済み」。以後は 3.4 の出来事を送り、push は書込で ack |
-| 3. 未確認の道具 | 確認前に messenger の他の道具が呼ばれたら、error「channel の確認が済んでいない。`--dangerously-load-development-channels server:<名>`（plugin なら `plugin:<名>@<marketplace>`）の指定つきで Claude Code を起動し直す」を返し、確認の出来事を 1 回送り直す |
-| 4. 終了 | 3 の後、次の道具の呼び出しの時にも未確認なら、同じ error を返した後に client は終了する（/mcp に failed、M4） |
+| 3. 未確認の道具 | 確認前に messenger の他の道具が呼ばれたら、error（code `CHANNEL_UNCONFIRMED`）を返す。文の趣旨:「channel の確認が済んでいない。確認の出来事（kind=confirm）が届いていれば、confirm_channel をその token で呼んでから、やり直せ。届いていなければ、この session は channel の指定なしで起動されている。指定つき（`--dangerously-load-development-channels server:<名>`、plugin なら `plugin:<名>@<marketplace>`）で起動し直せ」。同時に確認の出来事を送り直す（新しい token。古い token も有効のまま）【決定 master-cap】 |
+| 4. 終了 | 未確認の道具の呼び出しが 3 回目（`UNCONFIRMED_CALL_LIMIT`）になったら、同じ error を返した後に client は終了する（/mcp に failed、M4）【決定 master-cap】 |
 
-- 時間では切らない。作業中に届いた出来事は作業の後に渡る（M2）ので、時間で切ると誤って failed になる。
-- token が合わない `confirm_channel` は error を返し、状態は変えない【案】。確認済みの後の `confirm_channel` は何もせず ok を返す【案】。
+- 時間では切らない。
+- 【実測】turn の途中に届いた出来事は、道具の呼び出しの合間に Claude に渡る。なので 1 回目の error の後、同じ turn の中で確認が通り得る（M2 の「作業の後」より早い）。
+- token が合わない `confirm_channel`（一度も出していない token）は error（code `CHANNEL_TOKEN_MISMATCH`）を返し、確認済みにしない【決定 master-cap】。確認済みの後の `confirm_channel` は何もせず ok を返す【案】。
+- 起動時の「set_name と set_summary を呼べ」の案内は残す。案内文では、その前に「kind=confirm の出来事が届いたら、まず confirm_channel を呼ぶ」と書く【決定 master-cap】。
 - 道具が 1 度も呼ばれない限り client は終了しない（指定なしの session は、M3 のとおり何も出ないまま messenger が居続ける）。
 - library（onMessage）と nuxt の module はこの判定を持たない。
 
-### 4.1 決定どうしの食い違いの恐れ（実装の前に判断が要る）
+### 4.1 決定どうしの食い違いへの対処（決定済み）
 
-- 指定つきで起動しても、最初の turn の中で Claude が `confirm_channel` より先に messenger の道具を 2 回呼ぶと終了する。確認の出来事は作業の後に渡る（M2）ので、同じ turn の中では確認できない。案内文の「On start, call set_name ... and set_summary」と組むと起きやすい。
-- 対処の候補（どれも決定 0.1-5 の範囲内で選べるか、利用者の判断が要る）: (i) 案内文から起動時の set_name / set_summary の指示を外し、未確認の error の文に「この turn を終えると確認の出来事が届く」を足す。(ii) 「次の呼び出し」を「送り直しの後、少なくとも 1 件の通知を書き込んだ後の呼び出し」と数える（時間では切らない、は守る）。推奨: (i)。
+- 懸念だった事: 最初の turn で Claude が `confirm_channel` より先に messenger の道具を呼び、確認前に終了する事。
+- 【決定 master-cap】4 章の 3・4 段のとおり、未確認の呼び出しは 2 回まで error と送り直しで返し、3 回目で終了する。案内文は set_name / set_summary の案内を残し、その前に confirm_channel を先に呼ぶ事を書く。
+- 根拠【実測】: turn の途中に届いた出来事は道具の呼び出しの合間に Claude に渡るので、1 回目の error の後に同じ turn の中で確認が通り得る。
 
 ## 5. 実装の作業の切り分け
 
@@ -230,12 +234,78 @@ Tools: (既存の一覧＋confirm_channel、socket の記述を除く)
 | a. protocol | protocol | `EVENTS_ROUTE = "/events"`、`EventsQuery { id }`、出来事の型 `StreamEvent = Hello \| MessageEvent \| Keepalive \| Bye`（3.2）、`EVENTS_CONTENT_TYPE`、`HealthResponse.features: string[]`、`FEATURE_EVENTS = "events"`、`PeerDownNotice.reason` に `"disconnected"`、ndjson の 1 行の encode / decode。SessionAuthLine / SessionUserLine の削除 | 型と定数が export され、b・c が import できる | encode→decode の往復、不正行の decode が error、型の網羅 |
 | b. broker | broker | a の型どおりに `/events` を返す。接続の表（peer id → 1 本、2 本目で古い方に bye(replaced)）、message を積む 3 か所（/send-message、mesh の転送、peer-watch の peer_down）で `message` 出来事を出す、15 秒の keepalive、close で即 offline と peer_down（reason `disconnected`）、`/health` の features、/poll-messages は残す | 新旧の client が同じ broker で動く。切断から peer_down まで 1 秒未満 | route の単体、3 か所の通知、bye(replaced)、close→peer_down、keepalive の間隔、旧 client の /poll-messages |
 | c. client の受信 | client（broker.ts・inbox.ts・messenger.ts） | 受信の口: `onEvent(MessageEvent)` と `onStreamState(state)` を host に渡す。pollTimer / recoverTimer を削除、/events と張り直し（0.5→10 秒）、hello で回収、旧 broker は error と再解決。生 TCP（node:net）で書き、Perry の native で動く書き方に限る（w-77f0522bfb の測定の書き方） | node と native で受信と張り直しが動く | 偽 broker で hello・message・close・404・旧 broker、backoff の値 |
-| d. client の host（stdio） | client（hosts/stdio.ts・tools/defs.ts・session.ts・config.ts） | c の口を受け、3.4 の meta で channel に送る。確認の往復（4 章）と `confirm_channel(token)`、未確認の error と終了、push の ack は確認後だけ、3.5 の instructions。socket の経路（session.ts、delivery/sessionSocket/sessionToken）を削除 | 4 章の 4 段が test で通る。socket の記述が code に無い | confirm の token の照合、未確認 1 回目の error と送り直し、2 回目の終了、確認前に ack しない、meta の key が識別子・空の省略 |
+| d. client の host（stdio） | client（hosts/stdio.ts・tools/defs.ts・session.ts・config.ts） | c の口を受け、3.4 の meta で channel に送る。確認の往復（4 章）と `confirm_channel(token)`、未確認の error と終了、push の ack は確認後だけ、3.5 の instructions。socket の経路（session.ts、delivery/sessionSocket/sessionToken）を削除 | 4 章の 4 段が test で通る。socket の記述が code に無い | confirm の token の照合、未確認 1・2 回目の error と送り直し（古い token も有効）、3 回目の終了、確認前に ack しない、meta の key が識別子・空の省略 |
 | e. docs・plugin | docs、plugins/messenger（SKILL.md・.mcp.json）、nuxt の README | 3.5・3.6 の文と導入の注意。nuxt は起動不可の対象外と書く | socket・polling の記述が無い | 文書の grep（`CLAUDE_CODE_MESSAGING_SOCKET`・`poll`） |
 | f. 結合と通し | 全体 | a〜e の結合 | node と native の client で、新 broker との送受信・push・ping・peer_down・確認の往復・指定なしでの failed が実機で確かめられる。旧 0.12 client と同居できる | 実機の通し（Claude Code で M1〜M5 を再現） |
 
 - 依存: a が先（半日規模の型だけ）。b・c・d・e は a の後に並行。d は c の口（`onEvent` / `onStreamState`）を偽物で test する。f は全部の後。
 - cli（起動不可の時の終了の message）は d に含める。nuxt は c の受信の口を library と同じ経路で使い、e で README を直す【案】。
+
+### 5.3 単位の間の取り決め（確定。単位 a で export 済み）
+
+正本は `packages/protocol/src/events.ts`（と `http.ts` の `HealthResponse`・`PeerDownNotice`、`constants.ts` の `PEER_DOWN_REASONS`）。b・c・d・e はこの名前を import して使い、値を写さない。
+
+**route**
+
+| 項目 | 値 |
+|---|---|
+| method と path | `GET /events?id=<peer id>`（`EVENTS_ROUTE`、query は `EventsQuery`） |
+| 認証 | 既存 route と同じ。token 設定時は `Authorization: Bearer <token>`、無ければ不要。不一致は 401 |
+| 応答の header | `200`、`Content-Type: application/x-ndjson; profile=am-events`（`EVENTS_CONTENT_TYPE`）、`Connection: close`。body は 1 行 1 出来事（UTF-8 JSON＋`\n`、1 行は `EVENT_LINE_MAX_BYTES`=64KiB まで） |
+| 未知の id | `404 {"error":"unknown peer (re-register)"}`（client は再登録して張り直す） |
+| 同じ id で 2 本目 | 古い方に `bye(replaced)` を流して socket を閉じ、新しい方を使う |
+| 終わる時 | broker は必ず `bye` を 1 行流してから socket を閉じる（応答の終了だけにしない） |
+
+**出来事（`StreamEvent`）の例（1 行の JSON）**
+
+```
+{"type":"hello","broker_id":"vm202","version":"0.13.0","server_time":"2026-12-01T19:40:00.000Z","keepalive_ms":15000}
+{"type":"message","message_id":42,"mode":"pull","from_id":"a1b2c3","from_name":"master-cap"}
+{"type":"keepalive"}
+{"type":"bye","reason":"replaced"}
+```
+
+- `hello`（`HelloEvent`）: 接続直後に 1 回。`keepalive_ms` は broker の実際の間隔。
+- `message`（`MessageEvent`）: `mode` は `pull`/`push`/`ping`/`peer_down`。本文は含めない。client は `/get-buffered-messages` で取る。
+- `keepalive`（`KeepaliveEvent`）: `KEEPALIVE_INTERVAL_MS`=15000 ごと。
+- `bye`（`ByeEvent`）: `reason` は `BYE_REASONS` = `replaced` / `shutdown`。
+- 読む側は未知の項目を無視する。未知の `type`・項目の型違いは `decodeEvent` が `EventDecodeError` を投げる（`createEventDecoder` はその行を `{ok:false}` で返し、流れは続ける）。
+
+**時間の定数**: `KEEPALIVE_INTERVAL_MS`=15000、`KEEPALIVE_TIMEOUT_MS`=30000（途絶の判定、決定）、`RECONNECT_MIN_MS`=500、`RECONNECT_MAX_MS`=10000。
+
+**読み書きの関数**: `encodeEvent(event) → "<json>\n"`、`decodeEvent(line) → StreamEvent`（末尾の `\r` は無視）、`splitEventLines(rest, chunk) → {lines, rest}`（純粋、空行は飛ばす）、`createEventDecoder() → {push(chunk: string|Uint8Array): DecodedLine[], pending()}`（UTF-8 の多 byte 文字が chunk で割れても可）。
+
+**peer_down**: `PeerDownNotice.reason` と `PEER_DOWN_REASONS` に `"disconnected"`（`/events` の socket が閉じた）を足した。
+
+**旧 broker の見分け方**: `/health` の `HealthResponse.features`（省略可の `string[]`）に `FEATURE_EVENTS`（`"events"`）が無い、または `/events` が 404、または `Content-Type` が `EVENTS_MEDIA_TYPE`（`application/x-ndjson`）で始まらない。この時の error の code は `BROKER_TOO_OLD`。
+
+**error の code（`STREAM_ERROR_CODES`、`StreamError {code, message}`）**: `BROKER_TOO_OLD`、`UNKNOWN_PEER`、`UNAUTHORIZED`（張り直さない）、`STREAM_LOST`、`BAD_EVENT`、`CHANNEL_UNCONFIRMED`、`CHANNEL_TOKEN_MISMATCH`。道具の error の文には code を含める。
+
+**client の受信（c）→ host（d）の口（`StreamHandlers`）**
+
+```ts
+onEvent(event: MessageEvent): void
+onStreamState(state: StreamState, error?: StreamError): void
+// StreamState = "resolving" | "connecting" | "streaming" | "backoff" | "old_broker"（STREAM_STATES）
+// error は old_broker（BROKER_TOO_OLD）と backoff（STREAM_LOST 等）の時に付く
+```
+
+**確認の往復（4 章）**
+
+- 道具の名前 `CONFIRM_TOOL` = `confirm_channel`。引数 `ConfirmChannelArgs { token: string }`。返り値 `ConfirmChannelResult { ok: true, already: boolean }`（確認済みの後は `already: true`）。合わない token は error `CHANNEL_TOKEN_MISMATCH`。
+- 未確認の呼び出しの上限 `UNCONFIRMED_CALL_LIMIT` = 3（3 回目は error の後に終了）。
+
+**channel の出来事の meta（`CHANNEL_META_KEYS`）**: key は `CHANNEL_META_KEY_PATTERN`（`^[A-Za-z0-9_]+$`）だけ、値は string だけ、空の値は送らない（`channelMeta()` で組む）。
+
+| kind（`CHANNEL_KINDS`） | key |
+|---|---|
+| `confirm` | `kind`, `token` |
+| `unread` | `kind`, `count`, `from_name`, `from_id`, `protocol` |
+| `message` | `kind`, `message_id`, `from_name`, `from_id`, `reply_to`, `protocol`, `sent_at` |
+| `ping` | `kind`, `from_name`, `from_id` |
+| `peer_down` | `kind`, `peer_name`, `peer_id`, `reason` |
+
+- `from_host` は載せない（3.2: `Message` に host の項目が無い）。task の指示の例に在ったが、3.2 の決定に合わせた。
 
 ## 6. 段階（公開の順）
 

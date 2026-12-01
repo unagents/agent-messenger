@@ -138,6 +138,8 @@ export interface HealthResponse {
   fallback?: true;
   /** Present (`true`) only when the broker takes part in the mesh (0.11.0). */
   mesh?: true;
+  /** Optional features (channel-push). A broker without `"events"` (`FEATURE_EVENTS`) here has no `/events` route. */
+  features?: string[];
 }
 
 // --- POST /register ---
@@ -378,7 +380,8 @@ export type UnwatchResponse = { ok: true; removed: number } | { ok: false; error
 
 /** JSON body (`text`) of a `"peer_down"` message. */
 export interface PeerDownNotice {
-  reason: "timeout" | "unregistered";
+  /** `"disconnected"`: its `/events` stream closed (channel-push). */
+  reason: "timeout" | "unregistered" | "disconnected";
   target_id: string;
   target_name: string;
   /** ISO 8601 `last_seen` of the target when it was removed. */
