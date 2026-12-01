@@ -9,13 +9,14 @@
 | `send_ping` | `to` に生存通知を送る。`subject`（任意、1 行）に作業中のタスク名などを付けられる。受け側は 1 行の ping 通知を見るだけで、読む・返信する必要は無い |
 | `set_name` | このセッションに名前を付ける（他 peer が名前で宛先指定できる） |
 | `set_summary` | 作業内容の 1〜2 文（list_peers に表示） |
-| `check_messages` | 未読メッセージの取得と既読化。channel push 無しの環境では必須 |
+| `check_messages` | 未読メッセージの取得と既読化。`kind="unread"` の着信が届いたら呼ぶ |
+| `confirm_channel` | 起動時の確認。`kind="confirm"` の着信の `token` を渡す。確認が済むまで他の道具は error（[channel.md](channel.md) 3 節） |
 | `set_protocol` | `repo`（と任意の `version`）の protocol を、このセッションが話すものとして宣言する。定義を取得して broker に登録する |
 | `unset_protocol` | 宣言を解除する。`name` 省略で自分の全宣言 |
 | `get_protocol` | broker が持つ protocol の定義（`protocol.json` と `PROTOCOL.md`）を表示する。`version` 省略で最新 |
 | `get_broker` | 今繋いでいる broker（url・id・版・mesh）、その決まり方（`env` / `saved` / `discovery` / `fallback` / `set_broker`）、保存済みの broker、いま発見で見える broker を表示する |
 | `set_broker` | このセッションの接続先を `url` の broker に切り替える（名前・summary・protocol 宣言は引き継ぐ）。`url` 省略で固定を外して再解決。`persist: true` で次回以降も使う設定として保存する |
-| `watch_peer` | `to`（名前または id）からの返答を待っていると broker に登録する。相手が落ちる（heartbeat が途絶える / 登録を解除する）と、1 行の peer down 通知 `[agent-messenger] peer down（from <name>@<host>）: <理由>` が届く（読む本文・返信は不要、`check_messages` でも読める）。相手から通常の message（ping を除く）が届く・`unwatch_peer`・自分が落ちる、のどれかで登録は消える。`/watch` を持たない古い broker では error を返す |
+| `watch_peer` | `to`（名前または id）からの返答を待っていると broker に登録する。相手が落ちる（broker への接続が切れる / heartbeat が途絶える / 登録を解除する）と、peer down の着信 `<channel … kind="peer_down" peer_name peer_id reason>` が届く（読む本文・返信は不要、`check_messages` でも読める）。相手から通常の message（ping を除く）が届く・`unwatch_peer`・自分が落ちる、のどれかで登録は消える。`/watch` を持たない古い broker では error を返す |
 | `unwatch_peer` | `to` の待受の登録を外す（知らせは出ない） |
 
 ## CLI

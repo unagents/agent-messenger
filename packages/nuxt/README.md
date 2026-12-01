@@ -101,12 +101,17 @@ whenever a listener is added or removed, so plugin order does not matter):
 Rules:
 
 - **Handlers must be idempotent.** A listener that already succeeded sees the message again when a later listener fails.
-- Catch errors for input that can never succeed. A permanently failing listener is retried every second without limit.
+- Catch errors for input that can never succeed. A permanently failing listener is retried, without limit, each time the client fetches messages again (the next message event or reconnect of the `/events` stream; there is no retry timer).
 - `ping` messages also reach the hook (`m.mode === 'ping'`); ignore them if you do not need them.
 - Use either the hook or `checkMessages()`, not both: while a message is being processed it can be seen by both.
 - Redelivery works only inside one process and one peer id. After a dev reload or a restart the server registers with a
-  new id; messages that were polled but not acknowledged under the old id are not redelivered.
+  new id; messages that were fetched but not acknowledged under the old id are not redelivered.
 - No push notification is sent to the Nuxt side (there is no conversation to notify).
+- From the next version the client keeps one connection open to the broker (`GET /events`) and the broker streams new
+  messages over it; there is no 1-second polling. The broker must be upgraded first: against an old broker (no `/events`)
+  the client reports `BROKER_TOO_OLD` and keeps resolving the broker.
+- The Claude Code channel and its start-up check (`confirm_channel`) apply only to the stdio MCP host. The Nuxt module
+  does not need any launch flag and never exits for a missing channel.
 
 ## One client per process
 

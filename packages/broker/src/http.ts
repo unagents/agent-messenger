@@ -2,6 +2,7 @@ import {
   createApp,
   createRouter,
   defineEventHandler,
+  getQuery,
   getRequestHeader,
   readRawBody,
   send,
@@ -10,8 +11,9 @@ import {
   type H3Event,
 } from "h3";
 import type { BrokerErrorResponse, BrokerPostRoute, HealthResponse, ProtocolRoute, RelayMessagesRequest, WatchRoute } from "@unagents/messenger-protocol";
-import { BROKER_POST_ROUTES, HEALTH_ROUTE, MESH_SYNC_ROUTE, PROTOCOL_ROUTES, RELAY_ROUTE, WATCH_ROUTES } from "@unagents/messenger-protocol";
+import { BROKER_POST_ROUTES, EVENTS_ROUTE, FEATURE_EVENTS, HEALTH_ROUTE, MESH_SYNC_ROUTE, PROTOCOL_ROUTES, RELAY_ROUTE, WATCH_ROUTES } from "@unagents/messenger-protocol";
 import { BadRequestError } from "./handlers.js";
+import type { EventHub } from "./events.js";
 import type { BrokerHandlers } from "./handlers.js";
 
 export interface HttpAppOptions {
@@ -25,6 +27,8 @@ export interface HttpAppOptions {
   fallback?: boolean;
   /** Answer `POST /mesh/sync`; when false the route does not exist (404), like on a 0.6.x broker. */
   mesh?: boolean;
+  /** channel-push: serve `GET /events` with this hub and report `features: ["events"]` in `/health`. */
+  events?: EventHub;
 }
 
 /**
@@ -50,7 +54,24 @@ export function createBrokerApp(opts: HttpAppOptions): App {
     peers: opts.handlers.alivePeerCount(),
     ...(opts.fallback ? { fallback: true as const } : {}),
     ...(opts.mesh ? { mesh: true as const } : {}),
+    ...(opts.events ? { features: [FEATURE_EVENTS] } : {}),
   })));
+
+  if (opts.events) {
+    const hub = opts.events;
+    router.get(EVENTS_ROUTE, defineEventHandler(async (event) => {
+      if (!authorized(event, opts.token)) return unauthorized(event);
+      const id = String(getQuery(event).id ?? "");
+      if (!id || !opts.handlers.streamOpened(id)) {
+        setResponseStatus(event, 404);
+        return { error: "unknown peer (re-register)" } satisfies BrokerErrorResponse;
+      }
+      const res = event.node.res;
+      hub.open(id, res);
+      // the stream lives until the socket closes; h3 sees the response as handled (headers sent)
+      await new Promise<void>((resolve) => res.on("close", () => resolve()));
+    }));
+  }
 
   const post = (route: string, run: (body: unknown) => unknown) =>
     router.post(route, defineEventHandler(async (event) => {

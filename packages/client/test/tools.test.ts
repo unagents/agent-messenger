@@ -158,10 +158,16 @@ describe("tool registry", () => {
       sent_at: "t",
       mode,
     });
+    // like the broker: an acknowledged message is no longer buffered (poll also reads the buffer since channel-push)
+    let held = [msg(1, "ping", "subject"), msg(2, "pull", "hello")];
     const { registry, calls } = setup({
       "/poll-messages": () => ({ messages: [] }),
-      "/get-buffered-messages": () => ({ messages: [msg(1, "ping", "subject"), msg(2, "pull", "hello")] }),
-      "/acknowledge-messages": () => ({ ok: true }),
+      "/get-buffered-messages": () => ({ messages: held }),
+      "/acknowledge-messages": (b) => {
+        const ids = b.message_ids as number[];
+        held = held.filter((m) => !ids.includes(m.id));
+        return { ok: true };
+      },
     });
     expect(await registry.call("check_messages", {})).toEqual(ok("1 message(s):\n\nFrom fn (f) at t:\nhello"));
     const acks = calls.filter((c) => c.path === "/acknowledge-messages").map((c) => c.body.message_ids);

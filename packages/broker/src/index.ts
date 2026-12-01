@@ -8,6 +8,7 @@ import { BrokerHandlers } from "./handlers.js";
 import { Mesh, normalizeBrokerUrl } from "./mesh.js";
 import { MeshPeerTable, meshExpireMs } from "./mesh-peers.js";
 import { createBrokerApp } from "./http.js";
+import { EventHub } from "./events.js";
 import { buildAnnounce, localAddresses, newNonce, probeBrokers, sendAnnounce, sendTargets, startDiscoveryResponder } from "./discovery.js";
 import { relayUndelivered } from "./relay.js";
 import { log } from "./log.js";
@@ -40,18 +41,21 @@ export interface BrokerHandle {
  * SIGTERM handlers — callers own the lifecycle through `close()`
  * (`src/main.ts` does that for the standalone entry).
  */
-export async function startBroker(options: BrokerOptions = {}): Promise<BrokerHandle> {
-  const { onSupersede, ...rest } = options;
+export async function startBroker(options: BrokerOptions & { keepaliveMs?: number } = {}): Promise<BrokerHandle> {
+  const { onSupersede, keepaliveMs, ...rest } = options;
   const cfg = resolveConfig(rest);
 
   const state = new BrokerState(cfg.stateFile);
   state.load();
   let mesh: Mesh | null = null;
+  const events = new EventHub({ id: cfg.id, version: VERSION, ...(keepaliveMs ? { keepaliveMs } : {}) });
   const handlers = new BrokerHandlers(state, {
     id: cfg.id,
     meshPeerTtlMs: cfg.meshPeerTtlMs,
     onRemoteMessage: () => mesh?.kick(),
+    onQueued: (m) => events.notify(m),
   });
+  events.attach(handlers);
   handlers.cleanStalePeers();
   const cleaner = setInterval(() => handlers.cleanStalePeers(), CLEAN_INTERVAL_MS);
   cleaner.unref();
@@ -65,6 +69,7 @@ export async function startBroker(options: BrokerOptions = {}): Promise<BrokerHa
     token: cfg.token,
     fallback: cfg.fallback,
     mesh: cfg.mesh,
+    events,
   });
 
   let listener: Listener;
@@ -161,6 +166,7 @@ export async function startBroker(options: BrokerOptions = {}): Promise<BrokerHa
     if (fallbackTimer) clearInterval(fallbackTimer);
     if (announceTimer) clearInterval(announceTimer);
     mesh?.stop();
+    events.closeAll();
     if (disco) {
       await new Promise<void>((resolve) => disco!.close(() => resolve()));
     }

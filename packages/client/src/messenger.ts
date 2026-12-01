@@ -1,12 +1,13 @@
 import { spawn } from "node:child_process";
 import { mkdirSync, openSync } from "node:fs";
-import type { MessageMeta, PeerScope } from "@unagents/messenger-protocol";
+import type { MessageMeta, PeerScope, StreamError, StreamHandlers, StreamState } from "@unagents/messenger-protocol";
 import { createBrokerClient } from "./broker.js";
 import type { BrokerInfo } from "./broker-info.js";
 import type { BrokerClient } from "./broker.js";
 import { DEFAULT_HTTP_PORT, FALLBACK_ENV, RESOLVE_RETRY_MS } from "./constants.js";
 import { isLocalHost, loadConfig } from "./config.js";
 import type { ClientConfig, Env } from "./config.js";
+import { createEventStream } from "./event-stream.js";
 import { createInbox } from "./inbox.js";
 import type { InboundMessage, MessageHandler, Notifier } from "./inbox.js";
 import { createPeerState, detectGitRoot, detectTty, registerPeer } from "./peer.js";
@@ -56,6 +57,10 @@ export interface MessengerClientOptions {
   notifier?: Notifier;
   /** Test seam: replaces the HTTP broker client (unit tests run the client against in-memory brokers). Not part of the public API. */
   brokerClient?: BrokerClient;
+  /** Receiver hooks (design channel-push 5.3): `message` events and stream state changes, for the host. */
+  streamHandlers?: Partial<StreamHandlers>;
+  /** Test seam: shorter stream timings. Not part of the public API. */
+  streamTiming?: { keepaliveTimeoutMs?: number; reconnectMinMs?: number; reconnectMaxMs?: number };
 }
 
 export interface SendResult {
@@ -94,6 +99,10 @@ export interface MessengerClient {
   setSummary(summary: string): Promise<void>;
   checkMessages(): Promise<InboundMessage[]>;
   onMessage(handler: MessageHandler): () => void;
+  /** State of the `/events` receiver and its last error (`BROKER_TOO_OLD` in `old_broker`). */
+  streamState(): { state: StreamState; error: StreamError | null };
+  /** An Error `<CODE>: <message>` for tools to return while the broker is too old; `null` otherwise. */
+  streamError(): Error | null;
 }
 
 function errorMessage(e: unknown): string {
@@ -165,8 +174,6 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
   let connectPromise: Promise<void> | null = null;
   let closePromise: Promise<void> | null = null;
   let closed = false;
-  let pollTimer: ReturnType<typeof setInterval> | null = null;
-  let recoverTimer: ReturnType<typeof setInterval> | null = null;
   let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   /** `set_broker(url)` pin: first in the resolution order until `set_broker()` or the grace period after a failure ends it. */
   let pin: string | null = null;
@@ -184,6 +191,33 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
   let resolving = false;
   /** the re-resolution in progress (close() waits for it) */
   let inflightReresolve: Promise<void> | null = null;
+  let streamRestartPending = false;
+
+  const handlers = options.streamHandlers ?? {};
+  const stream = createEventStream({
+    getUrl: () => broker.getUrl(),
+    getPeerId: () => peer.id,
+    token: cfg.token,
+    log,
+    health: () => broker.health(),
+    onHello: () => fetchMessages(), // what arrived while disconnected
+    onMessage: async (ev) => {
+      if (handlers.onEvent) {
+        try {
+          handlers.onEvent(ev);
+        } catch (e) {
+          log(`onEvent failed: ${errorMessage(e)}`);
+        }
+      }
+      await fetchMessages();
+    },
+    onState: (s, e) => {
+      if (handlers.onStreamState) handlers.onStreamState(s, e);
+    },
+    onUnknownPeer: () => reresolve("events: unknown peer"),
+    beforeConnect: () => recoverLoop(),
+    ...options.streamTiming,
+  });
 
   function noteFailure() {
     if (failSince !== null) return;
@@ -212,6 +246,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       await resendDefinitions(protocolEnv, log);
       log(`broker=${broker.getUrl()} (${r.isLocal ? "local" : "remote"}, via ${r.source})${prev === broker.getUrl() ? "" : ` — was ${prev}`}`);
       failSince = null;
+      if (prev !== broker.getUrl()) streamRestartPending = true;
     } catch (e) {
       log(`Re-resolve failed: ${errorMessage(e)}`);
       noteFailure(); // keeps the recover loop retrying
@@ -228,10 +263,19 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       await p;
     } finally {
       if (inflightReresolve === p) inflightReresolve = null;
+      restartStreamIfPending();
     }
   }
 
-  async function pollLoop() {
+  /** The broker changed (fallback → real, set_broker): connect the stream to the new one. */
+  function restartStreamIfPending() {
+    if (!streamRestartPending || closed) return;
+    streamRestartPending = false;
+    stream.restart();
+  }
+
+  /** Fetch bodies through /poll-messages + ack (the existing path) after `hello` / a `message` event. */
+  async function fetchMessages() {
     if (resolving || closed) return;
     try {
       await inbox.poll(true);
@@ -242,8 +286,15 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     }
   }
 
+  /** Runs before every stream (re)connect: re-resolve after the grace period, or at once on an old broker. */
   async function recoverLoop() {
-    if (failSince === null || resolving || closed) return;
+    if (resolving || closed) return;
+    if (stream.state() === "old_broker") {
+      if (Date.now() - lastResolveAttempt < RESOLVE_RETRY_MS) return;
+      await reresolve("broker too old (no /events)");
+      return;
+    }
+    if (failSince === null) return;
     const now = Date.now();
     if (now - failSince < cfg.graceMs || now - lastResolveAttempt < RESOLVE_RETRY_MS) return;
     if (pin !== null) {
@@ -286,10 +337,9 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     await registerPeer(broker, peer, log, wireDecls(protocols));
     if (closed) return; // close() won the race: it unregisters, no timers
 
-    pollTimer = setInterval(pollLoop, cfg.pollIntervalMs);
-    // Heartbeat; if the broker no longer knows us (restart, stale cleanup), re-register
-    // so the session keeps its name and stays reachable without a restart.
-    recoverTimer = setInterval(recoverLoop, cfg.pollIntervalMs);
+    // Messages arrive on the /events stream (no polling timer). The heartbeat stays: a safety net for a silent
+    // disconnect; if the broker no longer knows us (restart, stale cleanup), re-register.
+    stream.start();
     heartbeatTimer = setInterval(heartbeat, cfg.heartbeatIntervalMs);
   }
 
@@ -312,12 +362,9 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     } catch {
       // connect failed; nothing was started
     }
-    if (pollTimer) clearInterval(pollTimer);
+    stream.stop();
     if (heartbeatTimer) clearInterval(heartbeatTimer);
-    if (recoverTimer) clearInterval(recoverTimer);
-    pollTimer = null;
     heartbeatTimer = null;
-    recoverTimer = null;
     // a re-resolution already in progress must finish (it will not register) before we unregister
     if (inflightReresolve) await inflightReresolve.catch(() => {});
     if (!peer.id) return;
@@ -427,6 +474,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       current = { url: target, host, source: "set_broker", kind: "set_broker", isLocal: isLocalHost(host) };
     }
     failSince = null;
+    if (target !== prev) streamRestartPending = true;
     let saveError: unknown = null;
     if (persist) {
       try {
@@ -454,6 +502,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     } finally {
       resolving = false;
       if (inflightReresolve !== null) inflightReresolve = null;
+      restartStreamIfPending();
     }
   }
 
@@ -506,5 +555,13 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       return inbox.checkMessages();
     },
     onMessage: inbox.onMessage,
+    streamState: () => ({ state: stream.state(), error: stream.error() }),
+    streamError() {
+      const e = stream.error();
+      if (stream.state() !== "old_broker" || !e) return null;
+      const out = new Error(`${e.code}: ${e.message}`) as Error & { code?: string };
+      out.code = e.code;
+      return out;
+    },
   };
 }

@@ -72,6 +72,8 @@ export interface HandlerOptions {
   meshPeerTtlMs?: number;
   /** Mesh: called after a message for a replicated peer was queued, to flush it early. */
   onRemoteMessage?: () => void;
+  /** channel-push: called after a message was queued for a peer (send, relay, mesh, peer_down). */
+  onQueued?: (m: Message) => void;
 }
 
 /** Route handlers over a `BrokerState`. Logic is transcribed 1:1 from `legacy/src/broker.js`; fallback relay and mesh methods are additions. */
@@ -82,6 +84,8 @@ export class BrokerHandlers {
   private readonly recentMeshKeys = new Set<string>();
   /** Mesh protocol conflicts already logged (`name@version:hash`), so a standing conflict warns once, not every round. */
   private readonly warnedProtocolConflicts = new Set<string>();
+  /** channel-push: direct peers whose `/events` stream closed (memory only). Not alive until they open `/events` again. */
+  private readonly offline = new Set<string>();
 
   constructor(
     private readonly state: BrokerState,
@@ -105,6 +109,7 @@ export class BrokerHandlers {
       const seen = this.state.originSeen.get(p.origin) ?? 0;
       return Date.now() - seen < (this.opts.meshPeerTtlMs ?? DEFAULT_MESH_PEER_TTL_MS);
     }
+    if (this.offline.has(p.id)) return false;
     return p.last_seen >= cutoff;
   }
 
@@ -118,7 +123,8 @@ export class BrokerHandlers {
     const cutoff = BrokerHandlers.cutoff();
     let removed = 0;
     for (const p of [...this.state.peers.values()]) {
-      if (!this.isAlive(p, cutoff)) {
+      // an offline (stream closed) peer is swept by the heartbeat timeout only, so a quick reconnect keeps its id
+      if (p.origin ? !this.isAlive(p, cutoff) : p.last_seen < cutoff) {
         this.removePeer(p.id, "timeout");
         removed++;
       }
@@ -203,8 +209,14 @@ export class BrokerHandlers {
   private removePeer(id: string, reason: PeerDownReason): void {
     const gone = this.state.peers.get(id);
     this.state.peers.delete(id);
+    this.offline.delete(id);
     // drop messages that can never be delivered
     this.state.messages = this.state.messages.filter((m) => !(m.to_id === id && m.delivered === 0));
+    this.dropWatches(id, gone, reason);
+  }
+
+  /** Wait ledger part of `removePeer`: (c) entries where `id` waits are dropped, (d) its watchers get `"peer_down"`. */
+  private dropWatches(id: string, gone: Peer | undefined, reason: PeerDownReason): void {
     if (this.state.watches.length === 0) return;
     const kept = [];
     for (const w of this.state.watches) {
@@ -221,7 +233,7 @@ export class BrokerHandlers {
   /** Queue a `"peer_down"` notice for `watcherId` about `target` (same shape as a ping, made by the broker). */
   private notifyPeerDown(watcherId: string, target: Peer, reason: PeerDownReason): void {
     const notice: PeerDownNotice = { reason, target_id: target.id, target_name: target.name, last_seen: target.last_seen };
-    this.state.messages.push({
+    this.queue({
       id: this.state.nextMsgId++,
       from_id: target.id,
       from_name: target.name,
@@ -260,6 +272,47 @@ export class BrokerHandlers {
     let id = "";
     for (let i = 0; i < 8; i++) id += chars[Math.floor(Math.random() * chars.length)];
     return id;
+  }
+
+  // --- channel-push (/events) ---
+
+  /** Store a message and tell the event stream of its recipient (if one is open). */
+  private queue(m: Message): void {
+    this.state.messages.push(m);
+    this.opts.onQueued?.(m);
+  }
+
+  /** `/events` opened for `id`: false for an unknown (or replicated) peer. Marks the peer online again. */
+  streamOpened(id: string): boolean {
+    const p = this.localPeer(id);
+    if (!p) return false;
+    this.offline.delete(id);
+    p.last_seen = new Date().toISOString();
+    this.state.scheduleSave();
+    return true;
+  }
+
+  /** `/events` of `id` closed: the peer is offline at once and its watchers get `"peer_down"` (`"disconnected"`). */
+  streamClosed(id: string): void {
+    const p = this.localPeer(id);
+    if (!p || this.offline.has(id)) return;
+    this.offline.add(id);
+    this.dropWatches(id, p, "disconnected");
+    this.gcProtocols();
+    this.state.scheduleSave();
+  }
+
+  /** Messages for `id` that no stream or poll has handed out yet. */
+  undeliveredFor(id: string): Message[] {
+    return this.state.messages.filter((m) => m.to_id === id && m.delivered === 0);
+  }
+
+  /** A `message` event for `m` was written: it counts as delivered (fetch with `/get-buffered-messages`, then ack). */
+  markDelivered(m: Message): void {
+    if (m.delivered === 0) {
+      m.delivered = 1;
+      this.state.scheduleSave();
+    }
   }
 
   // --- routes ---
@@ -375,7 +428,7 @@ export class BrokerHandlers {
       acknowledged: 0,
       ...(meta ? { meta } : {}),
     };
-    this.state.messages.push(msg);
+    this.queue(msg);
     this.clearWatchOnReply(peer.id, msg.from_id, mode);
     this.state.scheduleSave();
     if (peer.origin) this.opts.onRemoteMessage?.();
@@ -546,7 +599,7 @@ export class BrokerHandlers {
   /** Queue a message for `peerId` exactly like `sendMessage` does. */
   private enqueue(peerId: string, m: RelayedMessage): void {
     const meta = m.meta === undefined ? null : checkMeta(m.meta);
-    this.state.messages.push({
+    this.queue({
       id: this.state.nextMsgId++,
       from_id: m.from_id,
       from_name: m.from_name,
@@ -711,7 +764,7 @@ export class BrokerHandlers {
       const key = `${from}:${m.id}`;
       const dup = this.recentMeshKeys.has(key) || this.state.messages.some((x) => x.mesh_key === key);
       if (!dup) {
-        this.state.messages.push({ ...m, id: this.state.nextMsgId++, delivered: 0, acknowledged: 0, mesh_key: key });
+        this.queue({ ...m, id: this.state.nextMsgId++, delivered: 0, acknowledged: 0, mesh_key: key });
         this.recentMeshKeys.add(key);
         this.clearWatchOnReply(m.to_id, m.from_id, m.mode);
         if (this.recentMeshKeys.size > MESH_KEY_MEMORY) this.recentMeshKeys.delete(this.recentMeshKeys.values().next().value!);

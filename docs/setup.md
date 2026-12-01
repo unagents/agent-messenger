@@ -36,15 +36,21 @@ broker は UDP 自動発見で見つかる。発見が使えない環境（broad
 
 ### 3. Claude Code の起動
 
-通常の `claude` 起動でよい。着信は Claude Code が各セッションに用意する inbox socket（`CLAUDE_CODE_MESSAGING_SOCKET`、MCP 子プロセスに継承される）へ投入され、会話に「別セッションからのメッセージ」として届く（Claude Code v2.1.224 以降、cross-session messaging）。投入内容は送信側が決める: `send_message` の既定（`delivery: "pull"`）は着信通知 1 行（本文は `check_messages` で取得）、`delivery: "push"` は本文そのもの、`send_ping` は ping 通知 1 行。
-
-socket が無い環境（古いバージョン、bare mode 等）では channel push にフォールバックする。channel push は起動フラグが要る:
+channel の指定つきで起動する（次の版から必須）。着信は channel（`<channel source="…" kind="…" …>`）だけで会話に入る。内容は送信側が決める: `send_message` の既定（`delivery: "pull"`）は未読の知らせ（本文は `check_messages` で取得）、`delivery: "push"` は本文そのもの、`send_ping` は ping の知らせ。
 
 ```bash
+# .mcp.json・claude mcp add で server（設定名 agent-messenger）として入れた時
 claude --dangerously-load-development-channels server:agent-messenger
+# plugin として入れた時
+claude --dangerously-load-development-channels plugin:messenger@agent-messenger
 ```
 
-どちらも効かない場合は `check_messages` ツールで受信する（送信は常に可能）。配信方式は `AGENT_MESSENGER_DELIVERY`（`auto` / `socket` / `channel`）で固定できる。
+- 起動のたびに全画面の警告が出る。「I am using this for local development」を選ぶ。
+- 起動の後に確認の出来事（kind=confirm）が届き、Claude が `confirm_channel` を呼ぶ。messenger の道具（`confirm_channel` を含む）を permission の allow に入れておく。
+- 指定なしで起動すると、messenger の道具が error を返し、3 回目で messenger が終了する（`/mcp` に failed）。指定つきで起動し直す（`/mcp` の Reconnect では直らない）。
+- `claude -p`・Agent SDK では channel が登録されないので messenger は使えない。
+
+詳細（tag の属性、移行の手順、安全の注意）は [channel での受信と broker からの配信](channel.md)。
 
 ## broker の見つけ方（mcp / CLI）
 
@@ -76,7 +82,6 @@ claude --dangerously-load-development-channels server:agent-messenger
 | 変数 | 既定 | 用途 |
 |---|---|---|
 | `AGENT_MESSENGER_NAME` | なし | このセッションの名前 |
-| `AGENT_MESSENGER_DELIVERY` | `auto` | 受信配信方式。`auto` = session socket があれば socket、無ければ channel。`socket` / `channel` で固定 |
 | `AGENT_MESSENGER_CLIENT_STATE` | `~/.agent-messenger/client.json` | client の保存した接続先（`set_broker(url, persist: true)` が書く） |
 | `AGENT_MESSENGER_CONFIG` | `~/.agent-messenger/config.json` | 旧 broker 一覧の設定ファイル（0.12.0 で廃止予定。broker は読まない） |
 | `AGENT_MESSENGER_GRACE_MS` | `30000` | broker に繋がらなくなってから、同じ URL を再試行し続ける猶予（過ぎたら再解決） |
