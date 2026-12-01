@@ -4,6 +4,7 @@ import type { PeerState } from "./peer.js";
 import { describeMeta, recordSeen } from "./protocols.js";
 import type { ProtocolState } from "./protocols.js";
 import type { Logger } from "./resolve.js";
+import { isPeerDown } from "./peer-watch.js";
 
 /** A polled message enriched with sender details. */
 export interface InboundMessage extends Message {
@@ -23,6 +24,11 @@ export interface Notifier {
   unread(latest: InboundMessage, count: number): Promise<boolean>;
   /** Ping notice. Failures are only logged (the inbox acknowledges afterwards). */
   ping(entry: InboundMessage): Promise<void>;
+  /**
+   * peer_down notice (a watched peer went away). Optional: a notifier without it gives the usual unread notice.
+   * Failures are only logged; the message stays buffered for check_messages either way.
+   */
+  peerDown?(entry: InboundMessage): Promise<void>;
   /** Push delivery of the text. Resolves true when delivered (the inbox acknowledges); false leaves it buffered. */
   push(entry: InboundMessage): Promise<boolean>;
 }
@@ -156,6 +162,15 @@ export function createInbox(opts: {
       if (msg.mode === "ping") {
         if (notifier) await notifier.ping(entry);
         await acknowledge(msg.id);
+        continue;
+      }
+      if (isPeerDown(msg.mode) && notifier && notifier.peerDown) {
+        // one-line notice now; the message stays buffered (readable with check_messages) without an unread notice
+        pushBuffer(entry);
+        if (push) {
+          await notifier.peerDown(entry);
+          notifiedIds.add(msg.id);
+        }
         continue;
       }
       pushBuffer(entry);

@@ -3,6 +3,7 @@ import type { InboundMessage } from "../inbox.js";
 import { formatBrokerInfo } from "../broker-info.js";
 import { errorMessage, protocolErrorCode } from "../protocol-error.js";
 import { getProtocol, listPeers, parseMeta, planOutgoing, setProtocol, unsetProtocol } from "../protocols.js";
+import { isMissingRoute, isPeerDown, peerDownNotice, postUnwatch, postWatch, unsupportedMessage, UNWATCH_ROUTE, WATCH_ROUTE } from "../peer-watch.js";
 import { normalizeVersion } from "../semver.js";
 import { VERSION } from "../version.js";
 import type { ToolDef, ToolResult } from "./types.js";
@@ -15,6 +16,7 @@ Inbound traffic arrives in the conversation as one of:
 - "[agent-messenger] 未読 N 件（from <name>@<host>）…" — an unread notice. Call check_messages to read the text, reply with send_message if needed, then resume your work.
 - "[agent-messenger] ping（from <name>@<host>）" or "…）: <subject>" — the sender is alive and working (subject = what it is working on, if given). Nothing to read, no reply needed.
 - "[agent-messenger] message from <name>@<host>" followed by the text — sent with delivery "push". Reply with send_message if needed, then resume your work.
+- "[agent-messenger] peer down（from <name>@<host>）: <reason>" — a peer you watch (watch_peer / send_message await_reply) went away before replying: its heartbeat stopped (timeout) or it unregistered. Nothing to read, no reply needed; check_messages shows it too.
 
 Tools:
 - list_peers: discover sessions (scope: all / host / directory / repo)
@@ -30,6 +32,9 @@ Tools:
 - send_message(meta): meta = {protocol, version} tags the message with the protocol it follows; the receiver is warned when its served version differs
 - get_broker: show the broker this session uses, where it came from (env / saved / discovery / fallback / set_broker), the saved one and the brokers discovery finds now
 - set_broker: switch this session to another broker (url), keeping name, summary and protocols; without url the choice is dropped and the broker is resolved again. persist: true saves it for later sessions
+- watch_peer: register at the broker that you await a reply from a peer; if it goes away first, a peer down notice arrives. The watch ends when the peer sends a message (not a ping)
+- unwatch_peer: stop watching a peer (no notice follows)
+- send_message(await_reply): true = send, then watch_peer the receiver in one call
 
 On start, call set_name (if not already named) and set_summary.`;
 
@@ -62,10 +67,26 @@ export function formatPeer(p: Peer): string {
 export function formatMessage(m: InboundMessage): string {
   const who = m.from_name ? `${m.from_name} (${m.from_id})` : m.from_id;
   const host = m.from_hostname ? `@${m.from_hostname}` : "";
+  if (isPeerDown(m.mode)) {
+    return `From ${who}${host} at ${m.sent_at}:\n${peerDownNotice(`${m.from_name || m.from_id}${host}`, m.text)}`;
+  }
   return `From ${who}${host} at ${m.sent_at}:\n${m.protocol_line ? `${m.protocol_line}\n` : ""}${m.text}`;
 }
 
-/** The eleven tools. Descriptions carry no version prefix; `toolDescriptors()` adds it. */
+/** POST /watch for this session; a missing route (older broker) or a refusal becomes a message, never a throw. */
+async function watchTarget(ctx: Parameters<ToolDef["handler"]>[1], target: string): Promise<{ ok: boolean; message: string }> {
+  try {
+    const r = await postWatch(ctx.broker, { id: ctx.peer.id as string, target });
+    if (!r.ok) return { ok: false, message: `Failed to watch: ${r.error ?? "unknown error"}` };
+    const label = r.target_name ? `${r.target_name} (${r.target_id})` : (r.target_id ?? target);
+    return { ok: true, message: `Watching ${label}: registered at the broker that this session awaits a reply from it. A peer down notice arrives if it goes away.` };
+  } catch (e) {
+    if (isMissingRoute(e, WATCH_ROUTE)) return { ok: false, message: unsupportedMessage(WATCH_ROUTE) };
+    return { ok: false, message: `Failed to watch: ${errorMessage(e)}` };
+  }
+}
+
+/** The eleven tools (+ watch_peer / unwatch_peer). Descriptions carry no version prefix; `toolDescriptors()` adds it. */
 export const TOOL_DEFS: readonly ToolDef[] = [
   {
     name: "list_peers",
@@ -133,6 +154,11 @@ export const TOOL_DEFS: readonly ToolDef[] = [
           },
           required: ["protocol", "version"],
         },
+        await_reply: {
+          type: "boolean",
+          description:
+            "Default false. true = after the message is sent, register at the broker that this session awaits a reply from the receiver (same as watch_peer): if the receiver goes away before replying, a peer down notice arrives.",
+        },
       },
       required: ["to", "message"],
     },
@@ -154,7 +180,12 @@ export const TOOL_DEFS: readonly ToolDef[] = [
         });
         if (!r.ok) return text(`Failed to send: ${r.error}`, true);
         const label = r.to_name ? `${r.to_name} (${r.to_id})` : r.to_id;
-        return text(`Message sent to ${label} (delivery: ${delivery}).${plan.warning ? `\n${plan.warning}` : ""}`);
+        const sent = `Message sent to ${label} (delivery: ${delivery}).${plan.warning ? `\n${plan.warning}` : ""}`;
+        const awaitReply = args.await_reply === true || args.await_reply === "true";
+        if (!awaitReply) return text(sent);
+        const w = await watchTarget(ctx, r.to_id ?? to);
+        if (!w.ok) return text(`${sent}\nawait_reply failed (the message was sent): ${w.message}`, true);
+        return text(`${sent}\n${w.message}`);
       });
     },
   },
@@ -352,6 +383,42 @@ export const TOOL_DEFS: readonly ToolDef[] = [
         const persist = args.persist === true || args.persist === "true";
         return text(formatBrokerInfo(await ctx.connection.set(url, persist)));
       });
+    },
+  },
+  {
+    name: "watch_peer",
+    description:
+      "Register at the broker that this session awaits a reply from a peer. If that peer goes away (heartbeat timeout or unregistered) before it sends a message, a one-line peer down notice arrives. The watch ends when the peer sends a message (not a ping), with unwatch_peer, or when this session goes away.",
+    inputSchema: {
+      type: "object",
+      properties: { to: { type: "string", description: "Peer name or id to watch" } },
+      required: ["to"],
+    },
+    requiresRegistration: true,
+    async handler(args, ctx) {
+      const w = await watchTarget(ctx, String(args.to));
+      return text(w.message, !w.ok);
+    },
+  },
+  {
+    name: "unwatch_peer",
+    description: "Stop awaiting a reply from a peer registered with watch_peer (or send_message await_reply). No peer down notice follows.",
+    inputSchema: {
+      type: "object",
+      properties: { to: { type: "string", description: "Peer name or id to stop watching" } },
+      required: ["to"],
+    },
+    requiresRegistration: true,
+    async handler(args, ctx) {
+      const to = String(args.to);
+      try {
+        const r = await postUnwatch(ctx.broker, { id: ctx.peer.id as string, target: to });
+        if (!r.ok) return text(`Failed to unwatch: ${r.error ?? "unknown error"}`, true);
+        return text(`Unwatched ${to} (removed: ${r.removed ?? 0}).`);
+      } catch (e) {
+        if (isMissingRoute(e, UNWATCH_ROUTE)) return text(unsupportedMessage(UNWATCH_ROUTE), true);
+        return text(`Failed to unwatch: ${errorMessage(e)}`, true);
+      }
     },
   },
 ];
