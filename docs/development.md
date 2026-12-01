@@ -13,10 +13,16 @@ npm test             # vitest（全 workspace）
 
 テストは loopback で broker・疑似 npm registry を立てる。外部ネットワークには接続しない。
 
-統合確認（疑似 registry から 6 パッケージを取得し、`cli discover / mcp（native・node）/ peers / status / send / broker`、session socket 投入、node フォールバックを通す）:
+統合確認（疑似 registry から 6 パッケージを取得し、`cli discover / mcp（native・node）/ peers / status / send / broker`、channel の確認の往復（kind=confirm → `confirm_channel`）、channel の出来事（kind=unread / message / ping / peer_down の content と meta）、未確認の道具の呼び出し（`CHANNEL_UNCONFIRMED` 2 回、3 回目で終了 code 3）、node フォールバックを通す）:
 
 ```bash
-node scripts/e2e-mcp.mjs [--broker direct|cli]
+node scripts/e2e-mcp.mjs [--broker direct|cli] [--no-native] [--no-node]
+```
+
+peer watch の確認（確認の往復の後、watch した相手の通常の終了で `peer_down`（reason `unregistered`）、SIGKILL・接続の切断で即時の `peer_down`（reason `disconnected`））:
+
+```bash
+node scripts/e2e-peer-watch.mjs <repo root> <作業 dir> [--native]
 ```
 
 ### ネイティブ client（PerryTS）

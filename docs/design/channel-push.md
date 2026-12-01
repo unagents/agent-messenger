@@ -166,7 +166,7 @@ Tools: (既存の一覧＋confirm_channel、socket の記述を除く)
 |---|---|---|---|
 | `.mcp.json` 直書き（bantou） | `bantou-messenger` | `bantou-messenger`（実測 M5: 設定名から付く） | `--dangerously-load-development-channels server:bantou-messenger` |
 | `.mcp.json` 直書き（素） | `agent-messenger` | `agent-messenger` | `--dangerously-load-development-channels server:agent-messenger` |
-| plugin `messenger`（server 名 agent-messenger） | `agent-messenger` | `plugin:messenger:agent-messenger`【推測: fakechat 例からの類推】 | `--dangerously-load-development-channels plugin:messenger@<marketplace>`（allowlist 外のため `--channels` は不可） |
+| plugin `messenger`（server 名 agent-messenger） | `agent-messenger` | `plugin:messenger:agent-messenger`【推測: fakechat 例からの類推。未実測】 | `--dangerously-load-development-channels plugin:messenger@agent-messenger`（marketplace 名は README の導入手順 `claude plugin install messenger@agent-messenger` の物。allowlist 外のため `--channels` は不可） |
 
 導入の注意（docs・SKILL.md・README に書く）:
 - 開発用の指定は起動のたびに全画面の警告が出る（M7）。自動で起動する側（bantou など）は、この画面に答える必要がある。
@@ -235,7 +235,7 @@ Tools: (既存の一覧＋confirm_channel、socket の記述を除く)
 | b. broker | broker | a の型どおりに `/events` を返す。接続の表（peer id → 1 本、2 本目で古い方に bye(replaced)）、message を積む 3 か所（/send-message、mesh の転送、peer-watch の peer_down）で `message` 出来事を出す、15 秒の keepalive、close で即 offline と peer_down（reason `disconnected`）、`/health` の features、/poll-messages は残す | 新旧の client が同じ broker で動く。切断から peer_down まで 1 秒未満 | route の単体、3 か所の通知、bye(replaced)、close→peer_down、keepalive の間隔、旧 client の /poll-messages |
 | c. client の受信 | client（broker.ts・inbox.ts・messenger.ts） | 受信の口: `onEvent(MessageEvent)` と `onStreamState(state)` を host に渡す。pollTimer / recoverTimer を削除、/events と張り直し（0.5→10 秒）、hello で回収、旧 broker は error と再解決。生 TCP（node:net）で書き、Perry の native で動く書き方に限る（w-77f0522bfb の測定の書き方） | node と native で受信と張り直しが動く | 偽 broker で hello・message・close・404・旧 broker、backoff の値 |
 | d. client の host（stdio） | client（hosts/stdio.ts・tools/defs.ts・session.ts・config.ts） | c の口を受け、3.4 の meta で channel に送る。確認の往復（4 章）と `confirm_channel(token)`、未確認の error と終了、push の ack は確認後だけ、3.5 の instructions。socket の経路（session.ts、delivery/sessionSocket/sessionToken）を削除 | 4 章の 4 段が test で通る。socket の記述が code に無い | confirm の token の照合、未確認 1・2 回目の error と送り直し（古い token も有効）、3 回目の終了、確認前に ack しない、meta の key が識別子・空の省略 |
-| e. docs・plugin | docs、plugins/messenger（SKILL.md・.mcp.json）、nuxt の README | 3.5・3.6 の文と導入の注意。nuxt は起動不可の対象外と書く | socket・polling の記述が無い | 文書の grep（`CLAUDE_CODE_MESSAGING_SOCKET`・`poll`） |
+| e. docs・plugin | docs、plugins/messenger（SKILL.md）、nuxt の README | 3.5・3.6 の文と導入の注意。nuxt は起動不可の対象外と書く | socket・polling の記述が無い | 文書の grep（`CLAUDE_CODE_MESSAGING_SOCKET`・`poll`） |
 | f. 結合と通し | 全体 | a〜e の結合 | node と native の client で、新 broker との送受信・push・ping・peer_down・確認の往復・指定なしでの failed が実機で確かめられる。旧 0.12 client と同居できる | 実機の通し（Claude Code で M1〜M5 を再現） |
 
 - 依存: a が先（半日規模の型だけ）。b・c・d・e は a の後に並行。d は c の口（`onEvent` / `onStreamState`）を偽物で test する。f は全部の後。

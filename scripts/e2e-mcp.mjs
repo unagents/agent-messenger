@@ -11,8 +11,10 @@
  *    `cli` = `agent-messenger broker` installed from the mock registry. Fixed port, token,
  *    discovery on (own discovery port, loopback only).
  * 3. Through packages/cli/dist/main.mjs (installing from the mock registry):
- *    discover → mcp (native, auto) → mcp (node) → set_name / send_message / check_messages
- *    both ways → session socket delivery (unix socket server in this process) →
+ *    discover → mcp (native, auto) → mcp (node); every mcp client first takes the kind=confirm channel
+ *    event (notifications/claude/channel) and calls confirm_channel → set_name / send_message / check_messages
+ *    both ways → channel delivery (kind=unread / message / ping / peer_down: content and meta) →
+ *    a client that never confirms (CHANNEL_UNCONFIRMED twice, the 3rd call exits 3) →
  *    peers / status / send → node fallback when the platform package is missing →
  *    `agent-messenger broker` (cli mode only when --broker direct, as an extra check).
  *
@@ -40,7 +42,6 @@ import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
-import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -316,6 +317,22 @@ class Mcp {
     }
     return null;
   }
+  /** channel events (notifications/claude/channel params: {content, meta}) */
+  channel(pred = () => true) {
+    return this.notifications.filter((n) => n.method === "notifications/claude/channel").map((n) => n.params).filter(pred);
+  }
+  async waitChannel(pred, timeoutMs = 6000) {
+    const n = await this.waitNotification((x) => x.method === "notifications/claude/channel" && pred(x.params), timeoutMs);
+    return n ? n.params : null;
+  }
+  /** design 4: take the kind=confirm event and call confirm_channel with its token */
+  async confirm() {
+    const ev = await this.waitChannel((p) => p?.meta?.kind === "confirm", 10000);
+    if (!ev) throw new Error(`${this.label}: no kind=confirm channel event\n--- stderr ---\n${this.stderr}`);
+    const r = await this.tool("confirm_channel", { token: ev.meta.token });
+    check(`${this.label}: confirm_channel`, !r.isError && JSON.parse(r.text).ok === true, r.text);
+    return r;
+  }
   async close() {
     this.proc.stdin.end();
     const t = setTimeout(() => this.proc.kill("SIGKILL"), 10000);
@@ -329,13 +346,15 @@ class Mcp {
 async function exchange(a, b, toName, text) {
   const s = await a.tool("send_message", { to: toName, message: text });
   const c = await b.tool("check_messages");
+  // design 3.4: a pull message first shows up as a kind=unread channel event
+  const unread = await b.waitChannel((p) => p?.meta?.kind === "unread" && p.meta.from_name === a.name);
   const viaCheck = c.text.includes(text);
   let viaChannel = false;
   if (!viaCheck) viaChannel = Boolean(await b.waitNotification((n) => n.method === "notifications/claude/channel" && n.params?.content === text));
-  return { sent: s, viaCheck, viaChannel, checkText: c.text };
+  return { sent: s, viaCheck, viaChannel, checkText: c.text, unread };
 }
 
-const TOOL_NAMES = "list_peers,send_message,send_ping,set_name,set_summary,check_messages,set_protocol,unset_protocol,get_protocol,get_broker,set_broker,watch_peer,unwatch_peer";
+const TOOL_NAMES = "list_peers,send_message,send_ping,set_name,set_summary,check_messages,set_protocol,unset_protocol,get_protocol,get_broker,set_broker,watch_peer,unwatch_peer,confirm_channel";
 
 // ---------------------------------------------------------------- protocol scenarios
 const PROTO_NAME = "e2e-proto";
@@ -457,22 +476,28 @@ async function protocolFlow(a, b, aName, bName, o, restartBroker) {
 async function mcpFlow(a, b, aName, bName) {
   const ia = await a.initialize();
   check(`${a.label}: initialize`, ia.serverInfo?.name === "agent-messenger" && ia.protocolVersion === "2025-06-18", `serverInfo=${JSON.stringify(ia.serverInfo)}`);
+  check(`${a.label}: instructions name confirm_channel first`, /When a kind="confirm" event arrives, call confirm_channel\(token\) first/.test(ia.instructions ?? ""), (ia.instructions ?? "").split("\n")[1] ?? "(none)");
+  await a.confirm();
   const tl = await a.request("tools/list");
   const names = (tl.tools ?? []).map((t) => t.name).join(",");
-  check(`${a.label}: tools/list`, names === TOOL_NAMES, names);
+  check(`${a.label}: tools/list (14)`, names === TOOL_NAMES, names);
   const sn = await a.tool("set_name", { name: aName });
   check(`${a.label}: set_name`, sn.text === `Name set: "${aName}"`, sn.text);
+  a.name = aName;
 
   const ib = await b.initialize();
   check(`${b.label}: initialize`, ib.serverInfo?.name === "agent-messenger", `serverInfo=${JSON.stringify(ib.serverInfo)}`);
+  await b.confirm();
   const tlb = await b.request("tools/list");
-  check(`${b.label}: tools/list`, (tlb.tools ?? []).length === 13, `${(tlb.tools ?? []).length} tools`);
+  check(`${b.label}: tools/list`, (tlb.tools ?? []).length === 14, `${(tlb.tools ?? []).length} tools`);
   const snb = await b.tool("set_name", { name: bName });
   check(`${b.label}: set_name`, snb.text === `Name set: "${bName}"`, snb.text);
+  b.name = bName;
 
   const t1 = `hello ${bName} from ${aName} ${Date.now()}`;
   const x1 = await exchange(a, b, bName, t1);
   check(`${a.label} → ${b.label}: send_message`, !x1.sent.isError && x1.sent.text.startsWith(`Message sent to ${bName} (`), x1.sent.text);
+  check(`${b.label}: kind=unread event (content, count, from_name, from_id)`, !!x1.unread && /^未読 \d+ 件。check_messages で読む$/.test(x1.unread.content) && !!x1.unread.meta.count && !!x1.unread.meta.from_id, JSON.stringify(x1.unread));
   check(`${b.label}: receives (check_messages / channel)`, x1.viaCheck || x1.viaChannel, x1.viaCheck ? "via check_messages" : x1.viaChannel ? `via channel push; check_messages said "${x1.checkText}"` : x1.checkText);
 
   const t2 = `hello ${aName} from ${bName} ${Date.now()}`;
@@ -591,6 +616,8 @@ async function meshFlow(registryUrl, pkgs) {
     opened.push(X, Y);
     await X.initialize();
     await Y.initialize();
+    await X.confirm();
+    await Y.confirm();
     await X.tool("set_name", { name: "mesh-x" });
     await Y.tool("set_name", { name: "mesh-y" });
     const gx0 = await X.tool("get_broker");
@@ -675,29 +702,6 @@ async function meshFlow(registryUrl, pkgs) {
   }
 }
 
-// ---------------------------------------------------------------- session socket
-function startSessionSocket(path) {
-  const lines = [];
-  let ended = false;
-  const server = createNetServer((sock) => {
-    let buf = "";
-    sock.setEncoding("utf8");
-    sock.on("data", (d) => {
-      buf += d;
-      let i;
-      while ((i = buf.indexOf("\n")) !== -1) {
-        lines.push(buf.slice(0, i));
-        buf = buf.slice(i + 1);
-      }
-    });
-    sock.on("end", () => {
-      ended = true;
-      sock.end();
-    });
-  });
-  return new Promise((r) => server.listen(path, () => r({ server, lines, ended: () => ended })));
-}
-
 // ---------------------------------------------------------------- main
 async function main() {
   log(`root=${ROOT} cli=${CLI} target=${TARGET} tmp=${TMP} broker=${brokerMode} url=${BROKER_URL}`);
@@ -773,55 +777,63 @@ async function main() {
     }
     if (b) check("mcp node: loader picked the node client", loaderPicked(b) === "@unagents/messenger-client" || cacheEntries(pkgs).includes("messenger-client@latest"), `${loaderPicked(b)}; cache: ${cacheEntries(pkgs).join(", ")}`);
 
-    // 3. session socket delivery
-    const sockPath = join(TMP, "sess.sock");
-    const sess = await startSessionSocket(sockPath);
-    const c = new Mcp(a ? "mcp native (socket)" : "mcp node (socket)", cliEnv(registry.url, a ? pkgsNative : pkgs, {
-      CLAUDE_CODE_MESSAGING_SOCKET: sockPath,
-      CLAUDE_CODE_MESSAGING_TOKEN: "e2e-session-token",
-      ...(a ? {} : { AGENT_MESSENGER_CLIENT: "node" }),
-    }));
+    // 3. channel delivery (replaces the old session socket scenes): pull → kind=unread, push → kind=message, ping → kind=ping
+    const c = new Mcp(a ? "mcp native (channel)" : "mcp node (channel)", cliEnv(registry.url, a ? pkgsNative : pkgs, a ? {} : { AGENT_MESSENGER_CLIENT: "node" }));
     opened.push(c);
     await c.initialize();
-    await c.tool("set_name", { name: "e2e-socket" });
+    await c.confirm();
+    await c.tool("set_name", { name: "e2e-channel" });
     const sender = b ?? a;
-    const t3 = `socket test ${Date.now()}`;
-    const s3 = await sender.tool("send_message", { to: "e2e-socket", message: t3 });
-    check(`${sender.label} → socket peer: send_message`, !s3.isError, s3.text);
-    for (let i = 0; i < 60 && !(sess.lines.length >= 2 && sess.ended()); i++) await sleep(100);
-    let auth = null;
-    let user = null;
-    try {
-      auth = JSON.parse(sess.lines[0] ?? "null");
-      user = JSON.parse(sess.lines[1] ?? "null");
-    } catch {
-      // reported below
-    }
-    check("session socket: auth line", auth && auth.type === "auth" && auth.token === "e2e-session-token", sess.lines[0] ?? "(none)");
-    check("session socket: user line (pull: unread notice)", user && user.type === "user" && user.message?.role === "user" && /^\[agent-messenger\] 未読 1 件/.test(user.message?.content ?? ""), (sess.lines[1] ?? "(none)").slice(0, 120));
-    check("session socket: half-close after the two lines", sess.ended() && sess.lines.length === 2, `lines=${sess.lines.length} ended=${sess.ended()}`);
-    check("session socket: client acknowledged", /Session socket unread notice OK/.test(c.stderr), c.stderr.match(/Session socket unread notice [^\n]*/)?.[0] ?? "(no log)");
+    const senderName = b ? "e2e-node" : "e2e-native";
+    const t3 = `channel pull test ${Date.now()}`;
+    const s3 = await sender.tool("send_message", { to: "e2e-channel", message: t3 });
+    check(`${sender.label} → channel peer: send_message`, !s3.isError, s3.text);
+    const u3 = await c.waitChannel((p) => p?.meta?.kind === "unread");
+    check("channel: kind=unread (pull: content and meta)", !!u3 && u3.content === "未読 1 件。check_messages で読む" && u3.meta.count === "1" && u3.meta.from_name === senderName && !!u3.meta.from_id && !u3.content.includes(t3), JSON.stringify(u3));
+    const r3 = await c.tool("check_messages");
+    check("channel: check_messages returns the pulled text", r3.text.includes(t3), r3.text.split("\n")[0]);
 
-    // delivery "push": the text itself arrives on the session socket
-    const t3p = `socket push test ${Date.now()}`;
-    const s3p = await sender.tool("send_message", { to: "e2e-socket", message: t3p, delivery: "push" });
-    check(`${sender.label} → socket peer: send_message (push)`, !s3p.isError && /\(delivery: push\)/.test(s3p.text), s3p.text);
-    for (let i = 0; i < 60 && !sess.lines.some((l) => l.includes(t3p)); i++) await sleep(100);
-    const pushLine = sess.lines.find((l) => l.includes(t3p));
-    let pushed = null;
-    try {
-      pushed = JSON.parse(pushLine ?? "null");
-    } catch {
-      // reported below
-    }
-    check("session socket: user line (push: message text)", pushed && pushed.type === "user" && pushed.message?.content?.startsWith("[agent-messenger] message from ") && pushed.message.content.includes(t3p), (pushLine ?? "(none)").slice(0, 120));
-    check("session socket: client acknowledged (push)", /Session socket delivery OK/.test(c.stderr), c.stderr.match(/Session socket delivery [^\n]*/)?.[0] ?? "(no log)");
-    sess.server.close();
+    // delivery "push": the text itself is the content of a kind=message event
+    const t3p = `channel push test ${Date.now()}`;
+    const s3p = await sender.tool("send_message", { to: "e2e-channel", message: t3p, delivery: "push" });
+    check(`${sender.label} → channel peer: send_message (push)`, !s3p.isError && /\(delivery: push\)/.test(s3p.text), s3p.text);
+    const m3 = await c.waitChannel((p) => p?.meta?.kind === "message" && p.content === t3p);
+    check("channel: kind=message (push: content = text, meta)", !!m3 && m3.meta.from_name === senderName && !!m3.meta.from_id && !!m3.meta.message_id && !!m3.meta.reply_to && !!m3.meta.sent_at && Object.keys(m3.meta).every((k) => /^[A-Za-z0-9_]+$/.test(k)), JSON.stringify(m3));
+
+    // ping
+    const p3 = await sender.tool("send_ping", { to: "e2e-channel", subject: "e2e-subject" });
+    check(`${sender.label} → channel peer: send_ping`, !p3.isError, p3.text);
+    const pg = await c.waitChannel((p) => p?.meta?.kind === "ping");
+    check("channel: kind=ping (content = subject, from_name, from_id)", !!pg && pg.content === "e2e-subject" && pg.meta.from_name === senderName && !!pg.meta.from_id, JSON.stringify(pg));
+
+    // peer down: c watches a peer that is killed → kind=peer_down (reason disconnected)
+    const v = new Mcp("mcp node (victim)", cliEnv(registry.url, pkgs, { AGENT_MESSENGER_CLIENT: "node" }));
+    await v.initialize();
+    await v.confirm();
+    await v.tool("set_name", { name: "e2e-victim" });
+    const w3 = await c.tool("watch_peer", { to: "e2e-victim" });
+    check("channel: watch_peer", !w3.isError, w3.text);
+    v.proc.kill("SIGKILL");
+    await v.exited;
+    const pd = await c.waitChannel((p) => p?.meta?.kind === "peer_down" && p.meta.peer_name === "e2e-victim", 10000);
+    check("channel: kind=peer_down (content, peer_name, peer_id, reason)", !!pd && pd.content === "e2e-victim が落ちた（待っていた返答は来ない）" && !!pd.meta.peer_id && pd.meta.reason === "disconnected", JSON.stringify(pd));
+
+    // 3b. no confirm: CHANNEL_UNCONFIRMED twice with a re-sent confirm event, the 3rd call → error then exit 3
+    const u = new Mcp("mcp node (unconfirmed)", cliEnv(registry.url, pkgs, { AGENT_MESSENGER_CLIENT: "node" }));
+    await u.initialize();
+    await u.waitChannel((p) => p?.meta?.kind === "confirm", 10000);
+    const ue = [];
+    for (let i = 0; i < 3; i++) ue.push(await u.tool("list_peers"));
+    check("unconfirmed: 1st and 2nd calls → CHANNEL_UNCONFIRMED", ue.slice(0, 2).every((r) => r.isError && r.text.startsWith("CHANNEL_UNCONFIRMED: ")), ue.map((r) => r.text.slice(0, 40)).join(" | "));
+    check("unconfirmed: the confirm event is re-sent (new token each time)", new Set(u.channel((p) => p?.meta?.kind === "confirm").map((p) => p.meta.token)).size >= 3, JSON.stringify(u.channel((p) => p?.meta?.kind === "confirm").map((p) => p.meta.token)));
+    const ucode = await Promise.race([u.exited, sleep(10000).then(() => "running")]);
+    check("unconfirmed: 3rd call → error, then the process exits 3", ue[2].isError && ue[2].text.startsWith("CHANNEL_UNCONFIRMED: ") && ucode === 3, `exit=${ucode}`);
+    check("unconfirmed: stderr names the reason", /channel の確認が済まないまま道具が 3 回呼ばれたので終了する/.test(u.stderr), u.stderr.split("\n").filter((l) => l.includes("channel")).slice(-1)[0] ?? "(none)");
 
     // 4. peers / status / send
     const env = cliEnv(registry.url, pkgs);
     const peers = await runCli(["peers"], env);
-    const names = ["e2e-native", "e2e-node", "e2e-socket"].filter((n) => (a || n !== "e2e-native") && (b || n !== "e2e-node"));
+    const names = ["e2e-native", "e2e-node", "e2e-channel"].filter((n) => (a || n !== "e2e-native") && (b || n !== "e2e-node"));
     check("cli peers", peers.status === 0 && names.every((n) => new RegExp(`^\\S+  ${n}  `, "m").test(peers.stdout)), peers.stdout.trim().split("\n").filter((l) => !l.startsWith("    ")).join(" | ") || peers.stderr);
     const status = await runCli(["status"], env);
     check("cli status", status.status === 0 && new RegExp(`^Broker: ok v${health.version} id=${health.id} \\(${opened.length} peer\\(s\\)\\) at ${BROKER_URL.replace(/[.]/g, "\\.")} \\(via `, "m").test(status.stdout), status.stdout.split("\n")[0] || status.stderr);
@@ -856,6 +868,7 @@ async function main() {
       const o = new Mcp("mcp node (observer)", cliEnv(registry.url, pkgs, { AGENT_MESSENGER_CLIENT: "node" }));
       opened.push(o);
       await o.initialize();
+      await o.confirm();
       let restartBroker = null;
       if (broker) {
         restartBroker = async () => {

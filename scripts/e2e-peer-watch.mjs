@@ -1,16 +1,17 @@
 #!/usr/bin/env node
-// Usage: node scripts/e2e-peer-watch.mjs <repo root> <scratch dir> [--skip-timeout] [--native]
-//   (after npm run build; case a waits ~90 s for the heartbeat sweep, --skip-timeout leaves it out)
+// Usage: node scripts/e2e-peer-watch.mjs <repo root> <scratch dir> [--native]
+//   (after npm run build)
 //   --native: drive packages/client-<platform>-<arch>/bin/messenger-client instead of the node client (default: node)
 // Exits 0 when every check passes, 1 otherwise (same PASS / FAIL counting as scripts/e2e-mcp.mjs).
-// Peer watch e2e: temp broker on a free localhost port + node stdio clients (pattern of scripts/e2e-mcp.mjs).
+// Peer watch e2e: temp broker on a free localhost port + stdio clients (pattern of scripts/e2e-mcp.mjs).
+// Each client is confirmed first (kind=confirm event -> confirm_channel); peer down arrives as a channel event
+// (notifications/claude/channel, meta kind=peer_down, peer_name, peer_id, reason).
 import { spawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 
 const ARGS = process.argv.slice(2).filter((a) => !a.startsWith("--"));
-const SKIP_TIMEOUT = process.argv.includes("--skip-timeout");
 const ROOT = ARGS[0];
 const TMP = ARGS[1];
 mkdirSync(TMP, { recursive: true });
@@ -18,6 +19,7 @@ const BROKER = join(ROOT, "packages/broker/dist/main.mjs");
 const NATIVE = process.argv.includes("--native");
 const CLIENT = NATIVE ? join(ROOT, "packages", `client-${process.platform}-${process.arch}`, "bin", "messenger-client") : join(ROOT, "packages/client/dist/main.mjs");
 const TOKEN = "e2etok" + process.pid;
+const CHANNEL = "notifications/claude/channel";
 const procs = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const freePort = () => new Promise((r) => { const s = createServer().listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => r(p)); }); });
@@ -25,10 +27,20 @@ const baseEnv = () => { const e = { ...process.env }; for (const k of Object.key
 
 class Mcp {
   constructor(label, env) {
-    this.label = label; this.pending = new Map(); this.nextId = 1; this.buf = ""; this.stderr = "";
+    this.label = label; this.pending = new Map(); this.nextId = 1; this.buf = ""; this.stderr = ""; this.events = [];
     this.proc = spawn(NATIVE ? CLIENT : process.execPath, NATIVE ? [] : [CLIENT], { env, stdio: ["pipe", "pipe", "pipe"] });
     procs.push(this.proc);
-    this.proc.stdout.setEncoding("utf8").on("data", (c) => { this.buf += c; let i; while ((i = this.buf.indexOf("\n")) !== -1) { const l = this.buf.slice(0, i); this.buf = this.buf.slice(i + 1); try { const m = JSON.parse(l); const p = this.pending.get(m.id); if (p) { this.pending.delete(m.id); m.error ? p.rej(new Error(m.error.message)) : p.res(m.result); } } catch {} } });
+    this.proc.stdout.setEncoding("utf8").on("data", (c) => {
+      this.buf += c; let i;
+      while ((i = this.buf.indexOf("\n")) !== -1) {
+        const l = this.buf.slice(0, i); this.buf = this.buf.slice(i + 1);
+        try {
+          const m = JSON.parse(l);
+          if (m.method === CHANNEL) { this.events.push({ ...m.params, at: Date.now() }); continue; }
+          const p = this.pending.get(m.id); if (p) { this.pending.delete(m.id); m.error ? p.rej(new Error(m.error.message)) : p.res(m.result); }
+        } catch {}
+      }
+    });
     this.proc.stderr.setEncoding("utf8").on("data", (d) => (this.stderr += d));
     this.exited = new Promise((r) => this.proc.on("exit", (c, s) => r(c ?? s)));
   }
@@ -38,6 +50,9 @@ class Mcp {
   }
   async init() { await this.request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "e2e", version: "0" } }, 60000); this.proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n"); }
   async tool(name, args = {}) { const r = await this.request("tools/call", { name, arguments: args }); return r.content.map((c) => c.text).join("\n"); }
+  /** Wait for a channel event matching pred (checks events already received first). */
+  async waitEvent(pred, ms = 10000) { const t0 = Date.now(); while (Date.now() - t0 < ms) { const e = this.events.find(pred); if (e) return e; await sleep(100); } return undefined; }
+  async confirm() { const ev = await this.waitEvent((e) => e.meta?.kind === "confirm"); if (!ev) throw new Error(`${this.label}: no kind=confirm event\n${this.stderr}`); return this.tool("confirm_channel", { token: ev.meta.token }); }
 }
 
 const port = await freePort();
@@ -49,7 +64,11 @@ let n = 0;
 async function client(name) {
   n++;
   const env = { ...baseEnv(), AGENT_MESSENGER_HOST: "127.0.0.1", AGENT_MESSENGER_PORT: String(port), AGENT_MESSENGER_TOKEN: TOKEN, AGENT_MESSENGER_CONFIG: join(TMP, "no-config.json"), AGENT_MESSENGER_CLIENT_STATE: join(TMP, `cs-${n}.json`), AGENT_MESSENGER_DISCOVERY: "off" };
-  const c = new Mcp(name, env); await c.init(); await sleep(800); console.log(name, "set_name:", (await c.tool("set_name", { name })).split("\n")[0]); return c;
+  const c = new Mcp(name, env); await c.init();
+  console.log(name, "confirm_channel:", await c.confirm());
+  await sleep(800);
+  console.log(name, "set_name:", (await c.tool("set_name", { name })).split("\n")[0]);
+  return c;
 }
 const results = [];
 let failed = 0;
@@ -59,22 +78,30 @@ function check(name, cond, detail = "") {
   console.log(`${cond ? "PASS" : "FAIL"} ${name}${detail ? ` — ${detail}` : ""}`);
 }
 const result = {};
-const pdLines = (t) => t.split("\n").filter((l) => l.includes("peer down"));
+const downs = (c, peer) => c.events.filter((e) => e.meta?.kind === "peer_down" && e.meta.peer_name === peer);
+const isDown = (peer) => (e) => e.meta?.kind === "peer_down" && e.meta.peer_name === peer;
 try {
   const A = await client("pwA");
-  // a: watch then SIGKILL (timeout)
+  // a: watch then SIGKILL -> the /events socket closes -> peer down (disconnected) right away
   const B1 = await client("pwB1");
   console.log("a watch:", await A.tool("watch_peer", { to: "pwB1" }));
-  if (SKIP_TIMEOUT) { B1.proc.stdin.end(); await B1.exited; await sleep(2000); await A.tool("check_messages"); }
-  else B1.proc.kill("SIGKILL");
+  B1.proc.kill("SIGKILL");
   const tKill = Date.now();
+  const ea = await A.waitEvent(isDown("pwB1"), 10000);
+  result.aSeconds = ea ? (ea.at - tKill) / 1000 : null;
+  await sleep(1000);
+  result.a = downs(A, "pwB1");
+  console.log("a events:", JSON.stringify(result.a), "seconds:", result.aSeconds);
+  check("a: SIGKILL gives one peer down (disconnected) within 5 s", result.a.length === 1 && result.a[0].meta.reason === "disconnected" && result.aSeconds !== null && result.aSeconds < 5, JSON.stringify({ a: result.a, s: result.aSeconds }));
+  check("a: peer_down content and meta keys", !!ea && ea.content === "pwB1 が落ちた（待っていた返答は来ない）" && !!ea.meta.peer_id && Object.keys(ea.meta).every((k) => ["kind", "peer_name", "peer_id", "reason"].includes(k)), JSON.stringify(ea));
   // b: watch then normal exit (unregistered)
   const B2 = await client("pwB2");
   console.log("b watch:", await A.tool("watch_peer", { to: "pwB2" }));
-  B2.proc.stdin.end(); await B2.exited; await sleep(2000);
-  let t = await A.tool("check_messages"); result.b = pdLines(t); console.log("b check:", t);
-  check("b: normal exit gives one peer down (unregistered)", result.b.length === 1 && result.b[0].includes("pwB2") && result.b[0].includes("unregistered"), JSON.stringify(result.b));
-  // c: await_reply, reply, then kill
+  B2.proc.stdin.end(); await B2.exited;
+  await A.waitEvent(isDown("pwB2"), 5000); await sleep(1000);
+  result.b = downs(A, "pwB2");
+  check("b: normal exit gives one peer down (unregistered)", result.b.length === 1 && result.b[0].meta.reason === "unregistered", JSON.stringify(result.b));
+  // c: await_reply, reply, then exit
   const B3 = await client("pwB3");
   console.log("c send:", await A.tool("send_message", { to: "pwB3", message: "q", await_reply: true }));
   console.log("c reply:", await B3.tool("send_message", { to: "pwA", message: "answer" }));
@@ -84,19 +111,21 @@ try {
   console.log("d watch:", await A.tool("watch_peer", { to: "pwB4" }));
   console.log("d unwatch:", await A.tool("unwatch_peer", { to: "pwB4" }));
   B4.proc.stdin.end(); await B4.exited; await sleep(2000);
-  t = await A.tool("check_messages"); result.cd = pdLines(t); console.log("c+d check:", t);
-  check("c: a replied await_reply gives no peer down", !result.cd.some((l) => l.includes("pwB3")), JSON.stringify(result.cd));
-  check("d: unwatch gives no peer down", !result.cd.some((l) => l.includes("pwB4")), JSON.stringify(result.cd));
-  // a: wait for the sweep (real time)
-  if (SKIP_TIMEOUT) console.log("SKIP a: --skip-timeout");
-  else {
-    result.a = [];
-    while (Date.now() - tKill < 150000) { await sleep(5000); t = await A.tool("check_messages"); const l = pdLines(t); if (l.length) { result.a = l; console.log("a check after", Math.round((Date.now() - tKill) / 1000), "s:", t); break; } }
-    check("a: SIGKILL gives one peer down (timeout)", result.a.length === 1 && result.a[0].includes("pwB1") && result.a[0].includes("timeout"), JSON.stringify(result.a));
-  }
+  check("c: a replied await_reply gives no peer down", downs(A, "pwB3").length === 0, JSON.stringify(downs(A, "pwB3")));
+  check("d: unwatch gives no peer down", downs(A, "pwB4").length === 0, JSON.stringify(downs(A, "pwB4")));
+  // e: send_message await_reply, then the receiver is SIGKILLed before replying -> peer down (disconnected) right away
+  const B5 = await client("pwB5");
+  console.log("e send:", await A.tool("send_message", { to: "pwB5", message: "q2", await_reply: true }));
+  B5.proc.kill("SIGKILL");
+  const tKill5 = Date.now();
+  const ee = await A.waitEvent(isDown("pwB5"), 10000);
+  result.eSeconds = ee ? (ee.at - tKill5) / 1000 : null;
+  await sleep(1000);
+  result.e = downs(A, "pwB5");
+  check("e: connection lost while awaiting a reply gives one peer down (disconnected) within 5 s", result.e.length === 1 && result.e[0].meta.reason === "disconnected" && result.eSeconds !== null && result.eSeconds < 5, JSON.stringify({ e: result.e, s: result.eSeconds }));
   console.log("RESULT", JSON.stringify(result));
 } catch (e) { failed++; console.log("FAIL ERROR", e.message); }
 finally { for (const p of procs) { try { p.kill("SIGKILL"); } catch {} } }
 const passed = results.filter((r) => r.ok).length;
-console.log(`\n${failed === 0 ? "E2E OK" : "E2E FAILED"}: ${passed} passed, ${failed} failed${SKIP_TIMEOUT ? " (a skipped)" : ""}`);
+console.log(`\n${failed === 0 ? "E2E OK" : "E2E FAILED"}: ${passed} passed, ${failed} failed`);
 process.exit(failed === 0 ? 0 : 1);

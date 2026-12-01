@@ -36,7 +36,7 @@ claude --dangerously-load-development-channels plugin:messenger@agent-messenger
 #    set_name("my-session")  → list_peers()  → send_message(to: "other-session", message: "...")
 ```
 
-messenger の道具（`confirm_channel` を含む）は permission の allow に入れておく。指定なしで起動すると messenger は使えない（道具が error を返し、3 回目で終了する）。`claude -p`・Agent SDK では使えない。0.12 系からの移行は broker を先に上げる（[channel.md](docs/channel.md) 9 節）。
+messenger の道具（`confirm_channel` を含む）は permission の allow に入れておく。指定なしで起動すると messenger は使えない（道具が error を返し、3 回目で終了 code 3 で終了する）。`claude -p`・Agent SDK では使えない。0.12 系からの移行は broker を先に上げる（[channel.md](docs/channel.md) 9 節）。
 
 同じ LAN に broker が無ければ、最初のセッションがローカル（`127.0.0.1:7901`）に fallback broker を自動起動する。別ホストとやり取りするには、[セットアップ](docs/setup.md)で常設 broker を 1 台立てる。
 
