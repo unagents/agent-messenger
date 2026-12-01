@@ -84,6 +84,8 @@ export class BrokerHandlers {
   private readonly recentMeshKeys = new Set<string>();
   /** Mesh protocol conflicts already logged (`name@version:hash`), so a standing conflict warns once, not every round. */
   private readonly warnedProtocolConflicts = new Set<string>();
+  /** Disconnect flags (design channel-push.md 5.3): peer id → ms its `/events` stream closed. Memory only. */
+  private readonly disconnected = new Map<string, number>();
 
   constructor(
     private readonly state: BrokerState,
@@ -119,8 +121,10 @@ export class BrokerHandlers {
   cleanStalePeers(): void {
     const cutoff = BrokerHandlers.cutoff();
     let removed = 0;
+    const now = Date.now();
     for (const p of [...this.state.peers.values()]) {
-      if (!this.isAlive(p, cutoff)) {
+      const since = this.disconnected.get(p.id);
+      if (!this.isAlive(p, cutoff) || (since !== undefined && now - since >= HEARTBEAT_TIMEOUT_MS)) {
         this.removePeer(p.id, "timeout");
         removed++;
       }
@@ -205,6 +209,7 @@ export class BrokerHandlers {
   private removePeer(id: string, reason: PeerDownReason): void {
     const gone = this.state.peers.get(id);
     this.state.peers.delete(id);
+    this.disconnected.delete(id);
     // drop messages that can never be delivered or acknowledged (announced on /events = delivered, still unacked)
     this.state.messages = this.state.messages.filter((m) => !(m.to_id === id && m.acknowledged === 0));
     if (this.state.watches.length === 0) return;
@@ -277,8 +282,22 @@ export class BrokerHandlers {
     const p = this.localPeer(id);
     if (!p) return false;
     p.last_seen = new Date().toISOString();
+    this.disconnected.delete(id);
     this.state.scheduleSave();
     return true;
+  }
+
+  /**
+   * The `/events` stream of `id` closed (not replaced by its own reconnect, not broker shutdown): flag it.
+   * The peer stays; a flag left `HEARTBEAT_TIMEOUT_MS` or longer makes `cleanStalePeers` drop it ("timeout").
+   */
+  streamClosed(id: string): void {
+    if (this.state.peers.has(id)) this.disconnected.set(id, Date.now());
+  }
+
+  /** When the disconnect flag of `id` was set (ms), or undefined when it has none. */
+  disconnectedSince(id: string): number | undefined {
+    return this.disconnected.get(id);
   }
 
   /** Messages for `id` that no stream or poll has handed out yet. */
