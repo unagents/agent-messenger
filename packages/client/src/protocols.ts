@@ -43,11 +43,18 @@ export interface ProtocolState {
   seen: SeenMeta[];
   fetcher: Fetcher;
   /** Set by the messenger: re-register with the broker (answer to `/set-protocol` saying `unknown peer`). */
-  reregister: (() => Promise<void>) | null;
+  reregister: ((seen: number) => Promise<void>) | null;
+  /** Set by the messenger: the registration generation now (read before a call, handed to `reregister`). */
+  generation: (() => number) | null;
 }
 
 export function createProtocolState(fetcher: Fetcher = defaultFetcher): ProtocolState {
-  return { declared: [], seen: [], fetcher, reregister: null };
+  return { declared: [], seen: [], fetcher, reregister: null, generation: null };
+}
+
+function currentGeneration(state: ProtocolState): number {
+  if (state.generation === null) return 0;
+  return state.generation();
 }
 
 /** What the tools and the library need from the messenger. */
@@ -149,9 +156,10 @@ export async function setProtocol(env: ProtocolEnv, repo: string, version?: stri
     hash: loaded.hash,
     definition: loaded.definition,
   });
+  const seen = currentGeneration(env.protocols);
   let r = await postRoute(env, "/set-protocol", body());
   if (!r.ok && isUnknownPeer(r) && env.protocols.reregister) {
-    await env.protocols.reregister();
+    await env.protocols.reregister(seen);
     requireId(env);
     r = await postRoute(env, "/set-protocol", body());
   }
@@ -173,9 +181,10 @@ export async function setProtocol(env: ProtocolEnv, repo: string, version?: stri
 export async function unsetProtocol(env: ProtocolEnv, name?: string): Promise<number> {
   requireId(env);
   const body = () => (name === undefined ? { id: env.peer.id as string } : { id: env.peer.id as string, name });
+  const seen = currentGeneration(env.protocols);
   let r = await postRoute(env, "/unset-protocol", body());
   if (!r.ok && isUnknownPeer(r) && env.protocols.reregister) {
-    await env.protocols.reregister();
+    await env.protocols.reregister(seen);
     requireId(env);
     r = await postRoute(env, "/unset-protocol", body());
   }
