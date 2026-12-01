@@ -146,7 +146,13 @@ export function createInbox(opts: {
   async function poll(push: boolean) {
     if (stopped || !peer.id) return;
     const result = await broker.post("/poll-messages", { id: peer.id });
-    for (const msg of result.messages) {
+    // channel-push (design 5.3, decision 2): a message the broker announced on /events is already "delivered",
+    // so /poll-messages no longer returns it; take the delivered-but-unacknowledged ones not held here yet.
+    const buffered = await broker.post("/get-buffered-messages", { id: peer.id as string });
+    const fresh = buffered.messages.filter(
+      (m) => !localBuffer.some((b) => b.id === m.id) && !result.messages.some((r) => r.id === m.id)
+    );
+    for (const msg of [...result.messages, ...fresh]) {
       if (stopped) return;
       const sender = await lookupSender(msg.from_id);
       const entry: InboundMessage = {

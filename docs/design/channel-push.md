@@ -273,6 +273,12 @@ Tools: (既存の一覧＋confirm_channel、socket の記述を除く)
 
 **時間の定数**: `KEEPALIVE_INTERVAL_MS`=15000、`KEEPALIVE_TIMEOUT_MS`=30000（途絶の判定、決定）、`RECONNECT_MIN_MS`=500、`RECONNECT_MAX_MS`=10000。
 
+**broker の振る舞いの決定（master-cap、2026-12-01）**
+
+1. `/events` が切れた peer は消さず、offline の印を付ける。一覧から外し、待っている peer に `peer_down`（`disconnected`）を出し、待ちの帳簿を整理する。同じ id で `/events` を張り直せば online に戻る。heartbeat の 60 秒で古くなれば消える。理由: 消すと張り直した client の id が変わり、配信済みで未 ack の message を失う。
+2. broker は `message` の出来事を流した時点で、その message を「配信済み（delivered）」にする。client はそれを前提に本文を `/get-buffered-messages` で取り（`/poll-messages` は未配信だけを返す）、ack する。
+3. 出来事で通知する所は 4 か所: 送信・relay・mesh の受け入れ・`peer_down`。
+
 **読み書きの関数**: `encodeEvent(event) → "<json>\n"`、`decodeEvent(line) → StreamEvent`（末尾の `\r` は無視）、`splitEventLines(rest, chunk) → {lines, rest}`（純粋、空行は飛ばす）、`createEventDecoder() → {push(chunk: string|Uint8Array): DecodedLine[], pending()}`（UTF-8 の多 byte 文字が chunk で割れても可）。
 
 **peer_down**: `PeerDownNotice.reason` と `PEER_DOWN_REASONS` に `"disconnected"`（`/events` の socket が閉じた）を足した。
