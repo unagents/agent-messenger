@@ -15,6 +15,14 @@ export interface BrokerStateFile {
   pending?: PendingRelay[];
   /** Protocol definitions (absent in files written before the protocol registry, or when none is held). */
   protocols?: StoredProtocol[];
+  /** Wait ledger: who waits for a reply from whom (absent when empty or in older files). */
+  watches?: Watch[];
+}
+
+/** One wait-ledger entry: `watcher_id` waits for a reply from `target_id`. */
+export interface Watch {
+  watcher_id: string;
+  target_id: string;
 }
 
 /** A message relayed from a fallback broker whose recipient has not registered here yet. */
@@ -35,6 +43,8 @@ export class BrokerState {
   messages: Message[] = [];
   nextMsgId = 1;
   pending: PendingRelay[] = [];
+  /** Wait ledger (`/watch`); one entry per `(watcher_id, target_id)` pair. */
+  watches: Watch[] = [];
   /** Protocol definitions by `"name@version"`. Kept while at least one alive peer declares them (see `BrokerHandlers.gcProtocols`). */
   readonly protocols = new Map<string, StoredProtocol>();
   /** Mesh: when each origin broker last synced with us (ms epoch, memory only). Replicated peers live as long as this is fresh. */
@@ -56,6 +66,7 @@ export class BrokerState {
       this.messages = raw.messages ?? [];
       this.nextMsgId = raw.nextMsgId ?? 1;
       this.pending = raw.pending ?? [];
+      this.watches = (raw.watches ?? []).filter((w) => w && typeof w.watcher_id === "string" && typeof w.target_id === "string");
       for (const sp of raw.protocols ?? []) {
         if (sp && typeof sp.name === "string" && typeof sp.version === "string") this.protocols.set(`${sp.name}@${sp.version}`, sp);
       }
@@ -91,6 +102,7 @@ export class BrokerState {
         nextMsgId: this.nextMsgId,
         ...(this.pending.length ? { pending: this.pending } : {}),
         ...(this.protocols.size ? { protocols: [...this.protocols.values()] } : {}),
+        ...(this.watches.length ? { watches: this.watches } : {}),
       };
       writeFileSync(tmp, JSON.stringify(snapshot, null, 1));
       renameSync(tmp, this.file);

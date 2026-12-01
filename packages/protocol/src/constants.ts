@@ -127,3 +127,21 @@ export const CLIENT_STATE_ENV = "AGENT_MESSENGER_CLIENT_STATE";
 
 /** Mesh announce interval in ms (default 10000). */
 export const MESH_ANNOUNCE_ENV = "AGENT_MESSENGER_MESH_ANNOUNCE_MS";
+
+// --- Peer watch (wait ledger) ---
+
+/**
+ * POST routes of the wait ledger. Like `PROTOCOL_ROUTES`, not part of `BROKER_POST_ROUTES`;
+ * request / response shapes are `WatchRouteMap` in `http.ts`.
+ */
+export const WATCH_ROUTES = ["/watch", "/unwatch"] as const;
+
+export type WatchRoute = (typeof WATCH_ROUTES)[number];
+
+/** `mode` of the notice a watcher gets when the peer it waits for leaves the peer list. */
+export const PEER_DOWN_MODE = "peer_down" as const;
+
+/** Why the watched peer left: heartbeat timed out and it was swept / it unregistered itself. */
+export const PEER_DOWN_REASONS = ["timeout", "unregistered"] as const;
+
+export type PeerDownReason = (typeof PEER_DOWN_REASONS)[number];

@@ -42,8 +42,16 @@ import type {
   UnregisterResponse,
   UnsetProtocolRequest,
   UnsetProtocolResponse,
+  PeerDownNotice,
+  PeerDownReason,
+  UnwatchRequest,
+  UnwatchResponse,
+  WatchRequest,
+  WatchResponse,
+  WatchRoute,
+  WatchRouteMap,
 } from "@unagents/messenger-protocol";
-import { HEARTBEAT_TIMEOUT_MS, PROTOCOL_MAX_STORED } from "@unagents/messenger-protocol";
+import { HEARTBEAT_TIMEOUT_MS, PEER_DOWN_MODE, PROTOCOL_MAX_STORED } from "@unagents/messenger-protocol";
 import { log } from "./log.js";
 import { checkDefinition, checkMeta, compareVersions, protocolHash, sanitizeDecls } from "./protocol.js";
 import type { BrokerState } from "./state.js";
@@ -111,7 +119,7 @@ export class BrokerHandlers {
     let removed = 0;
     for (const p of [...this.state.peers.values()]) {
       if (!this.isAlive(p, cutoff)) {
-        this.removePeer(p.id);
+        this.removePeer(p.id, "timeout");
         removed++;
       }
     }
@@ -188,10 +196,49 @@ export class BrokerHandlers {
     return p && !p.origin ? p : undefined;
   }
 
-  private removePeer(id: string): void {
+  /**
+   * Drop a peer. Wait ledger: entries where it waits are dropped silently (c); entries where it is waited for
+   * give each watcher one `"peer_down"` notice with `reason`, then are dropped (d).
+   */
+  private removePeer(id: string, reason: PeerDownReason): void {
+    const gone = this.state.peers.get(id);
     this.state.peers.delete(id);
     // drop messages that can never be delivered
     this.state.messages = this.state.messages.filter((m) => !(m.to_id === id && m.delivered === 0));
+    if (this.state.watches.length === 0) return;
+    const kept = [];
+    for (const w of this.state.watches) {
+      if (w.watcher_id === id) continue;
+      if (w.target_id === id) {
+        if (gone && this.state.peers.has(w.watcher_id)) this.notifyPeerDown(w.watcher_id, gone, reason);
+        continue;
+      }
+      kept.push(w);
+    }
+    this.state.watches = kept;
+  }
+
+  /** Queue a `"peer_down"` notice for `watcherId` about `target` (same shape as a ping, made by the broker). */
+  private notifyPeerDown(watcherId: string, target: Peer, reason: PeerDownReason): void {
+    const notice: PeerDownNotice = { reason, target_id: target.id, target_name: target.name, last_seen: target.last_seen };
+    this.state.messages.push({
+      id: this.state.nextMsgId++,
+      from_id: target.id,
+      from_name: target.name,
+      to_id: watcherId,
+      text: JSON.stringify(notice),
+      mode: PEER_DOWN_MODE,
+      sent_at: new Date().toISOString(),
+      delivered: 0,
+      acknowledged: 0,
+    });
+    log.info(`peer_down (${reason}): ${target.name || target.id} -> watcher ${watcherId}`);
+  }
+
+  /** (a) a non-ping message from `fromId` reached `toId`: `toId` got its reply, drop the entry silently. */
+  private clearWatchOnReply(toId: string, fromId: string, mode: string | undefined): void {
+    if (mode === "ping" || this.state.watches.length === 0) return;
+    this.state.watches = this.state.watches.filter((w) => !(w.watcher_id === toId && w.target_id === fromId));
   }
 
   /** Resolve a peer by id or unique name. */
@@ -220,7 +267,7 @@ export class BrokerHandlers {
   register(body: RegisterRequest): RegisterResponse {
     // re-registration for same pid+hostname replaces the old entry (also a replicated copy of it: the session moved here)
     for (const p of [...this.state.peers.values()]) {
-      if (p.pid === body.pid && p.hostname === body.hostname) this.removePeer(p.id);
+      if (p.pid === body.pid && p.hostname === body.hostname) this.removePeer(p.id, "unregistered");
     }
     const id = BrokerHandlers.generateId();
     const now = new Date().toISOString();
@@ -329,6 +376,7 @@ export class BrokerHandlers {
       ...(meta ? { meta } : {}),
     };
     this.state.messages.push(msg);
+    this.clearWatchOnReply(peer.id, msg.from_id, mode);
     this.state.scheduleSave();
     if (peer.origin) this.opts.onRemoteMessage?.();
     return { ok: true, to_id: peer.id, to_name: peer.name, message_id: msg.id };
@@ -359,7 +407,7 @@ export class BrokerHandlers {
   }
 
   unregister(body: UnregisterRequest): UnregisterResponse {
-    this.removePeer(body.id);
+    this.removePeer(body.id, "unregistered");
     this.gcProtocols();
     this.state.scheduleSave();
     return { ok: true };
@@ -454,6 +502,40 @@ export class BrokerHandlers {
       "/set-protocol": (b) => this.setProtocol(b),
       "/unset-protocol": (b) => this.unsetProtocol(b),
       "/get-protocol": (b) => this.getProtocol(b),
+    };
+  }
+
+  // --- wait ledger ---
+
+  /** `/watch`: `id` waits for a reply from `target` (id or unique name, resolved like `/send-message`). The same pair is held once. */
+  watch(body: WatchRequest): WatchResponse {
+    if (!this.localPeer(body.id)) return { ok: false, error: "unknown peer" };
+    const resolved = this.resolvePeer(body.target);
+    if (resolved.error !== undefined) return { ok: false, error: resolved.error };
+    const { peer } = resolved;
+    if (!this.state.watches.some((w) => w.watcher_id === body.id && w.target_id === peer.id)) {
+      this.state.watches.push({ watcher_id: body.id, target_id: peer.id });
+      this.state.scheduleSave();
+    }
+    return { ok: true, target_id: peer.id, target_name: peer.name };
+  }
+
+  /** `/unwatch`: drop `id`'s entries for `target` (an id, or the name of a held peer). Succeeds with `removed: 0` when there was none. */
+  unwatch(body: UnwatchRequest): UnwatchResponse {
+    const ids = new Set<string>([body.target]);
+    for (const p of this.state.peers.values()) if (p.name && p.name === body.target) ids.add(p.id);
+    const before = this.state.watches.length;
+    this.state.watches = this.state.watches.filter((w) => !(w.watcher_id === body.id && ids.has(w.target_id)));
+    const removed = before - this.state.watches.length;
+    if (removed) this.state.scheduleSave();
+    return { ok: true, removed };
+  }
+
+  /** Route table of the wait ledger in `WATCH_ROUTES` order. */
+  watchRoutes(): { [R in WatchRoute]: (body: WatchRouteMap[R]["request"]) => WatchRouteMap[R]["response"] } {
+    return {
+      "/watch": (b) => this.watch(b),
+      "/unwatch": (b) => this.unwatch(b),
     };
   }
 
@@ -554,7 +636,8 @@ export class BrokerHandlers {
       this.state.peers.set(p.id, { ...p, origin, last_seen: now });
     }
     for (const p of [...this.state.peers.values()]) {
-      if (p.origin === origin && !incoming.has(p.id)) this.removePeer(p.id);
+      // the origin does not tell why a peer left its list; it lists only alive peers, so a missing one counts as "timeout"
+      if (p.origin === origin && !incoming.has(p.id)) this.removePeer(p.id, "timeout");
     }
     this.gcProtocols();
     this.state.scheduleSave();
@@ -628,6 +711,7 @@ export class BrokerHandlers {
       if (!dup) {
         this.state.messages.push({ ...m, id: this.state.nextMsgId++, delivered: 0, acknowledged: 0, mesh_key: key });
         this.recentMeshKeys.add(key);
+        this.clearWatchOnReply(m.to_id, m.from_id, m.mode);
         if (this.recentMeshKeys.size > MESH_KEY_MEMORY) this.recentMeshKeys.delete(this.recentMeshKeys.values().next().value!);
       }
       accepted.push(m.id);

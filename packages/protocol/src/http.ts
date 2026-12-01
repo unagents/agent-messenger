@@ -81,7 +81,8 @@ export interface MessageMeta {
   version: string;
 }
 
-export type MessageMode = "pull" | "push" | "ping";
+/** `"peer_down"`: broker-made notice that a watched peer left (see `/watch`); `text` is a JSON `PeerDownNotice`. */
+export type MessageMode = "pull" | "push" | "ping" | "peer_down";
 
 /** A message as stored and returned by the broker. */
 export interface Message {
@@ -355,6 +356,39 @@ export interface ProtocolRouteMap {
   "/set-protocol": { request: SetProtocolRequest; response: SetProtocolResponse };
   "/unset-protocol": { request: UnsetProtocolRequest; response: UnsetProtocolResponse };
   "/get-protocol": { request: GetProtocolRequest; response: GetProtocolResponse };
+}
+
+// --- Peer watch (wait ledger) ---
+
+/** POST /watch — `id` (the waiting peer) waits for a reply from `target` (peer id or unique name). */
+export interface WatchRequest {
+  id: string;
+  target: string;
+}
+
+export type WatchResponse = { ok: true; target_id: string; target_name: string } | { ok: false; error: string };
+
+/** POST /unwatch — `id` stops waiting for `target` (peer id or name). */
+export interface UnwatchRequest {
+  id: string;
+  target: string;
+}
+
+export type UnwatchResponse = { ok: true; removed: number } | { ok: false; error: string };
+
+/** JSON body (`text`) of a `"peer_down"` message. */
+export interface PeerDownNotice {
+  reason: "timeout" | "unregistered";
+  target_id: string;
+  target_name: string;
+  /** ISO 8601 `last_seen` of the target when it was removed. */
+  last_seen: string;
+}
+
+/** Request / response pair per wait-ledger route. */
+export interface WatchRouteMap {
+  "/watch": { request: WatchRequest; response: WatchResponse };
+  "/unwatch": { request: UnwatchRequest; response: UnwatchResponse };
 }
 
 // --- Route table ---
