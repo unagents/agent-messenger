@@ -21,9 +21,6 @@ export const DEFAULT_DISCOVERY_TIMEOUT_MS = 1000;
 /** Client heartbeat interval (`AGENT_MESSENGER_HEARTBEAT_MS` default). */
 export const HEARTBEAT_INTERVAL_MS = 15000;
 
-/** Client `/poll-messages` interval. Not configurable. */
-export const POLL_INTERVAL_MS = 1000;
-
 /** Loopback hosts treated as "local broker" by the resolver. */
 export const LOCAL_HOSTS = ["127.0.0.1", "localhost", "::1"];
 

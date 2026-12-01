@@ -24,9 +24,6 @@ export const HEARTBEAT_INTERVAL_MS = 15_000;
 /** Broker drops a peer whose `last_seen` is older than this. Not configurable. */
 export const HEARTBEAT_TIMEOUT_MS = 60_000;
 
-/** Client `/poll-messages` interval. Not configurable. */
-export const POLL_INTERVAL_MS = 1000;
-
 /** Loopback hosts treated as "local broker" by the client resolver. */
 export const LOCAL_HOSTS = ["127.0.0.1", "localhost", "::1"] as const;
 

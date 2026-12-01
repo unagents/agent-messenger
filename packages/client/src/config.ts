@@ -13,7 +13,6 @@ import {
   GRACE_MS_ENV,
   HEARTBEAT_INTERVAL_MS,
   LOCAL_HOSTS,
-  POLL_INTERVAL_MS,
 } from "./constants.js";
 
 /** Environment map (defaults to `process.env`). */
@@ -43,7 +42,6 @@ export interface ClientConfig {
   heartbeatIntervalMs: number;
   /** Time the previous broker URL is retried after a failure before re-resolving (`AGENT_MESSENGER_GRACE_MS`, default 30000). */
   graceMs: number;
-  pollIntervalMs: number;
   brokerCmd: string;
 }
 
@@ -65,7 +63,6 @@ export function loadConfig(env: Env): ClientConfig {
     discoveryTimeoutMs: parseInt(env[ENV.DISCOVERY_TIMEOUT_MS] ?? String(DEFAULT_DISCOVERY_TIMEOUT_MS), 10),
     heartbeatIntervalMs: parseInt(env[ENV.HEARTBEAT_MS] ?? String(HEARTBEAT_INTERVAL_MS), 10),
     graceMs: parseInt(env[GRACE_MS_ENV] ?? String(DEFAULT_GRACE_MS), 10),
-    pollIntervalMs: POLL_INTERVAL_MS,
     brokerCmd: env[BROKER_CMD_ENV] ?? DEFAULT_BROKER_CMD,
   };
 }
