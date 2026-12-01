@@ -552,11 +552,10 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
   }
 
   // the broker answered `unknown peer` to a protocol call: register again (which also re-sends the definitions)
-  // when the stream (or a heartbeat) already started one, wait for it instead of retrying before it registered again
-  protocols.reregister = async () => {
-    if (inflightReresolve !== null) await inflightReresolve;
-    else await reresolve("protocol call: unknown peer");
-  };
+  // when the stream (or a heartbeat) already started one, wait for it; when one already finished since the call
+  // went out (`seen` is older), the retry uses the new id as is
+  protocols.reregister = (seen: number) => reresolveFor(seen, "protocol call: unknown peer");
+  protocols.generation = () => regGen;
 
   return {
     peer,
