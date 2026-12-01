@@ -1,6 +1,5 @@
 import type { ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -201,62 +200,23 @@ describe("mcp stdio", () => {
     await cap.close();
   });
 
-  it("inbound message is posted to the session inbox socket when available", async () => {
-    const sockPath = join(dir, "session.sock");
-    const lines: any[] = [];
-    let ended = false;
-    const server = createServer((c) => {
-      let buf = "";
-      c.on("data", (d) => {
-        buf += d;
-        let i: number;
-        while ((i = buf.indexOf("\n")) !== -1) {
-          lines.push(JSON.parse(buf.slice(0, i)));
-          buf = buf.slice(i + 1);
-        }
-      });
-      c.on("end", () => {
-        ended = true;
-        c.end();
-      });
-    });
-    await new Promise<void>((r) => server.listen(sockPath, r));
-
-    const cap = await mcpClient("cap-sock", { CLAUDE_CODE_MESSAGING_SOCKET: sockPath, CLAUDE_CODE_MESSAGING_TOKEN: "tok" });
-    await cap.initialize();
-    const master = await mcpClient("master2");
-    await master.initialize();
-    await master.callTool("send_message", { to: "cap-sock", message: "via socket", delivery: "push" });
-
-    await cap.waitFor(() => lines.length >= 2 && ended, 4000);
-    expect(lines.length, "auth line + user line").toBe(2);
-    expect(lines[0]).toEqual({ type: "auth", token: "tok" });
-    expect(lines[1].type).toBe("user");
-    expect(lines[1].message.role).toBe("user");
-    expect(lines[1].message.content).toMatch(/^\[agent-messenger\] message from master2/);
-    expect(lines[1].message.content).toMatch(/via socket/);
-    expect(ended, "client half-closes after the user line").toBe(true);
-    expect(cap.notifications.length, "no channel push when socket delivery succeeded").toBe(0);
-    expect(cap.stderrText()).toMatch(/Session socket delivery OK from master2/);
-
-    const cm = await cap.callTool("check_messages", {});
-    expect(cm.content[0].text).toMatch(/No new messages/);
-
-    await cap.close();
-    await master.close();
-    server.close();
-  });
-
-  it("falls back to channel push when the session socket is unreachable", async () => {
-    const cap = await mcpClient("cap-nosock", { CLAUDE_CODE_MESSAGING_SOCKET: join(dir, "missing.sock") });
+  it("push before confirm stays at the broker; after confirm_channel it arrives as a kind=message channel event", async () => {
+    const cap = await mcpClient("cap-push");
     await cap.initialize();
     const master = await mcpClient("master3");
     await master.initialize();
-    await master.callTool("send_message", { to: "cap-nosock", message: "fallback", delivery: "push" });
-    await cap.waitFor(() => cap.notifications.length > 0, 4000);
-    expect(cap.notifications.length).toBe(1);
-    expect((cap.notifications[0].params as { content: string }).content).toBe("fallback");
-    expect(cap.stderrText()).toMatch(/Session socket delivery FAILED from .* — trying channel/);
+    await master.confirm();
+    await master.callTool("send_message", { to: "cap-push", message: "before confirm", delivery: "push" });
+    const isMessage = () => cap.notifications.some((n) => (n.params as { meta?: { kind?: string } }).meta?.kind === "message");
+    await cap.waitFor(isMessage, 1500);
+    expect(isMessage(), "not shown before confirm").toBe(false);
+    const r = await cap.confirm();
+    expect(r.isError).toBeFalsy();
+    await cap.waitFor(isMessage, 4000);
+    const ev = cap.notifications.find((n) => (n.params as { meta?: { kind?: string } }).meta?.kind === "message")!;
+    const p = ev.params as { content: string; meta: Record<string, string> };
+    expect(p.content).toBe("before confirm");
+    expect(p.meta.from_name).toBe("master3");
     await cap.close();
     await master.close();
   });

@@ -38,7 +38,15 @@ export async function startClient(options: StartClientOptions = {}): Promise<voi
       cleanup(3);
     },
   });
-  const client = createMessengerClient({ env, log, config: cfg, autoStartBroker: true, notifier: host.notifier });
+  const client = createMessengerClient({
+    env,
+    log,
+    config: cfg,
+    autoStartBroker: true,
+    notifier: host.notifier,
+    // receiver state → the gate: tools answer BROKER_TOO_OLD while the broker has no /events (design 5.3)
+    streamHandlers: { onStreamState: (state, error) => host.gate.onStreamState(state, error) },
+  });
   await client.connect();
   host.attach(client.registry);
   host.connect();

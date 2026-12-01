@@ -126,6 +126,16 @@ export class McpTestClient {
     return r;
   }
 
+  /** Wait for the kind=confirm channel event and call confirm_channel with its token (design 4 章). */
+  async confirm(ms = 5000): Promise<ToolResult> {
+    const isConfirm = (n: JsonRpcNotification) => (n.params as { meta?: { kind?: string } } | undefined)?.meta?.kind === "confirm";
+    await this.waitFor(() => this.notifications.some(isConfirm), ms);
+    const ev = this.notifications.find(isConfirm);
+    if (!ev) throw new Error("no confirm event");
+    const token = (ev.params as { meta: { token: string } }).meta.token;
+    return this.callTool("confirm_channel", { token });
+  }
+
   callTool(name: string, args?: Record<string, unknown>): Promise<ToolResult> {
     return this.request<ToolResult>("tools/call", { name, arguments: args });
   }
