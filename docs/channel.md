@@ -22,8 +22,13 @@ Claude Code は channel の指定つきで起動する。指定なしでは mess
 ## 2. 指定なしで起動した時
 
 - messenger の server は起動するが、着信は画面にも会話にも出ない。
-- messenger の道具（`confirm_channel` 以外）は error（code `CHANNEL_UNCONFIRMED`）を返す。文の趣旨は「channel の確認が済んでいない。確認の出来事（kind=confirm）が届いていれば、confirm_channel をその token で呼んでから、やり直せ。届いていなければ、この session は channel の指定なしで起動されている。指定つき（`--dangerously-load-development-channels server:<名>`、plugin なら `plugin:<名>@<marketplace>`）で起動し直せ」。
-- 未確認のまま道具を呼んだ 3 回目は、error を返した後に messenger が終了する。`/mcp` に `✘ failed` と出て、道具は「No such tool available」になる。
+- messenger の道具（`confirm_channel` 以外）は error（code `CHANNEL_UNCONFIRMED`）を返す。文は次のとおり（1 行）。
+
+```
+CHANNEL_UNCONFIRMED: channel の確認が済んでいない。確認の出来事（kind=confirm）が届いていれば、confirm_channel をその token で呼んでから、やり直せ。届いていなければ、この session は channel の指定なしで起動されている。指定つき（--dangerously-load-development-channels server:<名>、plugin なら plugin:<名>@<marketplace>）で起動し直せ
+```
+
+- 未確認のまま道具を呼んだ 3 回目は、error を返した後に messenger が終了する（終了 code 3）。stderr に `[agent-messenger] channel の確認が済まないまま道具が 3 回呼ばれたので終了する（channel の指定つきで起動し直せ）` の 1 行が出る。`/mcp` に `✘ failed` と出て、道具は「No such tool available」になる。
 - 道具を 1 度も呼ばなければ、messenger は何も出さないまま居続ける。
 - 直し方: session を終え、1 節の指定つきで `claude` を起動し直す。`/mcp` の Reconnect では直らない（起動の指定は session の起動時にしか付かない）。
 
@@ -36,7 +41,8 @@ Claude Code は channel の指定つきで起動する。指定なしでは mess
 ```
 
 - Claude はこれを受けて `confirm_channel(token)` を呼ぶ。token が合えば確認済みになり、以後の着信が会話に入る。確認済みの後に呼んでも何もせず ok を返す。
-- 一度も出していない token は error（code `CHANNEL_TOKEN_MISMATCH`）。
+- 確認の返り値は `{"ok":true,"already":false}`（確認済みの後は `already: true`）。
+- 一度も出していない token は error `CHANNEL_TOKEN_MISMATCH: token が合わない。届いた kind=confirm の token で confirm_channel を呼べ`。
 - 確認が済むまで、着信は会話に送らず broker に残す（取りこぼさない）。確認が済んだ時に溜まった分を送る。
 - 確認前に他の道具が呼ばれた時は 2 節の error を返し、確認の出来事を新しい token で送り直す（古い token も有効のまま）。
 - 前提（MCP の道具の一般の前提）: 確認の往復は利用者の操作なしで済む必要が在る。messenger の道具を permission の allow に入れておく。`confirm_channel` も含める。

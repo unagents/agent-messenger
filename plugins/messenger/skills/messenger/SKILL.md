@@ -66,7 +66,7 @@ send_message(to: "master-cap", message: "crawling: 取得処理まで完了。�
 
 - channel の指定つきの起動が必須: server として入れた時 `claude --dangerously-load-development-channels server:<設定名>`、plugin の時 `claude --dangerously-load-development-channels plugin:messenger@agent-messenger`。起動のたびに全画面の警告が出るので「I am using this for local development」を選ぶ。
 - **起動の後、`kind="confirm"` の出来事が届いたら、他の messenger の道具より先に `confirm_channel(token)` を呼ぶ**。その後に `set_name` / `set_summary`。確認が済むまで他の道具は error（code `CHANNEL_UNCONFIRMED`）を返す。
-- 確認の出来事が届かないまま道具が error を返すなら、指定なしで起動されている。3 回目で messenger は終了する（`/mcp` に failed）。利用者に、指定つきで `claude` を起動し直すよう伝える（`/mcp` の Reconnect では直らない）。
+- 確認の出来事が届かないまま道具が error を返すなら、指定なしで起動されている。3 回目で messenger は終了する（終了 code 3、stderr に `[agent-messenger] channel の確認が済まないまま道具が 3 回呼ばれたので終了する（channel の指定つきで起動し直せ）`、`/mcp` に failed）。利用者に、指定つきで `claude` を起動し直すよう伝える（`/mcp` の Reconnect では直らない）。
 - `claude -p`・Agent SDK では channel が登録されないので messenger は使えない。送りたい内容は出力で返し、起動した側に送らせる。
 
 未読の知らせ（`kind="unread"`）が届いたら**その場で `check_messages` を呼んで本文を読み**、必要なら `send_message` で返し、元の作業に戻る。相手はこちらの返事を待っている前提で動いている。

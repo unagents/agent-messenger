@@ -47,7 +47,7 @@ claude --dangerously-load-development-channels plugin:messenger@agent-messenger
 
 - 起動のたびに全画面の警告が出る。「I am using this for local development」を選ぶ。
 - 起動の後に確認の出来事（kind=confirm）が届き、Claude が `confirm_channel` を呼ぶ。messenger の道具（`confirm_channel` を含む）を permission の allow に入れておく。
-- 指定なしで起動すると、messenger の道具が error を返し、3 回目で messenger が終了する（`/mcp` に failed）。指定つきで起動し直す（`/mcp` の Reconnect では直らない）。
+- 指定なしで起動すると、messenger の道具が error を返し、3 回目で messenger が終了する（終了 code 3、`/mcp` に failed。error と stderr の文は [channel.md](channel.md) 2 節）。指定つきで起動し直す（`/mcp` の Reconnect では直らない）。
 - `claude -p`・Agent SDK では channel が登録されないので messenger は使えない。
 
 詳細（tag の属性、移行の手順、安全の注意）は [channel での受信と broker からの配信](channel.md)。
