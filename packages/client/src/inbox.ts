@@ -181,9 +181,19 @@ export function createInbox(opts: {
     q.promise = exclusive(async () => {
       if (queuedPoll === q) queuedPoll = null;
       await pollOnce(q.push);
-    });
+    }).then(() => dispatch());
     queuedPoll = q;
     return q.promise;
+  }
+
+  /**
+   * Handlers run outside the serialized section, so a handler may call checkMessages (like 0.12, it returns what is
+   * buffered then). With handlers registered, fetch and hand over first (unless called from a handler).
+   */
+  async function fetchForHandlers() {
+    if (handlers.length === 0 || dispatching) return;
+    await exclusive(() => pollOnce(false));
+    await dispatch();
   }
 
   async function pollOnce(push: boolean) {
@@ -228,8 +238,8 @@ export function createInbox(opts: {
       if (!push || msg.mode !== "push") continue;
       if (notifier && (await notifier.push(entry))) await acknowledge(msg.id);
     }
-    if (handlers.length > 0) await dispatch();
-    else if (push) await notifyUnread();
+    // with handlers, `dispatch` runs after the serialized section (see `poll` / `fetchForHandlers`)
+    if (handlers.length === 0 && push) await notifyUnread();
   }
 
   /** After the notifier could not deliver (stdio: before the channel confirm): push the held push messages, then the unread notice. */
@@ -246,7 +256,8 @@ export function createInbox(opts: {
   }
   if (notifier?.bindRedeliver) notifier.bindRedeliver(redeliver);
 
-  function checkMessages(): Promise<InboundMessage[]> {
+  async function checkMessages(): Promise<InboundMessage[]> {
+    await fetchForHandlers();
     return exclusive(checkMessagesOnce);
   }
 
@@ -281,7 +292,8 @@ export function createInbox(opts: {
     return out;
   }
 
-  function carryOver(): Promise<void> {
+  async function carryOver(): Promise<void> {
+    await fetchForHandlers().catch(() => {});
     return exclusive(carryOverOnce);
   }
 

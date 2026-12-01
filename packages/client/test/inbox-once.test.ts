@@ -145,4 +145,22 @@ describe("revfix 2: concurrent fetches tell each message once", () => {
     expect(told.filter((t) => t.kind === "push")).toHaveLength(1);
     expect(await inbox.checkMessages()).toEqual([]);
   });
+
+  it("checkMessages called inside an onMessage handler finishes (no deadlock)", async () => {
+    const { n } = countingNotifier();
+    const { broker, inbox } = setup(n);
+    let inner: number[] | null = null;
+    inbox.onMessage(async () => {
+      if (inner) return;
+      inner = (await inbox.checkMessages()).map((m) => m.id as unknown as number);
+    });
+    broker.add("a", "pull");
+    broker.add("b", "pull");
+    const done = inbox.poll(true).then(() => "done");
+    const timeout = new Promise((r) => setTimeout(() => r("timeout"), 1000));
+    expect(await Promise.race([done, timeout])).toBe("done");
+    // like 0.12: the inner call returns what is buffered (the message being handled included) and acknowledges it
+    expect(inner).toEqual([1, 2]);
+    expect(broker.rows.every((r) => r.acked)).toBe(true);
+  });
 });
