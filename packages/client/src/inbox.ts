@@ -33,6 +33,11 @@ export interface Notifier {
   peerDown?(entry: InboundMessage): Promise<void>;
   /** Push delivery of the text. Resolves true when delivered (the inbox acknowledges); false leaves it buffered. */
   push(entry: InboundMessage): Promise<boolean>;
+  /**
+   * The inbox hands over its redelivery: the notifier calls it when it can deliver again (stdio: the channel confirm),
+   * so a push / unread it refused before is delivered and recorded through the inbox (ack, notified ids).
+   */
+  bindRedeliver?(redeliver: () => Promise<void>): void;
 }
 
 export type MessageHandler = (m: InboundMessage) => void | Promise<void>;
@@ -55,6 +60,7 @@ export interface Inbox {
 }
 
 const MAX_BUFFER = 200;
+const MAX_DONE = 1000;
 
 function errorMessage(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -90,7 +96,24 @@ export function createInbox(opts: {
     }
   }
 
+  /** ids acknowledged here (a late fetch must not take them again); bounded, cleared on a broker switch */
+  const doneIds = new Set<number>();
+  function markDone(id: number) {
+    doneIds.delete(id);
+    doneIds.add(id);
+    if (doneIds.size > MAX_DONE) doneIds.delete(doneIds.values().next().value as number);
+  }
+
+  /** every fetch / read runs one at a time (event fetch, check_messages, fetchPending, carryOver, redeliver) */
+  let tail: Promise<unknown> = Promise.resolve();
+  function exclusive<T>(fn: () => Promise<T>): Promise<T> {
+    const r = tail.then(fn, fn);
+    tail = r.catch(() => {});
+    return r;
+  }
+
   async function acknowledge(messageId: number) {
+    markDone(messageId);
     await broker.post("/acknowledge-messages", { id: peer.id as string, message_ids: [messageId] }).catch(() => {});
     const i = localBuffer.findIndex((b) => b.id === messageId);
     if (i !== -1) localBuffer.splice(i, 1);
@@ -146,7 +169,24 @@ export function createInbox(opts: {
     }
   }
 
-  async function poll(push: boolean) {
+  /** a poll queued behind the running one: later calls join it (one rerun after the running poll, not one per call) */
+  let queuedPoll: { push: boolean; promise: Promise<void> } | null = null;
+
+  function poll(push: boolean): Promise<void> {
+    if (queuedPoll) {
+      queuedPoll.push = queuedPoll.push || push;
+      return queuedPoll.promise;
+    }
+    const q: { push: boolean; promise: Promise<void> } = { push, promise: Promise.resolve() };
+    q.promise = exclusive(async () => {
+      if (queuedPoll === q) queuedPoll = null;
+      await pollOnce(q.push);
+    });
+    queuedPoll = q;
+    return q.promise;
+  }
+
+  async function pollOnce(push: boolean) {
     if (stopped || !peer.id) return;
     const result = await broker.post("/poll-messages", { id: peer.id });
     // channel-push (design 5.3, decision 2): a message the broker announced on /events is already "delivered",
@@ -157,8 +197,8 @@ export function createInbox(opts: {
     );
     for (const msg of [...result.messages, ...fresh]) {
       if (stopped) return;
+      if (doneIds.has(msg.id)) continue;
       const sender = await lookupSender(msg.from_id);
-      // a concurrent poll (a `message` event while check_messages runs) may have taken it meanwhile
       if (stopped) return;
       if (localBuffer.some((b) => b.id === msg.id)) continue;
       const entry: InboundMessage = {
@@ -192,10 +232,29 @@ export function createInbox(opts: {
     else if (push) await notifyUnread();
   }
 
-  async function checkMessages(): Promise<InboundMessage[]> {
-    await poll(false);
+  /** After the notifier could not deliver (stdio: before the channel confirm): push the held push messages, then the unread notice. */
+  function redeliver(): Promise<void> {
+    return exclusive(async () => {
+      if (stopped || !notifier || handlers.length > 0) return;
+      for (const entry of localBuffer.slice()) {
+        if (stopped) return;
+        if (entry.mode !== "push" || doneIds.has(entry.id)) continue;
+        if (await notifier.push(entry)) await acknowledge(entry.id);
+      }
+      await notifyUnread();
+    });
+  }
+  if (notifier?.bindRedeliver) notifier.bindRedeliver(redeliver);
+
+  function checkMessages(): Promise<InboundMessage[]> {
+    return exclusive(checkMessagesOnce);
+  }
+
+  async function checkMessagesOnce(): Promise<InboundMessage[]> {
+    await pollOnce(false);
     const buffered = await broker.post("/get-buffered-messages", { id: peer.id as string });
     for (const m of buffered.messages) {
+      if (doneIds.has(m.id)) continue;
       if (m.mode === "ping") {
         await acknowledge(m.id);
         continue;
@@ -212,6 +271,7 @@ export function createInbox(opts: {
     }
     if (localBuffer.length === 0 && carried.length === 0) return [];
     const ids = localBuffer.map((m) => m.id);
+    for (const id of ids) markDone(id);
     if (ids.length > 0) await broker.post("/acknowledge-messages", { id: peer.id as string, message_ids: ids }).catch(() => {});
     const out = [...carried, ...localBuffer];
     carried.length = 0;
@@ -221,9 +281,13 @@ export function createInbox(opts: {
     return out;
   }
 
-  async function carryOver() {
+  function carryOver(): Promise<void> {
+    return exclusive(carryOverOnce);
+  }
+
+  async function carryOverOnce() {
     try {
-      await poll(false);
+      await pollOnce(false);
     } catch {
       // old broker unreachable: keep what we already hold
     }
@@ -235,6 +299,7 @@ export function createInbox(opts: {
     carriedNotified = false;
     localBuffer.length = 0;
     notifiedIds.clear();
+    doneIds.clear(); // message ids are per broker
     if (carried.length > MAX_BUFFER) carried.splice(0, carried.length - MAX_BUFFER);
   }
 
