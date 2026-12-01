@@ -97,3 +97,15 @@ export const PROTOCOL_NAME_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
  * the same reason as above; `test/protocol-constants.test.ts` pins it.
  */
 export const PEER_DOWN_MODE = "peer_down";
+
+/**
+ * Event stream (`GET /events`, design channel-push 5.3). Copies of the values in `@unagents/messenger-protocol`
+ * for the same reason as above; `test/event-stream.test.ts` pins them.
+ */
+export const EVENTS_ROUTE = "/events";
+export const EVENTS_MEDIA_TYPE = "application/x-ndjson";
+export const FEATURE_EVENTS = "events";
+export const KEEPALIVE_TIMEOUT_MS = 30_000;
+export const RECONNECT_MIN_MS = 500;
+export const RECONNECT_MAX_MS = 10_000;
+export const EVENT_LINE_MAX_BYTES = 64 * 1024;
