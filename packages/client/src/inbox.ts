@@ -22,8 +22,12 @@ export interface InboundMessage extends Message {
 
 /** The host's way to reach the conversation (stdio: session socket, then channel notification). */
 export interface Notifier {
-  /** Pull unread notice. `latest` = last buffered message, `count` = buffer size. Resolves true when delivered. */
-  unread(latest: InboundMessage, count: number): Promise<boolean>;
+  /**
+   * Pull unread notice. `latest` = last buffered message, `count` = buffer size. Resolves true when delivered.
+   * A notifier that defers the notice (channel not confirmed yet) resolves false and calls `later(delivered)` when it
+   * finally sends it.
+   */
+  unread(latest: InboundMessage, count: number, later?: (delivered: boolean) => void | Promise<void>): Promise<boolean>;
   /** Ping notice. Failures are only logged (the inbox acknowledges afterwards). */
   ping(entry: InboundMessage): Promise<void>;
   /**
@@ -31,8 +35,12 @@ export interface Notifier {
    * Failures are only logged; the message stays buffered for check_messages either way.
    */
   peerDown?(entry: InboundMessage): Promise<void>;
-  /** Push delivery of the text. Resolves true when delivered (the inbox acknowledges); false leaves it buffered. */
-  push(entry: InboundMessage): Promise<boolean>;
+  /**
+   * Push delivery of the text. Resolves true when delivered (the inbox acknowledges); false leaves it buffered.
+   * A notifier that defers it (channel not confirmed yet) resolves "held" and calls `later(delivered)` when it finally
+   * sends it (true: the inbox acknowledges then; false: it is counted as unread from then on).
+   */
+  push(entry: InboundMessage, later?: (delivered: boolean) => void | Promise<void>): Promise<boolean | "held">;
 }
 
 export type MessageHandler = (m: InboundMessage) => void | Promise<void>;
@@ -73,6 +81,8 @@ export function createInbox(opts: {
   const localBuffer: InboundMessage[] = [];
   /** ids already covered by an unread notice (cleared by checkMessages) */
   const notifiedIds = new Set<number>();
+  /** push messages handed to a notifier that holds them until the channel is confirmed */
+  const awaitingPush = new Set<number>();
   const handlers: MessageHandler[] = [];
   /** messages carried over from a previous broker (see `carryOver`); already acknowledged there */
   const carried: InboundMessage[] = [];
@@ -114,15 +124,28 @@ export function createInbox(opts: {
   async function notifyUnread() {
     if (!notifier) return;
     // peer_down notices are told on their own (like ping), so they are not counted as unread
-    const all = [...carried, ...localBuffer].filter((b) => !isPeerDown(b.mode));
+    // a push waiting for the channel confirm is shown as itself later, so it is not counted as unread
+    const all = [...carried, ...localBuffer].filter((b) => !isPeerDown(b.mode) && !awaitingPush.has(b.id));
     if (all.length === 0) return;
-    if (!localBuffer.some((b) => !notifiedIds.has(b.id)) && (carried.length === 0 || carriedNotified)) return;
+    const covered = (b: InboundMessage) => notifiedIds.has(b.id) || awaitingPush.has(b.id);
+    if (!localBuffer.some((b) => !covered(b)) && (carried.length === 0 || carriedNotified)) return;
     const latest = all[all.length - 1];
-    const delivered = await notifier.unread(latest, all.length);
-    if (delivered) {
-      for (const b of localBuffer) notifiedIds.add(b.id);
-      if (carried.length > 0) carriedNotified = true;
-    }
+    const ids = localBuffer.filter((b) => !awaitingPush.has(b.id)).map((b) => b.id);
+    const hadCarried = carried.length > 0;
+    const mark = (delivered: boolean) => {
+      if (!delivered) return;
+      for (const id of ids) notifiedIds.add(id);
+      if (hadCarried && carried.length > 0) carriedNotified = true;
+    };
+    mark(await notifier.unread(latest, all.length, mark));
+  }
+
+  /** The deferred push of `id` went out (acknowledge it) or failed (count it as unread from now on). */
+  async function pushLater(id: number, delivered: boolean) {
+    awaitingPush.delete(id);
+    if (stopped) return;
+    if (delivered) await acknowledge(id);
+    else await notifyUnread();
   }
 
   /** Hand every buffered message to the handlers; acknowledge after all succeeded, keep it (retry next tick) otherwise. */
@@ -186,7 +209,12 @@ export function createInbox(opts: {
       }
       pushBuffer(entry);
       if (!push || msg.mode !== "push") continue;
-      if (notifier && (await notifier.push(entry))) await acknowledge(msg.id);
+      if (!notifier) continue;
+      awaitingPush.add(msg.id);
+      const r = await notifier.push(entry, (ok) => pushLater(msg.id, ok));
+      if (r === "held") continue;
+      awaitingPush.delete(msg.id);
+      if (r) await acknowledge(msg.id);
     }
     if (handlers.length > 0) await dispatch();
     else if (push) await notifyUnread();

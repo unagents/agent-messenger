@@ -94,6 +94,14 @@ export const UNCONFIRMED_EXIT_REASON = `channel の確認が済まないまま�
 /** Max ping / peer_down events held until confirm (the oldest is dropped). */
 export const HELD_LIMIT = 100;
 
+/** One event held until confirm; `later` tells the inbox when (and whether) it went out. */
+interface HeldEvent {
+  ev: ChannelEvent;
+  later?: (delivered: boolean) => void | Promise<void>;
+  /** message id of a held push (one entry per message) */
+  pushId?: InboundMessage["id"];
+}
+
 export interface ChannelGateOptions {
   /** Write one channel notification. Rejects when stdio is closed. */
   send(ev: ChannelEvent): Promise<void>;
@@ -112,11 +120,13 @@ export interface ChannelGateOptions {
 export function createChannelGate(opts: ChannelGateOptions) {
   const newToken = opts.newToken ?? (() => randomBytes(16).toString("hex"));
   const tokens = new Set<string>();
+  /** true once every held event went out after the right token (notifications go out directly from then on) */
   let confirmed = false;
+  /** the right token arrived; held events are being sent */
+  let flushing: Promise<void> | null = null;
   let unconfirmedCalls = 0;
-  let held: ChannelEvent[] = [];
-  let pendingUnread: { latest: InboundMessage; count: number } | null = null;
-  let pendingPush: InboundMessage[] = [];
+  /** events held until confirm, in arrival order (ping / peer_down / push / unread mixed) */
+  const held: HeldEvent[] = [];
   let streamError: StreamError | null = null;
 
   async function sendConfirm() {
@@ -140,9 +150,12 @@ export function createChannelGate(opts: ChannelGateOptions) {
   }
 
   const notifier: Notifier = {
-    async unread(latest, count) {
+    async unread(latest, count, later) {
       if (!confirmed) {
-        pendingUnread = { latest, count };
+        // one unread notice at most: the newer one replaces the held one and takes its place at the end
+        const i = held.findIndex((h) => h.ev.meta.kind === "unread");
+        if (i !== -1) held.splice(i, 1);
+        held.push({ ev: unreadEvent(latest, count), later });
         return false;
       }
       return sendLogged(unreadEvent(latest, count));
@@ -161,32 +174,36 @@ export function createChannelGate(opts: ChannelGateOptions) {
       }
       await sendLogged(peerDownEvent(entry));
     },
-    async push(entry) {
+    async push(entry, later) {
       if (!confirmed) {
-        if (!pendingPush.some((p) => p.id === entry.id)) pendingPush.push(entry);
-        return false;
+        if (!held.some((h) => h.pushId === entry.id)) held.push({ ev: messageEvent(entry), later, pushId: entry.id });
+        return "held";
       }
       return sendLogged(messageEvent(entry));
     },
   };
 
+  /** Hold a ping / peer_down; at most HELD_LIMIT of them (the oldest is dropped; push / unread are never dropped). */
   function hold(ev: ChannelEvent) {
-    held.push(ev);
-    if (held.length > HELD_LIMIT) held.shift();
+    held.push({ ev });
+    const plain = held.filter((h) => h.pushId === undefined && !h.later && h.ev.meta.kind !== "unread");
+    if (plain.length > HELD_LIMIT) held.splice(held.indexOf(plain[0]), 1);
   }
 
+  /** Send the held events in arrival order; events arriving meanwhile queue behind them. Then confirmed. */
   async function flush() {
-    const evs = held;
-    held = [];
-    for (const ev of evs) await sendLogged(ev);
-    const pushes = pendingPush;
-    pendingPush = [];
-    for (const p of pushes) await sendLogged(messageEvent(p));
-    if (pendingUnread) {
-      const u = pendingUnread;
-      pendingUnread = null;
-      await sendLogged(unreadEvent(u.latest, u.count));
+    while (held.length > 0) {
+      const h = held.shift() as HeldEvent;
+      const ok = await sendLogged(h.ev);
+      if (h.later) {
+        try {
+          await h.later(ok);
+        } catch (e) {
+          opts.log(`Channel ${h.ev.meta.kind} follow-up FAILED: ${e instanceof Error ? e.message : String(e)}`);
+        }
+      }
     }
+    confirmed = true;
   }
 
   return {
@@ -204,15 +221,18 @@ export function createChannelGate(opts: ChannelGateOptions) {
     /** Gate one tool call; `next` runs the real tool. */
     async call(name: string, args: Record<string, unknown>, next: () => Promise<ToolResult>): Promise<ToolResult> {
       if (name === CONFIRM_TOOL) {
-        if (confirmed) return text(JSON.stringify({ ok: true, already: true }));
+        if (flushing) {
+          await flushing;
+          return text(JSON.stringify({ ok: true, already: true }));
+        }
         const t = typeof args.token === "string" ? args.token : "";
         if (!tokens.has(t)) return text(TOKEN_MISMATCH_TEXT, true);
-        confirmed = true;
         opts.log("Channel confirmed");
-        await flush();
+        flushing = flush();
+        await flushing;
         return text(JSON.stringify({ ok: true, already: false }));
       }
-      if (!confirmed) {
+      if (!flushing) {
         unconfirmedCalls++;
         await sendConfirm();
         if (unconfirmedCalls >= UNCONFIRMED_CALL_LIMIT) queueMicrotask(() => opts.onGiveUp(UNCONFIRMED_EXIT_REASON));

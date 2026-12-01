@@ -115,16 +115,18 @@ describe("channel gate: confirm round trip", () => {
     expect(gaveUp).toEqual([UNCONFIRMED_EXIT_REASON]);
   });
 
-  it("before confirm: message / unread are not sent nor acked; ping / peer_down are held and sent on confirm", async () => {
+  it("before confirm: everything is held and sent on confirm in arrival order; push / unread report back via later", async () => {
     const { gate, sent } = setup();
     await gate.start();
-    expect(await gate.notifier.push(msg())).toBe(false);
-    expect(await gate.notifier.unread(msg(), 1)).toBe(false);
+    const later: string[] = [];
+    expect(await gate.notifier.push(msg(), (d) => void later.push(`push:${d}`))).toBe("held");
     await gate.notifier.ping(msg({ id: "p1", text: "task-1" }));
+    expect(await gate.notifier.unread(msg(), 1, (d) => void later.push(`unread:${d}`))).toBe(false);
     await gate.notifier.peerDown!(msg({ id: "d1", text: JSON.stringify({ reason: "timeout" }) }));
     expect(sent.map((e) => e.meta.kind)).toEqual(["confirm"]);
     await gate.call("confirm_channel", { token: "t1" }, ok);
-    expect(sent.map((e) => e.meta.kind)).toEqual(["confirm", "ping", "peer_down", "message", "unread"]);
+    expect(sent.map((e) => e.meta.kind)).toEqual(["confirm", "message", "ping", "unread", "peer_down"]);
+    expect(later).toEqual(["push:true", "unread:true"]);
     // after confirm the notifier delivers directly
     expect(await gate.notifier.push(msg({ id: "m2" }))).toBe(true);
     expect(await gate.notifier.unread(msg(), 2)).toBe(true);
@@ -138,6 +140,41 @@ describe("channel gate: confirm round trip", () => {
     const pings = sent.filter((e) => e.meta.kind === "ping");
     expect(pings).toHaveLength(HELD_LIMIT);
     expect(pings[0].content).toBe("p5");
+  });
+
+  it("events arriving while held events go out queue behind them; confirmed only after the flush", async () => {
+    const sent: ChannelEvent[] = [];
+    let gate!: ReturnType<typeof createChannelGate>;
+    let injected = false;
+    gate = createChannelGate({
+      send: async (ev) => {
+        sent.push(ev);
+        if (ev.meta.kind === "ping" && !injected) {
+          injected = true;
+          expect(gate.isConfirmed()).toBe(false);
+          await gate.notifier.peerDown!(msg({ id: "d9", text: JSON.stringify({ reason: "timeout" }) }));
+        }
+      },
+      log: () => {},
+      onGiveUp: () => {},
+      newToken: () => "t1",
+    });
+    await gate.start();
+    await gate.notifier.ping(msg({ id: "p1" }));
+    await gate.notifier.push(msg({ id: "m5" }));
+    await gate.call("confirm_channel", { token: "t1" }, ok);
+    expect(sent.map((e) => e.meta.kind)).toEqual(["confirm", "ping", "message", "peer_down"]);
+    expect(gate.isConfirmed()).toBe(true);
+  });
+
+  it("a newer held unread replaces the older one and moves to the end", async () => {
+    const { gate, sent } = setup();
+    await gate.start();
+    await gate.notifier.unread(msg(), 1);
+    await gate.notifier.ping(msg({ id: "p1" }));
+    await gate.notifier.unread(msg(), 2);
+    await gate.call("confirm_channel", { token: "t1" }, ok);
+    expect(sent.slice(1).map((e) => [e.meta.kind, e.meta.count])).toEqual([["ping", undefined], ["unread", "2"]]);
   });
 
   it("tools() appends confirm_channel", () => {
