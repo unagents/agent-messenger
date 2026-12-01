@@ -4,7 +4,7 @@
  */
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { createServer as createNetServer } from "node:net";
 import { join } from "node:path";
@@ -35,7 +35,12 @@ async function freePorts(n: number): Promise<number[]> {
   return out;
 }
 
-type Line = { type: string; t: number; [k: string]: unknown };
+/** Measured latencies: appended to `$CHANNEL_PUSH_METRICS` when set (the test log is quiet otherwise). */
+function metric(s: string) {
+  if (process.env.CHANNEL_PUSH_METRICS) appendFileSync(process.env.CHANNEL_PUSH_METRICS, `${s}\n`);
+}
+
+type Line ={ type: string; t: number; [k: string]: unknown };
 
 interface Peer {
   proc: ChildProcess;
@@ -158,7 +163,7 @@ describe("channel-push end to end (real broker)", () => {
     a.send("cp-b", "hello-a");
     const got = await b.wait((l) => l.type === "msg" && l.text === "hello-a", 5000);
     const ms = got.t - t0;
-    console.log(`[channel-push] a: delivered in ${ms} ms`);
+    metric(`a: delivered in ${ms} ms`);
     expect(ms).toBeLessThan(1000);
     // acked: nothing is left buffered at the broker
     const id = (b.lines.find((l) => l.type === "ready")!.id as string);
@@ -176,7 +181,7 @@ describe("channel-push end to end (real broker)", () => {
     b.proc.kill("SIGKILL");
     const down = await a.wait((l) => l.type === "msg" && l.mode === "peer_down", 5000);
     const ms = down.t - t0;
-    console.log(`[channel-push] b: peer_down in ${ms} ms`);
+    metric(`b: peer_down in ${ms} ms`);
     expect(ms).toBeLessThan(1000);
     expect(String(down.text)).toContain("disconnected");
 
