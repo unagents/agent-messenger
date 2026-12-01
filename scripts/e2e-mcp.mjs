@@ -806,7 +806,9 @@ async function main() {
     const pg = await c.waitChannel((p) => p?.meta?.kind === "ping");
     check("channel: kind=ping (content = subject, from_name, from_id)", !!pg && pg.content === "e2e-subject" && pg.meta.from_name === senderName && !!pg.meta.from_id, JSON.stringify(pg));
 
-    // peer down: c watches a peer that is killed → kind=peer_down (reason disconnected)
+    // peer down: c watches a peer that is killed → kind=peer_down. SIGKILL hits the CLI loader; the node client
+    // under it sees stdin close and exits normally (unregister first), so reason may be unregistered.
+    // The direct SIGKILL → disconnected case is checked in scripts/e2e-peer-watch.mjs (a).
     const v = new Mcp("mcp node (victim)", cliEnv(registry.url, pkgs, { AGENT_MESSENGER_CLIENT: "node" }));
     await v.initialize();
     await v.confirm();
@@ -816,7 +818,7 @@ async function main() {
     v.proc.kill("SIGKILL");
     await v.exited;
     const pd = await c.waitChannel((p) => p?.meta?.kind === "peer_down" && p.meta.peer_name === "e2e-victim", 10000);
-    check("channel: kind=peer_down (content, peer_name, peer_id, reason)", !!pd && pd.content === "e2e-victim が落ちた（待っていた返答は来ない）" && !!pd.meta.peer_id && pd.meta.reason === "disconnected", JSON.stringify(pd));
+    check("channel: kind=peer_down (content, peer_name, peer_id, reason)", !!pd && pd.content === "e2e-victim が落ちた（待っていた返答は来ない）" && !!pd.meta.peer_id && ["disconnected", "unregistered"].includes(pd.meta.reason), JSON.stringify(pd));
 
     // 3b. no confirm: CHANNEL_UNCONFIRMED twice with a re-sent confirm event, the 3rd call → error then exit 3
     const u = new Mcp("mcp node (unconfirmed)", cliEnv(registry.url, pkgs, { AGENT_MESSENGER_CLIENT: "node" }));
