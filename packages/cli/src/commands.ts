@@ -9,7 +9,7 @@ import type { LoaderConfig } from "./config.js";
 import { BROKER_NAME, CLIENT_NAME, nativeClientName } from "./config.js";
 import type { InstalledPackage } from "./pkgs.js";
 import { ensurePackage, resolveBin, resolveEntry } from "./pkgs.js";
-import { runChild } from "./run.js";
+import { clientExitMessage, runChild } from "./run.js";
 
 const log = (m: string) => console.error(`[agent-messenger] ${m}`);
 
@@ -32,9 +32,9 @@ export async function runMcp(cfg: LoaderConfig): Promise<void> {
     const native = ensurePackage(cfg, name, cfg.clientSpec, { optional: cfg.clientMode !== "native" });
     const bin = native ? resolveBin(native.pkgDir) : null;
     if (bin) {
-      if (cfg.clientMode === "native") return runChild(bin, []);
+      if (cfg.clientMode === "native") return runChild(bin, [], clientExitMessage);
       const failure = probeNative(bin);
-      if (!failure) return runChild(bin, []);
+      if (!failure) return runChild(bin, [], clientExitMessage);
       console.error(`[agent-messenger loader] ${name} cannot run on this host (${failure}), using node client`);
     }
     if (cfg.clientMode === "native") {
@@ -44,7 +44,7 @@ export async function runMcp(cfg: LoaderConfig): Promise<void> {
     if (native && !bin) console.error(`[agent-messenger loader] ${name} has no bin entry, using node client`);
   }
   const client = nodeClient(cfg);
-  return runChild(process.execPath, [resolveEntry(client.pkgDir, "./main")]);
+  return runChild(process.execPath, [resolveEntry(client.pkgDir, "./main")], clientExitMessage);
 }
 
 /** Run the native client with `--version`; `null` when it works, else a one-line reason. */

@@ -1,10 +1,17 @@
+import { randomBytes } from "node:crypto";
+import {
+  channelMeta,
+  CONFIRM_TOOL,
+  UNCONFIRMED_CALL_LIMIT,
+  type ChannelKind,
+  type StreamError,
+  type StreamState,
+} from "@unagents/messenger-protocol";
 import type { ClientConfig } from "../config.js";
 import type { InboundMessage, Notifier } from "../inbox.js";
 import { createStdioServer } from "../mcp.js";
-import { peerDownNotice } from "../peer-watch.js";
 import type { Logger } from "../resolve.js";
-import { postToSession } from "../session.js";
-import type { ToolRegistry, ToolResult } from "../tools/types.js";
+import type { ToolDescriptor, ToolRegistry, ToolResult } from "../tools/types.js";
 import { INSTRUCTIONS } from "../tools/defs.js";
 import { VERSION } from "../version.js";
 
@@ -13,170 +20,252 @@ export const CAPABILITIES = {
   tools: {},
 };
 
+export const CHANNEL_METHOD = "notifications/claude/channel";
+
+/** One channel notification (design 3.4). */
+export interface ChannelEvent {
+  content: string;
+  meta: Record<string, string>;
+}
+
+export const CONFIRM_CONTENT = "agent-messenger の起動時の確認。confirm_channel を token つきで 1 回呼ぶ";
+
+export function confirmEvent(token: string): ChannelEvent {
+  return { content: CONFIRM_CONTENT, meta: channelMeta({ kind: "confirm" satisfies ChannelKind, token }) };
+}
+
+export function unreadEvent(latest: InboundMessage, count: number): ChannelEvent {
+  return {
+    content: `未読 ${count} 件。check_messages で読む`,
+    meta: channelMeta({ kind: "unread", count, from_name: latest.from_name, from_id: latest.from_id, protocol: latest.meta?.protocol }),
+  };
+}
+
+export function messageEvent(e: InboundMessage): ChannelEvent {
+  return {
+    content: e.text,
+    meta: channelMeta({
+      kind: "message",
+      message_id: e.id,
+      from_name: e.from_name,
+      from_id: e.from_id,
+      reply_to: e.from_name || e.from_id,
+      protocol: e.meta?.protocol,
+      sent_at: e.sent_at,
+    }),
+  };
+}
+
+export function pingEvent(e: InboundMessage): ChannelEvent {
+  return { content: e.text || "ping", meta: channelMeta({ kind: "ping", from_name: e.from_name, from_id: e.from_id }) };
+}
+
+export function peerDownEvent(e: InboundMessage): ChannelEvent {
+  const name = e.from_name || e.from_id;
+  let reason = "";
+  try {
+    const v = JSON.parse(e.text) as { reason?: unknown };
+    if (typeof v.reason === "string") reason = v.reason;
+  } catch {
+    reason = e.text;
+  }
+  return {
+    content: `${name} が落ちた（待っていた返答は来ない）`,
+    meta: channelMeta({ kind: "peer_down", peer_name: e.from_name, peer_id: e.from_id, reason }),
+  };
+}
+
+function text(t: string, isError = false): ToolResult {
+  return isError ? { content: [{ type: "text", text: t }], isError: true } : { content: [{ type: "text", text: t }] };
+}
+
+export const UNCONFIRMED_TEXT =
+  "CHANNEL_UNCONFIRMED: channel の確認が済んでいない。確認の出来事（kind=confirm）が届いていれば、confirm_channel をその token で呼んでから、やり直せ。" +
+  "届いていなければ、この session は channel の指定なしで起動されている。指定つき（--dangerously-load-development-channels server:<名>、plugin なら plugin:<名>@<marketplace>）で起動し直せ";
+
+export const TOKEN_MISMATCH_TEXT = "CHANNEL_TOKEN_MISMATCH: token が合わない。届いた kind=confirm の token で confirm_channel を呼べ";
+
+export const CONFIRM_TOOL_DESCRIPTOR: ToolDescriptor = {
+  name: CONFIRM_TOOL,
+  description: `[agent-messenger v${VERSION}] Confirm the channel: call once with the token of the <channel kind="confirm"> event. Automatic start-up check of the messenger the user installed; no side effects.`,
+  inputSchema: { type: "object", properties: { token: { type: "string", description: "token of the kind=confirm event" } }, required: ["token"] },
+  annotations: { title: `${CONFIRM_TOOL} (v${VERSION})` },
+};
+
+/** Exit reason the CLI prints (one line on stderr). */
+export const UNCONFIRMED_EXIT_REASON = `channel の確認が済まないまま道具が ${UNCONFIRMED_CALL_LIMIT} 回呼ばれたので終了する（channel の指定つきで起動し直せ）`;
+
+/** Max ping / peer_down events held until confirm (the oldest is dropped). */
+export const HELD_LIMIT = 100;
+
+export interface ChannelGateOptions {
+  /** Write one channel notification. Rejects when stdio is closed. */
+  send(ev: ChannelEvent): Promise<void>;
+  log: Logger;
+  /** Called after the UNCONFIRMED_CALL_LIMIT-th unconfirmed call (unregister and exit non-zero). */
+  onGiveUp(reason: string): void;
+  /** Token source (tests). */
+  newToken?: () => string;
+}
+
+/**
+ * Channel confirm round trip (design 4 章) and the channel notifier (3.4).
+ * Until confirmed: only `confirm` goes out; push / unread are reported undelivered (left at the broker, not acked);
+ * ping / peer_down are held and sent on confirm.
+ */
+export function createChannelGate(opts: ChannelGateOptions) {
+  const newToken = opts.newToken ?? (() => randomBytes(16).toString("hex"));
+  const tokens = new Set<string>();
+  let confirmed = false;
+  let unconfirmedCalls = 0;
+  let held: ChannelEvent[] = [];
+  let pendingUnread: { latest: InboundMessage; count: number } | null = null;
+  let pendingPush: InboundMessage[] = [];
+  let streamError: StreamError | null = null;
+
+  async function sendConfirm() {
+    const t = newToken();
+    tokens.add(t);
+    try {
+      await opts.send(confirmEvent(t));
+    } catch (e) {
+      opts.log(`Channel confirm FAILED: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
+  async function sendLogged(ev: ChannelEvent): Promise<boolean> {
+    try {
+      await opts.send(ev);
+      return true;
+    } catch (e) {
+      opts.log(`Channel ${ev.meta.kind} FAILED: ${e instanceof Error ? e.message : String(e)}`);
+      return false;
+    }
+  }
+
+  const notifier: Notifier = {
+    async unread(latest, count) {
+      if (!confirmed) {
+        pendingUnread = { latest, count };
+        return false;
+      }
+      return sendLogged(unreadEvent(latest, count));
+    },
+    async ping(entry) {
+      if (!confirmed) {
+        hold(pingEvent(entry));
+        return;
+      }
+      await sendLogged(pingEvent(entry));
+    },
+    async peerDown(entry) {
+      if (!confirmed) {
+        hold(peerDownEvent(entry));
+        return;
+      }
+      await sendLogged(peerDownEvent(entry));
+    },
+    async push(entry) {
+      if (!confirmed) {
+        if (!pendingPush.some((p) => p.id === entry.id)) pendingPush.push(entry);
+        return false;
+      }
+      return sendLogged(messageEvent(entry));
+    },
+  };
+
+  function hold(ev: ChannelEvent) {
+    held.push(ev);
+    if (held.length > HELD_LIMIT) held.shift();
+  }
+
+  async function flush() {
+    const evs = held;
+    held = [];
+    for (const ev of evs) await sendLogged(ev);
+    const pushes = pendingPush;
+    pendingPush = [];
+    for (const p of pushes) await sendLogged(messageEvent(p));
+    if (pendingUnread) {
+      const u = pendingUnread;
+      pendingUnread = null;
+      await sendLogged(unreadEvent(u.latest, u.count));
+    }
+  }
+
+  return {
+    notifier,
+    /** Send the first confirm event (after initialize). */
+    start: sendConfirm,
+    isConfirmed: () => confirmed,
+    /** Stream state from the receiver (unit c). */
+    onStreamState(state: StreamState, error?: StreamError) {
+      streamError = state === "old_broker" && error ? error : null;
+    },
+    tools(list: ToolDescriptor[]): ToolDescriptor[] {
+      return [...list, CONFIRM_TOOL_DESCRIPTOR];
+    },
+    /** Gate one tool call; `next` runs the real tool. */
+    async call(name: string, args: Record<string, unknown>, next: () => Promise<ToolResult>): Promise<ToolResult> {
+      if (name === CONFIRM_TOOL) {
+        if (confirmed) return text(JSON.stringify({ ok: true, already: true }));
+        const t = typeof args.token === "string" ? args.token : "";
+        if (!tokens.has(t)) return text(TOKEN_MISMATCH_TEXT, true);
+        confirmed = true;
+        opts.log("Channel confirmed");
+        await flush();
+        return text(JSON.stringify({ ok: true, already: false }));
+      }
+      if (!confirmed) {
+        unconfirmedCalls++;
+        await sendConfirm();
+        if (unconfirmedCalls >= UNCONFIRMED_CALL_LIMIT) queueMicrotask(() => opts.onGiveUp(UNCONFIRMED_EXIT_REASON));
+        return text(UNCONFIRMED_TEXT, true);
+      }
+      if (streamError) return text(`${streamError.code}: ${streamError.message}`, true);
+      return next();
+    },
+  };
+}
+
+export type ChannelGate = ReturnType<typeof createChannelGate>;
+
 export interface StdioHost {
   notifier: Notifier;
+  gate: ChannelGate;
   /** Register tools/list and tools/call on top of the registry. */
   attach(registry: ToolRegistry): void;
   /** Start reading stdin. */
   connect(): void;
 }
 
-function errorMessage(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
-}
-
-function senderLabel(entry: InboundMessage): string {
-  return `${entry.from_name || entry.from_id}${entry.from_hostname ? `@${entry.from_hostname}` : ""}`;
-}
-
-function channelMeta(entry: InboundMessage) {
-  return {
-    from_id: entry.from_id,
-    from_name: entry.from_name,
-    from_hostname: entry.from_hostname,
-    from_summary: entry.from_summary,
-    from_cwd: entry.from_cwd,
-    sent_at: entry.sent_at,
-  };
-}
-
-export function createStdioHost(opts: { cfg: ClientConfig; log: Logger; onClose: () => void }): StdioHost {
-  const { cfg, log } = opts;
+export function createStdioHost(opts: { cfg: ClientConfig; log: Logger; onClose: () => void; onGiveUp: (reason: string) => void }): StdioHost {
+  const { log } = opts;
   const mcp = createStdioServer({
     serverInfo: { name: "agent-messenger", version: VERSION },
     capabilities: CAPABILITIES,
     instructions: INSTRUCTIONS,
     onClose: opts.onClose,
+    // the confirm event goes out after the initialize response
+    onInitialize: () => {
+      setTimeout(() => void gate.start(), 0);
+    },
+  });
+  const gate = createChannelGate({
+    send: (ev) => mcp.notification(CHANNEL_METHOD, ev),
+    log,
+    onGiveUp: opts.onGiveUp,
   });
 
-  const notifier: Notifier = {
-    /**
-     * body=pull: put one unread notice into the session (session socket → channel).
-     * The text stays unacknowledged at the broker until `check_messages`.
-     */
-    async unread(latest: InboundMessage, count: number): Promise<boolean> {
-      const who = senderLabel(latest);
-      const notice = `[agent-messenger] 未読 ${count} 件（from ${who}）。check_messages で受信してください${latest.protocol_line ? `\n${latest.protocol_line}` : ""}`;
-      let delivered = false;
-      const useSocket = cfg.delivery === "socket" || (cfg.delivery === "auto" && cfg.sessionSocket);
-      if (useSocket) {
-        try {
-          await postToSession(cfg.sessionSocket, cfg.sessionToken, notice);
-          log(`Session socket unread notice OK (${count}) from ${who}`);
-          delivered = true;
-        } catch (e) {
-          log(`Session socket unread notice FAILED from ${latest.from_id}: ${errorMessage(e)} — trying channel`);
-        }
-      }
-      if (!delivered) {
-        try {
-          await mcp.notification("notifications/claude/channel", { content: notice, meta: channelMeta(latest) });
-          log(`Channel unread notice OK (${count}) from ${who}`);
-          delivered = true;
-        } catch (e) {
-          log(`Channel unread notice FAILED from ${latest.from_id}: ${errorMessage(e)}`);
-        }
-      }
-      return delivered;
-    },
-
-    /**
-     * mode=ping: put a one-line ping notice into the session (session socket →
-     * channel), with the subject (message text) when given.
-     */
-    async ping(entry: InboundMessage): Promise<void> {
-      const who = senderLabel(entry);
-      const notice = `[agent-messenger] ping（from ${who}）${entry.text ? `: ${entry.text}` : ""}`;
-      const useSocket = cfg.delivery === "socket" || (cfg.delivery === "auto" && cfg.sessionSocket);
-      if (useSocket) {
-        try {
-          await postToSession(cfg.sessionSocket, cfg.sessionToken, notice);
-          log(`Session socket ping notice OK from ${who}`);
-          return;
-        } catch (e) {
-          log(`Session socket ping notice FAILED from ${entry.from_id}: ${errorMessage(e)} — trying channel`);
-        }
-      }
-      try {
-        await mcp.notification("notifications/claude/channel", { content: notice, meta: channelMeta(entry) });
-        log(`Channel ping notice OK from ${who}`);
-      } catch (e) {
-        log(`Channel ping notice FAILED from ${entry.from_id}: ${errorMessage(e)}`);
-      }
-    },
-
-    /**
-     * mode=peer_down: a watched peer went away (broker peer watch). One-line notice (session socket →
-     * channel); nothing to read or reply to.
-     */
-    async peerDown(entry: InboundMessage): Promise<void> {
-      const who = senderLabel(entry);
-      const notice = peerDownNotice(who, entry.text);
-      const useSocket = cfg.delivery === "socket" || (cfg.delivery === "auto" && cfg.sessionSocket);
-      if (useSocket) {
-        try {
-          await postToSession(cfg.sessionSocket, cfg.sessionToken, notice);
-          log(`Session socket peer_down notice OK from ${who}`);
-          return;
-        } catch (e) {
-          log(`Session socket peer_down notice FAILED from ${entry.from_id}: ${errorMessage(e)} — trying channel`);
-        }
-      }
-      try {
-        await mcp.notification("notifications/claude/channel", { content: notice, meta: channelMeta(entry) });
-        log(`Channel peer_down notice OK from ${who}`);
-      } catch (e) {
-        log(`Channel peer_down notice FAILED from ${entry.from_id}: ${errorMessage(e)}`);
-      }
-    },
-
-    /** mode=push: deliver the text (session socket → channel). true = delivered. */
-    async push(entry: InboundMessage): Promise<boolean> {
-      const useSocket = cfg.delivery === "socket" || (cfg.delivery === "auto" && cfg.sessionSocket);
-      if (useSocket) {
-        try {
-          const who = `${entry.from_name || entry.from_id}${entry.from_hostname ? `@${entry.from_hostname}` : ""}`;
-          const replyTo = entry.from_name || entry.from_id;
-          await postToSession(
-            cfg.sessionSocket,
-            cfg.sessionToken,
-            `[agent-messenger] message from ${who}\n${entry.protocol_line ? `${entry.protocol_line}\n` : ""}${entry.text}\n\n(reply with the agent-messenger send_message tool, to: "${replyTo}")`
-          );
-          log(`Session socket delivery OK from ${who}: ${entry.text.slice(0, 80)}`);
-          return true;
-        } catch (e) {
-          log(`Session socket delivery FAILED from ${entry.from_id}: ${errorMessage(e)} — trying channel`);
-        }
-      }
-
-      try {
-        await mcp.notification("notifications/claude/channel", {
-          content: entry.protocol_line ? `${entry.protocol_line}\n${entry.text}` : entry.text,
-          meta: {
-            from_id: entry.from_id,
-            from_name: entry.from_name,
-            from_hostname: entry.from_hostname,
-            from_summary: entry.from_summary,
-            from_cwd: entry.from_cwd,
-            sent_at: entry.sent_at,
-          },
-        });
-        log(`Channel push OK from ${entry.from_name || entry.from_id}: ${entry.text.slice(0, 80)}`);
-        return true;
-      } catch (e) {
-        log(`Channel push FAILED from ${entry.from_id}: ${errorMessage(e)}`);
-      }
-      return false;
-    },
-  };
-
   return {
-    notifier,
+    notifier: gate.notifier,
+    gate,
     attach(registry: ToolRegistry) {
-      mcp.setRequestHandler("tools/list", () => ({ tools: registry.list() }));
+      mcp.setRequestHandler("tools/list", () => ({ tools: gate.tools(registry.list()) }));
       mcp.setRequestHandler("tools/call", async (params: unknown): Promise<ToolResult> => {
         const p = (params ?? {}) as { name?: string; arguments?: Record<string, unknown> };
-        return registry.call(p.name ?? "", p.arguments ?? {});
+        const args = p.arguments ?? {};
+        return gate.call(p.name ?? "", args, () => registry.call(p.name ?? "", args));
       });
     },
     connect() {

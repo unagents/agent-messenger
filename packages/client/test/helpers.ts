@@ -19,7 +19,6 @@ export function baseEnv(): Record<string, string | undefined> {
   const env: Record<string, string | undefined> = { ...process.env };
   delete env.CLAUDE_CODE_MESSAGING_SOCKET;
   delete env.CLAUDE_CODE_MESSAGING_TOKEN;
-  delete env.AGENT_MESSENGER_DELIVERY;
   delete env.AGENT_MESSENGER_BROKER_CMD;
   for (const k of Object.keys(env)) if (k.startsWith("AGENT_MESSENGER_")) delete env[k];
   // a broker saved with set_broker(persist) on this machine must never steer a test: point at a file that does not exist
@@ -125,6 +124,16 @@ export class McpTestClient {
     });
     this.notify("notifications/initialized");
     return r;
+  }
+
+  /** Wait for the kind=confirm channel event and call confirm_channel with its token (design 4 章). */
+  async confirm(ms = 5000): Promise<ToolResult> {
+    const isConfirm = (n: JsonRpcNotification) => (n.params as { meta?: { kind?: string } } | undefined)?.meta?.kind === "confirm";
+    await this.waitFor(() => this.notifications.some(isConfirm), ms);
+    const ev = this.notifications.find(isConfirm);
+    if (!ev) throw new Error("no confirm event");
+    const token = (ev.params as { meta: { token: string } }).meta.token;
+    return this.callTool("confirm_channel", { token });
   }
 
   callTool(name: string, args?: Record<string, unknown>): Promise<ToolResult> {

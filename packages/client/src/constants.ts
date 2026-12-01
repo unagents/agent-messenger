@@ -42,7 +42,6 @@ export const ENV = {
   DISCOVERY_ADDR: "AGENT_MESSENGER_DISCOVERY_ADDR",
   DISCOVERY_TIMEOUT_MS: "AGENT_MESSENGER_DISCOVERY_TIMEOUT_MS",
   HEARTBEAT_MS: "AGENT_MESSENGER_HEARTBEAT_MS",
-  DELIVERY: "AGENT_MESSENGER_DELIVERY",
 };
 
 /** Command used to auto-launch a local broker (whitespace separated). Client-only, not in protocol. */
@@ -68,10 +67,6 @@ export const RESOLVE_RETRY_MS = 5000;
  */
 export const DISCOVERY_TARGETS_ENV = "AGENT_MESSENGER_DISCOVERY_TARGETS";
 export const CLIENT_STATE_ENV = "AGENT_MESSENGER_CLIENT_STATE";
-
-/** Session inbox socket env names. */
-export const SESSION_SOCKET_ENV = "CLAUDE_CODE_MESSAGING_SOCKET";
-export const SESSION_TOKEN_ENV = "CLAUDE_CODE_MESSAGING_TOKEN";
 
 /** Broker health route (the only GET route). */
 export const HEALTH_ROUTE = "/health";

@@ -61,8 +61,6 @@ export const ENV = {
   DISCOVERY_TIMEOUT_MS: "AGENT_MESSENGER_DISCOVERY_TIMEOUT_MS",
   /** Client heartbeat interval in ms. */
   HEARTBEAT_MS: "AGENT_MESSENGER_HEARTBEAT_MS",
-  /** Inbound delivery mode: `"auto"` (default) / `"socket"` / `"channel"`. */
-  DELIVERY: "AGENT_MESSENGER_DELIVERY",
 } as const;
 
 export type EnvName = (typeof ENV)[keyof typeof ENV];

@@ -1,10 +1,10 @@
 import type { ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CAPABILITIES, INSTRUCTIONS, TOOLS, VERSION } from "../src/index.js";
+import { CONFIRM_TOOL_DESCRIPTOR } from "../src/hosts/stdio.js";
 import { baseEnv, McpTestClient, sleep, startBroker, startClientProcess } from "./helpers.js";
 
 const PORT = 17901 + Math.floor(Math.random() * 1000);
@@ -68,14 +68,16 @@ describe("mcp stdio", () => {
     });
     expect(init.capabilities).toEqual(CAPABILITIES);
     c.notify("notifications/initialized");
+    await c.confirm();
 
     const tools = await c.request<{ tools: unknown[] }>("tools/list");
-    expect(tools).toEqual({ tools: TOOLS });
+    expect(tools).toEqual({ tools: [...TOOLS, CONFIRM_TOOL_DESCRIPTOR] });
     expect(INSTRUCTIONS.startsWith(`agent-messenger v${VERSION}\n`)).toBe(true);
     for (const t of TOOLS) expect(t.description.startsWith(`[agent-messenger v${VERSION}] `)).toBe(true);
     for (const t of TOOLS) expect(t.annotations.title).toBe(`${t.name} (v${VERSION})`);
     expect((tools.tools as { name: string }[]).map((t) => t.name).sort()).toEqual([
       "check_messages",
+      "confirm_channel",
       "get_broker",
       "get_protocol",
       "list_peers",
@@ -118,6 +120,8 @@ describe("mcp stdio", () => {
     const master = await mcpClient("master");
     await cap.initialize();
     await master.initialize();
+    await cap.confirm();
+    await master.confirm();
 
     const sn = await cap.callTool("set_name", { name: "cap-renamed" });
     expect(sn.content[0].text).toBe('Name set: "cap-renamed"');
@@ -128,14 +132,16 @@ describe("mcp stdio", () => {
     const sm = await master.callTool("send_message", { to: "cap-renamed", message: "ping from master", delivery: "push" });
     expect(sm.content[0].text).toMatch(/Message sent to cap-renamed/);
 
-    await cap.waitFor(() => cap.notifications.length > 0, 4000);
-    expect(cap.notifications.length, "channel notification should arrive").toBe(1);
-    const n = cap.notifications[0];
+    const msgs = () => cap.notifications.filter((x) => (x.params as { meta?: { kind?: string } }).meta?.kind === "message");
+    await cap.waitFor(() => msgs().length > 0, 4000);
+    expect(msgs().length, "channel notification should arrive").toBe(1);
+    const n = msgs()[0];
     expect(n.method).toBe("notifications/claude/channel");
     const params = n.params as { content: string; meta: Record<string, string> };
     expect(params.content).toBe("ping from master");
     expect(params.meta.from_name).toBe("master");
-    expect(params.meta.from_cwd).toBe(process.cwd());
+    expect(params.meta.kind).toBe("message");
+    expect(params.meta.reply_to).toBe("master");
     expect(typeof params.meta.from_id).toBe("string");
     expect(typeof params.meta.sent_at).toBe("string");
 
@@ -159,11 +165,11 @@ describe("mcp stdio", () => {
   });
 
   it("check_messages returns buffered messages when channel push is disabled", async () => {
-    // AGENT_MESSENGER_DELIVERY=channel with the poll timer racing: send before the client polls,
-    // then read via check_messages. A pushed message is acknowledged; a message that arrives
+    // send before the client polls, then read via check_messages. A message that arrives
     // between polls is picked up by check_messages itself (pollBroker(false)).
-    const cap = await mcpClient("cap-buf", { AGENT_MESSENGER_DELIVERY: "channel" });
+    const cap = await mcpClient("cap-buf");
     await cap.initialize();
+    await cap.confirm();
     const peers = await post<{ id: string; name: string }[]>("/list-peers", { scope: "all", cwd: "/", git_root: null });
     const me = peers.find((p) => p.name === "cap-buf")!;
     // deliver through the broker directly, mark delivered (poll) so the client's own poll does not push it
@@ -202,62 +208,23 @@ describe("mcp stdio", () => {
     await cap.close();
   });
 
-  it("inbound message is posted to the session inbox socket when available", async () => {
-    const sockPath = join(dir, "session.sock");
-    const lines: any[] = [];
-    let ended = false;
-    const server = createServer((c) => {
-      let buf = "";
-      c.on("data", (d) => {
-        buf += d;
-        let i: number;
-        while ((i = buf.indexOf("\n")) !== -1) {
-          lines.push(JSON.parse(buf.slice(0, i)));
-          buf = buf.slice(i + 1);
-        }
-      });
-      c.on("end", () => {
-        ended = true;
-        c.end();
-      });
-    });
-    await new Promise<void>((r) => server.listen(sockPath, r));
-
-    const cap = await mcpClient("cap-sock", { CLAUDE_CODE_MESSAGING_SOCKET: sockPath, CLAUDE_CODE_MESSAGING_TOKEN: "tok" });
-    await cap.initialize();
-    const master = await mcpClient("master2");
-    await master.initialize();
-    await master.callTool("send_message", { to: "cap-sock", message: "via socket", delivery: "push" });
-
-    await cap.waitFor(() => lines.length >= 2 && ended, 4000);
-    expect(lines.length, "auth line + user line").toBe(2);
-    expect(lines[0]).toEqual({ type: "auth", token: "tok" });
-    expect(lines[1].type).toBe("user");
-    expect(lines[1].message.role).toBe("user");
-    expect(lines[1].message.content).toMatch(/^\[agent-messenger\] message from master2/);
-    expect(lines[1].message.content).toMatch(/via socket/);
-    expect(ended, "client half-closes after the user line").toBe(true);
-    expect(cap.notifications.length, "no channel push when socket delivery succeeded").toBe(0);
-    expect(cap.stderrText()).toMatch(/Session socket delivery OK from master2/);
-
-    const cm = await cap.callTool("check_messages", {});
-    expect(cm.content[0].text).toMatch(/No new messages/);
-
-    await cap.close();
-    await master.close();
-    server.close();
-  });
-
-  it("falls back to channel push when the session socket is unreachable", async () => {
-    const cap = await mcpClient("cap-nosock", { CLAUDE_CODE_MESSAGING_SOCKET: join(dir, "missing.sock") });
+  it("push before confirm stays at the broker; after confirm_channel it arrives as a kind=message channel event", async () => {
+    const cap = await mcpClient("cap-push");
     await cap.initialize();
     const master = await mcpClient("master3");
     await master.initialize();
-    await master.callTool("send_message", { to: "cap-nosock", message: "fallback", delivery: "push" });
-    await cap.waitFor(() => cap.notifications.length > 0, 4000);
-    expect(cap.notifications.length).toBe(1);
-    expect((cap.notifications[0].params as { content: string }).content).toBe("fallback");
-    expect(cap.stderrText()).toMatch(/Session socket delivery FAILED from .* — trying channel/);
+    await master.confirm();
+    await master.callTool("send_message", { to: "cap-push", message: "before confirm", delivery: "push" });
+    const isMessage = () => cap.notifications.some((n) => (n.params as { meta?: { kind?: string } }).meta?.kind === "message");
+    await cap.waitFor(isMessage, 1500);
+    expect(isMessage(), "not shown before confirm").toBe(false);
+    const r = await cap.confirm();
+    expect(r.isError).toBeFalsy();
+    await cap.waitFor(isMessage, 4000);
+    const ev = cap.notifications.find((n) => (n.params as { meta?: { kind?: string } }).meta?.kind === "message")!;
+    const p = ev.params as { content: string; meta: Record<string, string> };
+    expect(p.content).toBe("before confirm");
+    expect(p.meta.from_name).toBe("master3");
     await cap.close();
     await master.close();
   });

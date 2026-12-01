@@ -18,8 +18,6 @@ describe("client constants match @unagents/messenger-protocol", () => {
   it("strings and tables", () => {
     expect(local.LOCAL_HOSTS).toEqual([...protocol.LOCAL_HOSTS]);
     expect(local.ENV).toEqual(protocol.ENV);
-    expect(local.SESSION_SOCKET_ENV).toBe(protocol.SESSION_SOCKET_ENV);
-    expect(local.SESSION_TOKEN_ENV).toBe(protocol.SESSION_TOKEN_ENV);
     expect(local.HEALTH_ROUTE).toBe(protocol.HEALTH_ROUTE);
     expect(local.DISCOVERY_KEY).toBe(protocol.DISCOVERY_KEY);
     expect(local.DISCOVERY_PROBE_VALUE).toBe(protocol.DISCOVERY_PROBE_VALUE);
