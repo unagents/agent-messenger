@@ -95,6 +95,9 @@ export const CONFIRM_TOOL_DESCRIPTOR: ToolDescriptor = {
 /** Exit reason the CLI prints (one line on stderr). */
 export const UNCONFIRMED_EXIT_REASON = `channel の確認が済まないまま道具が ${UNCONFIRMED_CALL_LIMIT} 回呼ばれたので終了する（channel の指定つきで起動し直せ）`;
 
+/** Max ping / peer_down events held until confirm (the oldest is dropped). */
+export const HELD_LIMIT = 100;
+
 export interface ChannelGateOptions {
   /** Write one channel notification. Rejects when stdio is closed. */
   send(ev: ChannelEvent): Promise<void>;
@@ -150,14 +153,14 @@ export function createChannelGate(opts: ChannelGateOptions) {
     },
     async ping(entry) {
       if (!confirmed) {
-        held.push(pingEvent(entry));
+        hold(pingEvent(entry));
         return;
       }
       await sendLogged(pingEvent(entry));
     },
     async peerDown(entry) {
       if (!confirmed) {
-        held.push(peerDownEvent(entry));
+        hold(peerDownEvent(entry));
         return;
       }
       await sendLogged(peerDownEvent(entry));
@@ -170,6 +173,11 @@ export function createChannelGate(opts: ChannelGateOptions) {
       return sendLogged(messageEvent(entry));
     },
   };
+
+  function hold(ev: ChannelEvent) {
+    held.push(ev);
+    if (held.length > HELD_LIMIT) held.shift();
+  }
 
   async function flush() {
     const evs = held;
