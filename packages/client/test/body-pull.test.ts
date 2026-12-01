@@ -133,8 +133,9 @@ describe("delivery=pull (default) and send_ping", () => {
     expect(events(cap, "message").length).toBe(0);
 
     const cm = await cap.callTool("check_messages", {});
-    // the peer_down entry is also kept for check_messages (as in peer-watch.test.ts)
-    expect(cm.content[0].text).toMatch(/^2 message\(s\):\n\nFrom master-pre .*:\npre secret\n\n---\n\nFrom doomed-pre .*peer down/s);
+    // the peer_down went out on the channel: like ping, it is not kept for check_messages (as in peer-watch.test.ts)
+    expect(cm.content[0].text).toMatch(/^1 message\(s\):\n\nFrom master-pre .*:\npre secret/s);
+    expect(cm.content[0].text).not.toMatch(/peer down/);
     await cap.close();
     await master.close();
   });
