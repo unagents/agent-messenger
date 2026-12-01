@@ -199,8 +199,9 @@ describe("client re-resolve", () => {
     // restart on a fresh state file: the broker is up again but has forgotten the client
     original = await startBroker({ ...originalEnv, AGENT_MESSENGER_STATE: originalEnv.AGENT_MESSENGER_STATE + ".fresh" });
     cleanups.push(() => stop(original));
-    expect(await until(() => /Heartbeat rejected/.test(c.stderrText()), 10000)).toBe(true);
-    expect(await until(() => /Re-resolving broker \(heartbeat rejected\)/.test(c.stderrText()) && count(c.stderrText(), /Registered as peer/) >= 2, 10000)).toBe(true);
+    // the /events stream or the heartbeat, whichever meets the rejection first, starts the one re-resolution
+    expect(await until(() => /Re-resolving broker \((heartbeat rejected|events: unknown peer)\)/.test(c.stderrText()) && count(c.stderrText(), /Registered as peer/) >= 2, 10000)).toBe(true);
+    expect(count(c.stderrText(), /Re-resolving broker/)).toBe(1);
     expect(c.stderrText()).toMatch(new RegExp(`broker=http://127\\.0\\.0\\.1:${ORIGINAL} .*via config`));
     expect(await alive(ORIGINAL)).toMatchObject({ peers: 1 });
   }, 60_000);
