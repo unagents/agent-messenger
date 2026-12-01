@@ -61,6 +61,9 @@ export interface Inbox {
 
 const MAX_BUFFER = 200;
 const MAX_DONE = 1000;
+/** handler retry: 1 s like the 0.12 poll, doubled while it keeps failing, up to this */
+const RETRY_MIN_MS = 1000;
+const RETRY_MAX_MS = 30000;
 
 function errorMessage(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -112,9 +115,44 @@ export function createInbox(opts: {
     return r;
   }
 
+  /** ids whose acknowledge failed: kept (never evicted like `doneIds`) and acknowledged again on the next fetch; bounded */
+  const ackPending: number[] = [];
+  function isDone(id: number): boolean {
+    return doneIds.has(id) || ackPending.indexOf(id) !== -1;
+  }
+  function holdAck(ids: number[]) {
+    for (let i = 0; i < ids.length; i++) {
+      if (ackPending.indexOf(ids[i]) === -1) ackPending.push(ids[i]);
+    }
+    if (ackPending.length > MAX_DONE) ackPending.splice(0, ackPending.length - MAX_DONE);
+  }
+  /** Acknowledge `ids` on the broker; a failure keeps them for the next fetch. */
+  async function postAck(ids: number[]) {
+    for (let i = 0; i < ids.length; i++) markDone(ids[i]);
+    try {
+      await broker.post("/acknowledge-messages", { id: peer.id as string, message_ids: ids });
+    } catch {
+      holdAck(ids);
+    }
+  }
+  /** Retry the held acknowledges (start of every fetch). Success: they stay only in `doneIds` as usual. */
+  async function retryAcks() {
+    if (ackPending.length === 0 || !peer.id) return;
+    const ids = ackPending.slice();
+    try {
+      await broker.post("/acknowledge-messages", { id: peer.id as string, message_ids: ids });
+    } catch {
+      return;
+    }
+    for (let i = 0; i < ids.length; i++) {
+      const k = ackPending.indexOf(ids[i]);
+      if (k !== -1) ackPending.splice(k, 1);
+      markDone(ids[i]);
+    }
+  }
+
   async function acknowledge(messageId: number) {
-    markDone(messageId);
-    await broker.post("/acknowledge-messages", { id: peer.id as string, message_ids: [messageId] }).catch(() => {});
+    await postAck([messageId]);
     const i = localBuffer.findIndex((b) => b.id === messageId);
     if (i !== -1) localBuffer.splice(i, 1);
   }
@@ -148,25 +186,71 @@ export function createInbox(opts: {
     }
   }
 
-  /** Hand every buffered message to the handlers; acknowledge after all succeeded, keep it (retry next tick) otherwise. */
+  /** a dispatch was asked for while one was running: the running one goes round again */
+  let dispatchAgain = false;
+  /** one retry of a failed handler is booked on this timer (0.12 retried on its 1 s poll) */
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let retryDelay = RETRY_MIN_MS;
+
+  function clearRetry() {
+    if (retryTimer) clearTimeout(retryTimer);
+    retryTimer = null;
+  }
+
+  function scheduleRetry() {
+    if (stopped || retryTimer) return;
+    const delay = retryDelay;
+    retryDelay = retryDelay * 2;
+    if (retryDelay > RETRY_MAX_MS) retryDelay = RETRY_MAX_MS;
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      void dispatch();
+    }, delay);
+  }
+
+  /**
+   * Hand every buffered message (in order) to the handlers; acknowledge after all succeeded. A failed one stays
+   * buffered and is retried on a timer. A dispatch asked for while running makes the running one go round again.
+   */
   async function dispatch() {
-    if (dispatching) return;
+    if (dispatching) {
+      dispatchAgain = true;
+      return;
+    }
     dispatching = true;
+    let failed = false;
     try {
-      for (const entry of localBuffer.slice()) {
-        if (stopped || handlers.length === 0) break;
-        try {
-          for (const h of handlers.slice()) await h(entry);
-        } catch (e) {
-          log(`Message handler failed for ${entry.id}: ${errorMessage(e)} — will retry`);
-          continue;
+      let again = true;
+      while (again) {
+        dispatchAgain = false;
+        failed = false;
+        const snapshot = localBuffer.slice();
+        for (let i = 0; i < snapshot.length; i++) {
+          const entry = snapshot[i];
+          if (stopped || handlers.length === 0) break;
+          if (localBuffer.indexOf(entry) === -1) continue;
+          let ok = true;
+          try {
+            const hs = handlers.slice();
+            for (let j = 0; j < hs.length; j++) await hs[j](entry);
+          } catch (e) {
+            log(`Message handler failed for ${entry.id}: ${errorMessage(e)} — will retry`);
+            ok = false;
+          }
+          if (!ok) {
+            failed = true;
+            continue;
+          }
+          if (stopped) break;
+          await acknowledge(entry.id);
         }
-        if (stopped) break;
-        await acknowledge(entry.id);
+        again = dispatchAgain && !stopped && handlers.length > 0;
       }
     } finally {
       dispatching = false;
     }
+    if (failed) scheduleRetry();
+    else retryDelay = RETRY_MIN_MS;
   }
 
   /** a poll queued behind the running one: later calls join it (one rerun after the running poll, not one per call) */
@@ -198,6 +282,7 @@ export function createInbox(opts: {
 
   async function pollOnce(push: boolean) {
     if (stopped || !peer.id) return;
+    await retryAcks();
     const result = await broker.post("/poll-messages", { id: peer.id });
     // channel-push (design 5.3, decision 2): a message the broker announced on /events is already "delivered",
     // so /poll-messages no longer returns it; take the delivered-but-unacknowledged ones not held here yet.
@@ -207,7 +292,7 @@ export function createInbox(opts: {
     );
     for (const msg of [...result.messages, ...fresh]) {
       if (stopped) return;
-      if (doneIds.has(msg.id)) continue;
+      if (isDone(msg.id)) continue;
       const sender = await lookupSender(msg.from_id);
       if (stopped) return;
       if (localBuffer.some((b) => b.id === msg.id)) continue;
@@ -265,7 +350,7 @@ export function createInbox(opts: {
     await pollOnce(false);
     const buffered = await broker.post("/get-buffered-messages", { id: peer.id as string });
     for (const m of buffered.messages) {
-      if (doneIds.has(m.id)) continue;
+      if (isDone(m.id)) continue;
       if (m.mode === "ping") {
         await acknowledge(m.id);
         continue;
@@ -282,8 +367,7 @@ export function createInbox(opts: {
     }
     if (localBuffer.length === 0 && carried.length === 0) return [];
     const ids = localBuffer.map((m) => m.id);
-    for (const id of ids) markDone(id);
-    if (ids.length > 0) await broker.post("/acknowledge-messages", { id: peer.id as string, message_ids: ids }).catch(() => {});
+    if (ids.length > 0) await postAck(ids);
     const out = [...carried, ...localBuffer];
     carried.length = 0;
     carriedNotified = false;
@@ -312,6 +396,7 @@ export function createInbox(opts: {
     localBuffer.length = 0;
     notifiedIds.clear();
     doneIds.clear(); // message ids are per broker
+    ackPending.length = 0;
     if (carried.length > MAX_BUFFER) carried.splice(0, carried.length - MAX_BUFFER);
   }
 
@@ -325,6 +410,7 @@ export function createInbox(opts: {
 
   function stop() {
     stopped = true;
+    clearRetry();
   }
 
   return { poll, checkMessages, onMessage, carryOver, stop };
