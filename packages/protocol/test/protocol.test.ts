@@ -48,7 +48,10 @@ describe("constants match legacy/src/config.js", () => {
   });
 
   it("env names", () => {
-    const legacy = new Set([...envNamesIn("config.js"), ...envNamesIn("server.js")]);
+    // dropped on purpose: the delivery switch went away with the socket (design channel-push)
+    const removed = new Set(["AGENT_MESSENGER_DELIVERY"]);
+    const legacy = new Set([...envNamesIn("config.js"), ...envNamesIn("server.js")].filter((n) => !removed.has(n)));
+    for (const n of removed) expect(Object.values(ENV)).not.toContain(n);
     expect(new Set(Object.values(ENV))).toEqual(legacy);
   });
 });
