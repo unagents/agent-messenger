@@ -326,7 +326,28 @@ export function createEventStream(opts: EventStreamOptions): EventStream {
     let headerDone = false;
     let dechunk: ReturnType<typeof createDechunker> | null = null;
     const decoder = createEventDecoder();
+    /** a 404 answer's body read so far (null: not a 404); `len404` = its Content-Length (-1: read to the close) */
+    let body404: Buffer | null = null;
+    let len404 = -1;
+    let decided404 = false;
     armKeepalive(g); // also bounds the connect + header phase
+
+    const decide404 = () => {
+      if (decided404 || g !== gen) return;
+      decided404 = true;
+      const body = body404 === null ? "" : body404.toString("utf8");
+      drop();
+      if (body.includes("unknown peer")) {
+        setState("backoff", streamError("UNKNOWN_PEER", "unknown peer (re-register)"));
+        void opts
+          .onUnknownPeer()
+          .catch(() => {})
+          .then(() => schedule(minDelay));
+        return;
+      }
+      // /health listed events, so this is not an old broker: retry with backoff
+      lost(streamError("STREAM_LOST", `/events answered 404 (${body.slice(0, 80)})`));
+    };
 
     const handleBody = async (buf: Buffer) => {
       const pieces = dechunk ? dechunk.push(buf) : [buf];
@@ -399,17 +420,12 @@ export function createEventStream(opts: EventStreamOptions): EventStream {
           return;
         }
         if (status === 404) {
-          const body = rest.toString("utf8");
-          if (body.includes("unknown peer")) {
-            drop();
-            setState("backoff", streamError("UNKNOWN_PEER", "unknown peer (re-register)"));
-            void opts
-              .onUnknownPeer()
-              .catch(() => {})
-              .then(() => schedule(minDelay));
-            return;
-          }
-          oldBroker("/events 404");
+          // the body may come in a later piece: decide once it is read in full (Content-Length, or the close).
+          // An old broker is told by /health features only (checked before connecting), never by this 404.
+          body404 = rest;
+          const cl = Number(hd["content-length"]);
+          if (Number.isFinite(cl) && cl >= 0) len404 = cl;
+          if (len404 >= 0 && body404.length >= len404) decide404();
           return;
         }
         if (status !== 200) {
@@ -424,6 +440,11 @@ export function createEventStream(opts: EventStreamOptions): EventStream {
         if (rest.length > 0) chain = chain.then(() => handleBody(rest));
         return;
       }
+      if (body404 !== null) {
+        body404 = Buffer.concat([body404, d]);
+        if (len404 >= 0 && body404.length >= len404) decide404();
+        return;
+      }
       chain = chain.then(() => handleBody(d));
     });
     s.on("error", (e: Error) => {
@@ -432,6 +453,10 @@ export function createEventStream(opts: EventStreamOptions): EventStream {
     });
     s.on("close", () => {
       if (g !== gen) return;
+      if (body404 !== null) {
+        decide404();
+        return;
+      }
       void chain.then(() => {
         if (g === gen) lost(streamError("STREAM_LOST", "connection closed"));
       });

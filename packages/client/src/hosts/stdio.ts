@@ -120,8 +120,8 @@ export function createChannelGate(opts: ChannelGateOptions) {
   let confirmed = false;
   let unconfirmedCalls = 0;
   let held: ChannelEvent[] = [];
-  let pendingUnread: { latest: InboundMessage; count: number } | null = null;
-  let pendingPush: InboundMessage[] = [];
+  /** the inbox's redelivery (push + ack, unread + notified ids), run on confirm */
+  let redeliver: (() => Promise<void>) | null = null;
   let streamError: StreamError | null = null;
 
   async function sendConfirm() {
@@ -146,10 +146,7 @@ export function createChannelGate(opts: ChannelGateOptions) {
 
   const notifier: Notifier = {
     async unread(latest, count) {
-      if (!confirmed) {
-        pendingUnread = { latest, count };
-        return false;
-      }
+      if (!confirmed) return false;
       return sendLogged(unreadEvent(latest, count));
     },
     async ping(entry) {
@@ -167,11 +164,11 @@ export function createChannelGate(opts: ChannelGateOptions) {
       await sendLogged(peerDownEvent(entry));
     },
     async push(entry) {
-      if (!confirmed) {
-        if (!pendingPush.some((p) => p.id === entry.id)) pendingPush.push(entry);
-        return false;
-      }
+      if (!confirmed) return false;
       return sendLogged(messageEvent(entry));
+    },
+    bindRedeliver(fn) {
+      redeliver = fn;
     },
   };
 
@@ -184,13 +181,14 @@ export function createChannelGate(opts: ChannelGateOptions) {
     const evs = held;
     held = [];
     for (const ev of evs) await sendLogged(ev);
-    const pushes = pendingPush;
-    pendingPush = [];
-    for (const p of pushes) await sendLogged(messageEvent(p));
-    if (pendingUnread) {
-      const u = pendingUnread;
-      pendingUnread = null;
-      await sendLogged(unreadEvent(u.latest, u.count));
+    // push / unread refused before confirm stayed in the inbox (not acked, not notified): the inbox delivers them now
+    // like any later push, so they are acked and recorded (review 1, 3)
+    if (redeliver) {
+      try {
+        await redeliver();
+      } catch (e) {
+        opts.log(`Channel redeliver FAILED: ${e instanceof Error ? e.message : String(e)}`);
+      }
     }
   }
 

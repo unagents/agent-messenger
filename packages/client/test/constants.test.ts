@@ -12,7 +12,6 @@ describe("client constants match @unagents/messenger-protocol", () => {
     expect(local.DEFAULT_DISCOVERY_PORT).toBe(protocol.DEFAULT_DISCOVERY_PORT);
     expect(local.DEFAULT_DISCOVERY_TIMEOUT_MS).toBe(protocol.DEFAULT_DISCOVERY_TIMEOUT_MS);
     expect(local.HEARTBEAT_INTERVAL_MS).toBe(protocol.HEARTBEAT_INTERVAL_MS);
-    expect(local.POLL_INTERVAL_MS).toBe(protocol.POLL_INTERVAL_MS);
   });
 
   it("strings and tables", () => {

@@ -73,7 +73,7 @@ interface FakeBroker {
   sockets: Socket[];
   events: number;
   features: string[] | undefined;
-  eventsMode: "ok" | "404-route" | "404-peer" | "json";
+  eventsMode: "ok" | "404-route" | "404-peer" | "404-peer-split" | "json";
   close(): Promise<void>;
 }
 
@@ -107,6 +107,13 @@ async function fakeBroker(): Promise<FakeBroker> {
         if (fb.eventsMode === "404-route" || fb.eventsMode === "404-peer") {
           const body = fb.eventsMode === "404-peer" ? '{"error":"unknown peer (re-register)"}' : "not found";
           s.end(`HTTP/1.1 404 Not Found\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n${body}`);
+          return;
+        }
+        if (fb.eventsMode === "404-peer-split") {
+          // header and body in separate pieces
+          const body = '{"error":"unknown peer (re-register)"}';
+          s.write(`HTTP/1.1 404 Not Found\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n`);
+          setTimeout(() => s.end(body), 30);
           return;
         }
         const ct = fb.eventsMode === "json" ? "application/json" : protocol.EVENTS_CONTENT_TYPE;
@@ -242,8 +249,8 @@ describe("event stream receiver", () => {
     await until(() => fb!.sockets.length === 3);
   });
 
-  it("old broker (no features / 404 route / not ndjson) → old_broker BROKER_TOO_OLD, no polling", async () => {
-    for (const mode of ["features", "404-route", "json"] as const) {
+  it("old broker (no features / not ndjson) → old_broker BROKER_TOO_OLD, no polling", async () => {
+    for (const mode of ["features", "json"] as const) {
       fb = await fakeBroker();
       if (mode === "features") fb.features = undefined;
       else fb.eventsMode = mode;
@@ -270,6 +277,30 @@ describe("event stream receiver", () => {
     });
     await until(() => fb!.sockets.length === 1);
     expect(reg).toBe(1);
+  });
+
+  it("404 unknown peer with the body in a later piece → re-register, not BROKER_TOO_OLD", async () => {
+    fb = await fakeBroker();
+    fb.eventsMode = "404-peer-split";
+    let reg = 0;
+    const rec = start({
+      onUnknownPeer: async () => {
+        reg++;
+        fb!.eventsMode = "ok";
+      },
+    });
+    await until(() => fb!.sockets.length === 1);
+    expect(reg).toBe(1);
+    expect(rec.states.some(([s]) => s === "old_broker")).toBe(false);
+  });
+
+  it("404 without unknown peer on a broker listing events → retried, not BROKER_TOO_OLD", async () => {
+    fb = await fakeBroker();
+    fb.eventsMode = "404-route";
+    const rec = start();
+    await until(() => fb!.events >= 1 && rec.states.some(([s]) => s === "backoff"));
+    expect(es!.error()?.code).toBe("STREAM_LOST");
+    expect(rec.states.some(([s]) => s === "old_broker")).toBe(false);
   });
 
   it("broker switch: restart connects to the new broker", async () => {

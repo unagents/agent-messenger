@@ -124,7 +124,8 @@ describe("channel gate: confirm round trip", () => {
     await gate.notifier.peerDown!(msg({ id: "d1", text: JSON.stringify({ reason: "timeout" }) }));
     expect(sent.map((e) => e.meta.kind)).toEqual(["confirm"]);
     await gate.call("confirm_channel", { token: "t1" }, ok);
-    expect(sent.map((e) => e.meta.kind)).toEqual(["confirm", "ping", "peer_down", "message", "unread"]);
+    // message / unread stay with the inbox and are redelivered through it (test/inbox-once.test.ts)
+    expect(sent.map((e) => e.meta.kind)).toEqual(["confirm", "ping", "peer_down"]);
     // after confirm the notifier delivers directly
     expect(await gate.notifier.push(msg({ id: "m2" }))).toBe(true);
     expect(await gate.notifier.unread(msg(), 2)).toBe(true);
