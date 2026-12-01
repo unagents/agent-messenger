@@ -28,7 +28,7 @@ Claude Code は channel の指定つきで起動する。指定なしでは mess
 CHANNEL_UNCONFIRMED: channel の確認が済んでいない。確認の出来事（kind=confirm）が届いていれば、confirm_channel をその token で呼んでから、やり直せ。届いていなければ、この session は channel の指定なしで起動されている。指定つき（--dangerously-load-development-channels server:<名>、plugin なら plugin:<名>@<marketplace>）で起動し直せ
 ```
 
-- 未確認のまま道具を呼んだ 3 回目は、error を返した後に messenger が終了する（終了 code 3）。stderr に `[agent-messenger] channel の確認が済まないまま道具が 3 回呼ばれたので終了する（channel の指定つきで起動し直せ）` の 1 行が出る。`/mcp` に `✘ failed` と出て、道具は「No such tool available」になる。
+- 未確認のまま道具を呼んだ 3 回目は、error を返した後に messenger が終了する（終了 code 3）。stderr に `[agent-messenger] channel の確認が済まないまま道具が 3 回呼ばれたので終了する（channel の指定つきで起動し直せ）` の 1 行が出る。cli（`agent-messenger mcp`）経由で起動した時は、続けて cli が `[agent-messenger loader] client exited: channel not confirmed (start Claude Code with --dangerously-load-development-channels)` を出し、同じ code 3 で終わる（e2e で実測）。`/mcp` に `✘ failed` と出て、道具は「No such tool available」になる。
 - 道具を 1 度も呼ばなければ、messenger は何も出さないまま居続ける。
 - 直し方: session を終え、1 節の指定つきで `claude` を起動し直す。`/mcp` の Reconnect では直らない（起動の指定は session の起動時にしか付かない）。
 
