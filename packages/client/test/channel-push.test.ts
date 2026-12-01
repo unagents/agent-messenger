@@ -161,7 +161,15 @@ describe("channel-push end to end (real broker)", () => {
     await b.wait((l) => l.type === "state" && l.state === "streaming");
     const t0 = Date.now();
     a.send("cp-b", "hello-a");
-    const got = await b.wait((l) => l.type === "msg" && l.text === "hello-a", 5000);
+    let got: Line;
+    try {
+      got = await b.wait((l) => l.type === "msg" && l.text === "hello-a", 5000);
+    } catch (e) {
+      const listed = await post(port, "/list-peers", { scope: "all", cwd: "/" });
+      const bufs = [];
+      for (const l of listed as Array<{ id: string }>) bufs.push([l.id, await post(port, "/get-buffered-messages", { id: l.id })]);
+      throw new Error(`DIAG a=${JSON.stringify(a.lines)} peers=${JSON.stringify(listed)} bufs=${JSON.stringify(bufs)} ${String(e).slice(0, 2000)}`);
+    }
     const ms = got.t - t0;
     metric(`a: delivered in ${ms} ms`);
     expect(ms).toBeLessThan(1000);
@@ -215,8 +223,9 @@ describe("channel-push end to end (real broker)", () => {
     await c.wait((l) => l.type === "state" && l.state === "streaming");
     await stopBroker();
     await c.wait((l) => l.type === "state" && l.state === "backoff", 5000);
-    broker = await startBroker(brokerEnv());
+    // counted before the start: the client may be streaming again before startBroker() returns
     const reopened = c.lines.length;
+    broker = await startBroker(brokerEnv());
     await c.wait((l) => l.type === "state" && l.state === "streaming" && c.lines.indexOf(l) >= reopened, 15_000);
     await sleep(300);
     const aFrom = a.lines.length;
