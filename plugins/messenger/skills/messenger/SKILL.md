@@ -66,7 +66,7 @@ send_message(to: "master-cap", message: "crawling: 取得処理まで完了。�
 
 - channel の指定つきの起動が必須: server として入れた時 `claude --dangerously-load-development-channels server:<設定名>`、plugin の時 `claude --dangerously-load-development-channels plugin:messenger@agent-messenger`。起動のたびに全画面の警告が出るので「I am using this for local development」を選ぶ。
 - **起動の後、`kind="confirm"` の出来事が届いたら、他の messenger の道具より先に `confirm_channel(token)` を呼ぶ**。その後に `set_name` / `set_summary`。確認が済むまで他の道具は error（code `CHANNEL_UNCONFIRMED`）を返す。
-- 確認の出来事が届かないまま道具が error を返すなら、指定なしで起動されている。3 回目で messenger は終了する（終了 code 3、stderr に `[agent-messenger] channel の確認が済まないまま道具が 3 回呼ばれたので終了する（channel の指定つきで起動し直せ）`、`/mcp` に failed）。利用者に、指定つきで `claude` を起動し直すよう伝える（`/mcp` の Reconnect では直らない）。
+- 確認の出来事が届かないまま道具が error を返すなら、指定なしで起動されている。3 回目で messenger は終了する（終了 code 3、stderr に 2 行: client の `[agent-messenger] channel の確認が済まないまま道具が 3 回呼ばれたので終了する（channel の指定つきで起動し直せ）` と、cli の loader の `[agent-messenger loader] client exited: channel not confirmed (start Claude Code with --dangerously-load-development-channels)`。`/mcp` に failed）。利用者に、指定つきで `claude` を起動し直すよう伝える（`/mcp` の Reconnect では直らない）。
 - `claude -p`・Agent SDK では channel が登録されないので messenger は使えない。送りたい内容は出力で返し、起動した側に送らせる。
 
 未読の知らせ（`kind="unread"`）が届いたら**その場で `check_messages` を呼んで本文を読み**、必要なら `send_message` で返し、元の作業に戻る。相手はこちらの返事を待っている前提で動いている。
@@ -84,7 +84,7 @@ send_message(to: "master-cap", message: "crawling: 取得処理まで完了。�
 | `send_message`（`delivery` 省略 / `pull`） | `kind="unread" count from_name from_id`（`protocol`）、本文 `未読 N 件。check_messages で読む` | その場で `check_messages` を呼んで本文を読む。呼ぶまで broker に未読のまま残る |
 | `send_message`（`delivery: "push"`） | `kind="message" message_id from_name from_id reply_to sent_at`（`protocol`）、本文そのもの | 読んで対応。返信は `send_message(to: reply_to)`。受信済み（broker 側は既読） |
 | `send_ping` | `kind="ping" from_name from_id`、本文は `subject`（無ければ `ping`） | 対応不要・返信不要。相手が動いている印。`check_messages` には出ない |
-| broker（`watch_peer` / `await_reply` で待っている相手が落ちた時） | `kind="peer_down" peer_name peer_id reason`、本文 `<name> が落ちた（待っていた返答は来ない）`。`reason` は `disconnected`（broker への接続が切れた、即時）/ `timeout`（heartbeat の途絶）/ `unregistered`（登録の解除） | 読む本文・返信は不要。相手は落ちたので、返答は来ない前提で次を判断する。`check_messages` でも同じ内容が読める |
+| broker（`watch_peer` / `await_reply` で待っている相手が落ちた時） | `kind="peer_down" peer_name peer_id reason`、本文 `<name> が落ちた（待っていた返答は来ない）`。`reason` は `disconnected`（broker への接続が切れた、即時）/ `timeout`（heartbeat の途絶）/ `unregistered`（登録の解除） | 読む本文・返信は不要。相手は落ちたので、返答は来ない前提で次を判断する。知らせは channel にだけ出て、`check_messages` には残らない |
 
 - 送り手の host・cwd・summary は属性に載らない。要る時は `list_peers` で取る。
 - 未読の知らせの N は未読の総数、差出人は最新の 1 件。

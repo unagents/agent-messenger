@@ -16,7 +16,7 @@
 | `get_protocol` | broker が持つ protocol の定義（`protocol.json` と `PROTOCOL.md`）を表示する。`version` 省略で最新 |
 | `get_broker` | 今繋いでいる broker（url・id・版・mesh）、その決まり方（`env` / `saved` / `discovery` / `fallback` / `set_broker`）、保存済みの broker、いま発見で見える broker を表示する |
 | `set_broker` | このセッションの接続先を `url` の broker に切り替える（名前・summary・protocol 宣言は引き継ぐ）。`url` 省略で固定を外して再解決。`persist: true` で次回以降も使う設定として保存する |
-| `watch_peer` | `to`（名前または id）からの返答を待っていると broker に登録する。相手が落ちる（broker への接続が切れる / heartbeat が途絶える / 登録を解除する）と、peer down の着信 `<channel … kind="peer_down" peer_name peer_id reason>` が届く（読む本文・返信は不要、`check_messages` でも読める）。相手から通常の message（ping を除く）が届く・`unwatch_peer`・自分が落ちる、のどれかで登録は消える。`/watch` を持たない古い broker では error を返す |
+| `watch_peer` | `to`（名前または id）からの返答を待っていると broker に登録する。相手が落ちる（broker への接続が切れる / heartbeat が途絶える / 登録を解除する）と、peer down の着信 `<channel … kind="peer_down" peer_name peer_id reason>` が届く（読む本文・返信は不要。知らせは channel にだけ出て、`check_messages` には残らない）。相手から通常の message（ping を除く）が届く・`unwatch_peer`・自分が落ちる、のどれかで登録は消える。`/watch` を持たない古い broker では error を返す |
 | `unwatch_peer` | `to` の待受の登録を外す（知らせは出ない） |
 
 ## CLI
