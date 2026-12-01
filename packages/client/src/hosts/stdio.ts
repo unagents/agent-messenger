@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { ChannelKind, StreamError, StreamState } from "@unagents/messenger-protocol";
-import { channelMeta } from "../channel-meta.js";
+import { channelMeta, cleanMetaText, peerDownReason } from "../channel-meta.js";
 import { CONFIRM_TOOL, UNCONFIRMED_CALL_LIMIT } from "../constants.js";
 import type { ClientConfig } from "../config.js";
 import type { InboundMessage, Notifier } from "../inbox.js";
@@ -32,7 +32,14 @@ export function confirmEvent(token: string): ChannelEvent {
 export function unreadEvent(latest: InboundMessage, count: number): ChannelEvent {
   return {
     content: `未読 ${count} 件。check_messages で読む`,
-    meta: channelMeta({ kind: "unread", count, from_name: latest.from_name, from_id: latest.from_id, protocol: latest.meta?.protocol, protocol_warning: latest.protocol_warning }),
+    meta: channelMeta({
+      kind: "unread",
+      count,
+      from_name: cleanMetaText(latest.from_name),
+      from_id: latest.from_id,
+      protocol: cleanMetaText(latest.meta?.protocol),
+      protocol_warning: cleanMetaText(latest.protocol_warning),
+    }),
   };
 }
 
@@ -42,32 +49,33 @@ export function messageEvent(e: InboundMessage): ChannelEvent {
     meta: channelMeta({
       kind: "message",
       message_id: e.id,
-      from_name: e.from_name,
+      from_name: cleanMetaText(e.from_name),
       from_id: e.from_id,
-      reply_to: e.from_name || e.from_id,
-      protocol: e.meta?.protocol,
-      protocol_warning: e.protocol_warning,
+      reply_to: cleanMetaText(e.from_name) || e.from_id,
+      protocol: cleanMetaText(e.meta?.protocol),
+      protocol_warning: cleanMetaText(e.protocol_warning),
       sent_at: e.sent_at,
     }),
   };
 }
 
 export function pingEvent(e: InboundMessage): ChannelEvent {
-  return { content: e.text || "ping", meta: channelMeta({ kind: "ping", from_name: e.from_name, from_id: e.from_id }) };
+  return { content: cleanMetaText(e.text) || "ping", meta: channelMeta({ kind: "ping", from_name: cleanMetaText(e.from_name), from_id: e.from_id }) };
 }
 
 export function peerDownEvent(e: InboundMessage): ChannelEvent {
-  const name = e.from_name || e.from_id;
-  let reason = "";
+  const peerName = cleanMetaText(e.from_name);
+  const name = peerName || e.from_id;
+  let reason = "unknown";
   try {
-    const v = JSON.parse(e.text) as { reason?: unknown };
-    if (typeof v.reason === "string") reason = v.reason;
+    const v = JSON.parse(e.text) as { reason?: unknown } | null;
+    reason = peerDownReason(v?.reason);
   } catch {
-    reason = e.text;
+    // body is not JSON: do not copy it into reason
   }
   return {
     content: `${name} が落ちた（待っていた返答は来ない）`,
-    meta: channelMeta({ kind: "peer_down", peer_name: e.from_name, peer_id: e.from_id, reason }),
+    meta: channelMeta({ kind: "peer_down", peer_name: peerName, peer_id: e.from_id, reason }),
   };
 }
 
