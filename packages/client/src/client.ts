@@ -33,6 +33,10 @@ export async function startClient(options: StartClientOptions = {}): Promise<voi
     onClose: () => {
       cleanup();
     },
+    onGiveUp: (reason) => {
+      log(reason);
+      cleanup(3);
+    },
   });
   const client = createMessengerClient({ env, log, config: cfg, autoStartBroker: true, notifier: host.notifier });
   await client.connect();
@@ -40,11 +44,11 @@ export async function startClient(options: StartClientOptions = {}): Promise<voi
   host.connect();
   log("MCP connected");
 
-  async function cleanup() {
+  async function cleanup(code = 0) {
     if (cleaningUp) return;
     cleaningUp = true;
     await client.close();
-    process.exit(0);
+    process.exit(code);
   }
   process.on("SIGINT", () => {
     cleanup();
