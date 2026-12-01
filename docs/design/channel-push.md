@@ -302,6 +302,7 @@ onStreamState(state: StreamState, error?: StreamError): void
 
 - 道具の名前 `CONFIRM_TOOL` = `confirm_channel`。引数 `ConfirmChannelArgs { token: string }`。返り値 `ConfirmChannelResult { ok: true, already: boolean }`（確認済みの後は `already: true`）。合わない token は error `CHANNEL_TOKEN_MISMATCH`。
 - 未確認の呼び出しの上限 `UNCONFIRMED_CALL_LIMIT` = 3（3 回目は error の後に終了）。
+- 【master-cap の決定】確認の前に溜める unread の知らせは 1 件だけ。新しい物が古い物を置き換える（client の実装の選択を認める）。
 
 **channel の出来事の meta（`CHANNEL_META_KEYS`）**: key は `CHANNEL_META_KEY_PATTERN`（`^[A-Za-z0-9_]+$`）だけ、値は string だけ、空の値は送らない（`channelMeta()` で組む）。
 
@@ -323,3 +324,20 @@ broker を先に上げる必要が在る（新 client は旧 broker では動か
 2. bantou の起動の側を揃える: 対話の session は `--dangerously-load-development-channels server:bantou-messenger` で起動し、全画面の警告に答える。`-p`・Agent SDK の session から messenger を外し、送る内容は出力で返して bantou-server が送る（0.1-3）。旧 client のままでも揃えられる。
 3. c・d・e を入れた新 client を公開する。2 が済んでいない session では client が終了する（4 章）ので、2 の後に上げる。
 4. 旧 client が居なくなった後、/poll-messages の削除を判断する（別の決定）。
+
+### 6.1 公開している API の破壊的な変更（3 の新 client）
+
+削除:
+
+- client: `postToSession`、型 `DeliveryMode`、`SESSION_SOCKET_ENV`・`SESSION_TOKEN_ENV`・`ENV.DELIVERY`、`ClientConfig` の `sessionSocket`・`sessionToken`・`delivery`・`pollIntervalMs`、`POLL_INTERVAL_MS`。
+- protocol の package: session の型。
+
+変化:
+
+- 受信に `/events` が必須。古い broker では library と nuxt も受信できず、`BROKER_TOO_OLD` になる。
+- `Notifier` の形: `push` が `"held"` も返す。`push` と `unread` が、後から結果を返す引数を任意で取る。
+- `BYE_REASONS` に `"removed"` が増えた。
+
+増えた export:
+
+- 新しい定数（`CONFIRM_TOOL` ほか）。
