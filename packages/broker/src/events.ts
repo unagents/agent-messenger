@@ -8,7 +8,12 @@ export interface EventHubOptions {
   version: string;
   /** Keepalive interval (default `KEEPALIVE_INTERVAL_MS`; tests shorten it). */
   keepaliveMs?: number;
+  /** Bytes a stream may hold unsent under back-pressure before it is closed (default `MAX_STREAM_BUFFER_BYTES`; tests shrink it). */
+  maxBufferBytes?: number;
 }
+
+/** A stream whose reader stalls is closed (counted as a disconnect) once this much waits unsent. */
+export const MAX_STREAM_BUFFER_BYTES = 1024 * 1024;
 
 interface Conn {
   res: ServerResponse;
@@ -23,9 +28,11 @@ export class EventHub {
   private readonly conns = new Map<string, Conn>();
   private handlers: BrokerHandlers | null = null;
   readonly keepaliveMs: number;
+  readonly maxBufferBytes: number;
 
   constructor(private readonly opts: EventHubOptions) {
     this.keepaliveMs = opts.keepaliveMs ?? KEEPALIVE_INTERVAL_MS;
+    this.maxBufferBytes = opts.maxBufferBytes ?? MAX_STREAM_BUFFER_BYTES;
   }
 
   /** Set after the handlers exist (they call `notify` through `onQueued`). */
@@ -51,6 +58,10 @@ export class EventHub {
     };
     conn.timer.unref();
     this.conns.set(id, conn);
+    res.on("error", (e) => {
+      log.warn(`events: stream of ${id} failed: ${e.message}`);
+      res.destroy();
+    });
     res.on("close", () => {
       clearInterval(conn.timer);
       if (this.conns.get(id) !== conn) return; // replaced or shut down: not a disconnect of the peer
@@ -82,6 +93,12 @@ export class EventHub {
     for (const [id, conn] of [...this.conns]) this.end(id, conn, "shutdown");
   }
 
+  /** The peer was dropped by the broker: `bye(removed)` on its stream, then close it (no disconnect follows). */
+  drop(id: string): void {
+    const conn = this.conns.get(id);
+    if (conn) this.end(id, conn, "removed");
+  }
+
   private end(id: string, conn: Conn, reason: ByeReason): void {
     this.conns.delete(id);
     clearInterval(conn.timer);
@@ -93,12 +110,16 @@ export class EventHub {
     }
   }
 
-  /** Write one line. A failed write counts as a disconnect (design 3.7). */
+  /** Write one line. A failed write, or more than `maxBufferBytes` held under back-pressure, counts as a disconnect (design 3.7). */
   private write(id: string, conn: Conn, ev: StreamEvent): boolean {
     const { res } = conn;
     if (res.writableEnded || res.destroyed) return false;
     try {
-      res.write(encodeEvent(ev));
+      if (!res.write(encodeEvent(ev)) && res.writableLength > this.maxBufferBytes) {
+        log.warn(`events: stream of ${id} holds ${res.writableLength} bytes unsent; closing`);
+        res.destroy();
+        return false;
+      }
       return true;
     } catch (e) {
       log.warn(`events: write to ${id} failed: ${(e as Error).message}`);

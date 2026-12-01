@@ -76,7 +76,14 @@ export interface KeepaliveEvent {
   type: "keepalive";
 }
 
-export const BYE_REASONS = ["replaced", "shutdown"] as const;
+/**
+ * Grace after a stream closed before the broker counts the peer offline and sends `peer_down(disconnected)`.
+ * A stream of the same peer opened again within it cancels the disconnect. 0 = at once.
+ */
+export const DISCONNECT_GRACE_MS = 0;
+
+/** `removed`: the peer was dropped by the broker (unregister, heartbeat timeout, or a re-registration of the same session). */
+export const BYE_REASONS = ["replaced", "shutdown", "removed"] as const;
 
 export type ByeReason = (typeof BYE_REASONS)[number];
 

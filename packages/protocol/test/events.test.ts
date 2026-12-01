@@ -51,7 +51,7 @@ describe("constants", () => {
   });
   it("enumerations", () => {
     expect(STREAM_EVENT_TYPES).toEqual(["hello", "message", "keepalive", "bye"]);
-    expect(BYE_REASONS).toEqual(["replaced", "shutdown"]);
+    expect(BYE_REASONS).toEqual(["replaced", "shutdown", "removed"]);
     expect(PEER_DOWN_REASONS).toEqual(["timeout", "unregistered", "disconnected"]);
     expect(STREAM_STATES).toEqual(["resolving", "connecting", "streaming", "backoff", "old_broker"]);
     expect(STREAM_ERROR_CODES).toContain("BROKER_TOO_OLD");

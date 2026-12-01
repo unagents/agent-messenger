@@ -4,7 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { request, type IncomingMessage } from "node:http";
 import { createEventDecoder, EVENTS_CONTENT_TYPE, PEER_DOWN_MODE, type PeerDownNotice, type StreamEvent } from "@unagents/messenger-protocol";
+import { EventEmitter } from "node:events";
 import { startBroker, VERSION, type BrokerHandle } from "../src/index.js";
+import { EventHub } from "../src/events.js";
+import { BrokerHandlers } from "../src/handlers.js";
+import { BrokerState } from "../src/state.js";
 
 const TOKEN = "events-token";
 const dirs: string[] = [];
@@ -17,7 +21,7 @@ afterEach(async () => {
   while (dirs.length) rmSync(dirs.pop()!, { recursive: true, force: true });
 });
 
-async function boot(opts: { keepaliveMs?: number } = {}) {
+async function boot(opts: { keepaliveMs?: number; disconnectGraceMs?: number; maxStreamBufferBytes?: number } = {}) {
   const d = mkdtempSync(join(tmpdir(), "messenger-events-"));
   dirs.push(d);
   const b = await startBroker({ port: 0, bind: "127.0.0.1", token: TOKEN, id: "ev-broker", stateFile: join(d, "broker.json"), discovery: false, ...opts });
@@ -230,5 +234,201 @@ describe("/events", () => {
     expect((await post("/poll-messages", { id: c })).messages.map((m: any) => m.text)).toEqual(["hi"]);
     expect(await post("/heartbeat", { id: c })).toEqual({ ok: true });
     expect((await post("/list-peers", { scope: "all" })).map((p: any) => p.id)).toContain(c);
+  });
+});
+
+describe("/events review fixes", () => {
+  const ids = async (post: (p: string, b: unknown) => Promise<any>) => (await post("/list-peers", { scope: "all" })).map((p: any) => p.id);
+  const downs = async (post: (p: string, b: unknown) => Promise<any>, w: string) =>
+    (await post("/poll-messages", { id: w })).messages.filter((m: any) => m.mode === PEER_DOWN_MODE).map((m: any) => JSON.parse(m.text).reason);
+
+  test("1: an old client's id opened+closed by someone else comes back with a heartbeat", async () => {
+    const { b, post, join } = await boot();
+    const c = await join("old", 1);
+    const s = (await open(b.port, c)).stream!;
+    await s.next((e) => e.type === "hello");
+    s.close();
+    await wait(100);
+    expect(await ids(post)).not.toContain(c);
+    expect(await post("/heartbeat", { id: c })).toEqual({ ok: true });
+    expect(await ids(post)).toContain(c);
+  });
+
+  test("2: name resolution skips offline; watch by offline id fails; send by offline id is queued and arrives", async () => {
+    const { b, post, join } = await boot();
+    const a = await join("alpha", 1);
+    const old = await join("dup", 2);
+    const s = (await open(b.port, old)).stream!;
+    await s.next((e) => e.type === "hello");
+    s.close();
+    await wait(100);
+    const fresh = await join("dup", 3);
+    expect(await post("/send-message", { from_id: a, to: "dup", text: "x" })).toMatchObject({ ok: true, to_id: fresh });
+    expect(await post("/watch", { id: a, target: "dup" })).toMatchObject({ ok: true, target_id: fresh });
+    expect((await post("/watch", { id: a, target: old })).error).toMatch(/not found/);
+    expect(await post("/send-message", { from_id: a, to: old, text: "queued" })).toMatchObject({ ok: true, to_id: old });
+    const back = (await open(b.port, old)).stream!;
+    await back.next((e) => e.type === "message");
+    expect((await post("/get-buffered-messages", { id: old })).messages.map((m: any) => m.text)).toEqual(["queued"]);
+  });
+
+  test("2: only offline peers of a name: not found", async () => {
+    const { b, post, join } = await boot();
+    const a = await join("alpha", 1);
+    const o = await join("gone", 2);
+    const s = (await open(b.port, o)).stream!;
+    await s.next((e) => e.type === "hello");
+    s.close();
+    await wait(100);
+    expect((await post("/send-message", { from_id: a, to: "gone", text: "x" })).error).toMatch(/not found/);
+  });
+
+  test("3: unregister and re-registration close the stream with bye(removed)", async () => {
+    const { b, post, join } = await boot();
+    const a = await join("alpha", 1);
+    const s = (await open(b.port, a)).stream!;
+    await s.next((e) => e.type === "hello");
+    await post("/unregister", { id: a });
+    expect(await s.next((e) => e.type === "bye")).toEqual({ type: "bye", reason: "removed" });
+    await s.closed;
+    const c = await join("beta", 2);
+    const s2 = (await open(b.port, c)).stream!;
+    await s2.next((e) => e.type === "hello");
+    await join("beta", 2); // same pid + hostname: replaces
+    expect(await s2.next((e) => e.type === "bye")).toEqual({ type: "bye", reason: "removed" });
+    await s2.closed;
+  });
+
+  test("3: timeout sweep closes the stream with bye(removed)", () => {
+    const d = mkdtempSync(join(tmpdir(), "messenger-events-"));
+    dirs.push(d);
+    const state = new BrokerState(join(d, "b.json"));
+    const dropped: string[] = [];
+    const h = new BrokerHandlers(state, { onPeerRemoved: (id) => dropped.push(id) });
+    const { id } = h.register({ pid: 1, hostname: "h", cwd: "/" } as any);
+    state.peers.get(id)!.last_seen = new Date(Date.now() - 120_000).toISOString();
+    h.cleanStalePeers();
+    expect(dropped).toEqual([id]);
+  });
+
+  test("4: a stalled reader is closed once the unsent bytes pass the limit", () => {
+    const res: any = new EventEmitter();
+    res.writableEnded = false;
+    res.destroyed = false;
+    res.writableLength = 0;
+    res.writeHead = () => res;
+    res.write = (s: string) => {
+      res.writableLength += s.length;
+      return false;
+    };
+    res.destroy = () => {
+      res.destroyed = true;
+      res.emit("close");
+    };
+    const closed: string[] = [];
+    const hub = new EventHub({ id: "x", version: "0", maxBufferBytes: 200 });
+    hub.attach({ undeliveredFor: () => [], streamClosed: (id: string) => closed.push(id), markDelivered: () => {} } as any);
+    hub.open("p1", res);
+    for (let i = 0; i < 10 && !res.destroyed; i++) hub.notify({ id: i, to_id: "p1", from_id: "f", from_name: "n", mode: "pull" } as any);
+    expect(res.destroyed).toBe(true);
+    expect(closed).toEqual(["p1"]);
+    expect(hub.size).toBe(0);
+  });
+
+  test("6: grace 0 = at once (default)", async () => {
+    const { b, post, join } = await boot({ disconnectGraceMs: 0 });
+    const a = await join("alpha", 1);
+    const w = await join("w", 2);
+    await post("/watch", { id: w, target: a });
+    const s = (await open(b.port, a)).stream!;
+    await s.next((e) => e.type === "hello");
+    s.close();
+    await wait(100);
+    expect(await downs(post, w)).toEqual(["disconnected"]);
+  });
+
+  test("6: grace > 0: reopen within it keeps the ledger; past it peer_down", async () => {
+    const { b, post, join } = await boot({ disconnectGraceMs: 300 });
+    const a = await join("alpha", 1);
+    const w = await join("w", 2);
+    await post("/watch", { id: w, target: a });
+    const s = (await open(b.port, a)).stream!;
+    await s.next((e) => e.type === "hello");
+    s.close();
+    await wait(50);
+    const s2 = (await open(b.port, a)).stream!;
+    await s2.next((e) => e.type === "hello");
+    await wait(400);
+    expect(await downs(post, w)).toEqual([]);
+    expect(await ids(post)).toContain(a);
+    s2.close();
+    await wait(100);
+    expect(await ids(post)).toContain(a);
+    await wait(350);
+    expect(await downs(post, w)).toEqual(["disconnected"]);
+    expect(await ids(post)).not.toContain(a);
+  });
+
+  for (const order of ["disconnect-sweep", "disconnect-unregister", "unregister-disconnect"] as const) {
+    test(`peer_down once: ${order}`, async () => {
+      const { b, post, join } = await boot();
+      const a = await join("alpha", 1);
+      const w = await join("w", 2);
+      await post("/watch", { id: w, target: a });
+      const s = (await open(b.port, a)).stream!;
+      await s.next((e) => e.type === "hello");
+      if (order === "unregister-disconnect") {
+        await post("/unregister", { id: a });
+        s.close();
+      } else {
+        s.close();
+        await wait(100);
+        await post("/unregister", { id: a }); // the sweep and unregister share removePeer
+      }
+      await wait(100);
+      expect((await downs(post, w)).length).toBe(1);
+    });
+  }
+
+  test("a message told right before the disconnect is fetched after reconnecting", async () => {
+    const { b, post, join } = await boot();
+    const a = await join("alpha", 1);
+    const c = await join("beta", 2);
+    const s = (await open(b.port, c)).stream!;
+    await s.next((e) => e.type === "hello");
+    await post("/send-message", { from_id: a, to: c, text: "late" });
+    s.close();
+    await wait(100);
+    const s2 = (await open(b.port, c)).stream!;
+    await s2.next((e) => e.type === "hello");
+    expect((await post("/get-buffered-messages", { id: c })).messages.map((m: any) => m.text)).toEqual(["late"]);
+  });
+
+  test("restart: restored peers get no disconnected; an old wait ends with timeout after 60 s", async () => {
+    const d = mkdtempSync(join(tmpdir(), "messenger-events-"));
+    dirs.push(d);
+    const file = join(d, "broker.json");
+    const start = () => startBroker({ port: 0, bind: "127.0.0.1", token: TOKEN, id: "ev-broker", stateFile: file, discovery: false });
+    let br = await start();
+    const post = async (path: string, body: unknown): Promise<any> =>
+      (await fetch(`http://127.0.0.1:${br.port}${path}`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` }, body: JSON.stringify(body) })).json();
+    const a = (await post("/register", { pid: 1, hostname: "h", cwd: "/", name: "alpha" })).id;
+    const w = (await post("/register", { pid: 2, hostname: "h", cwd: "/", name: "w" })).id;
+    await post("/watch", { id: w, target: a });
+    const s = (await open(br.port, a)).stream!;
+    await s.next((e) => e.type === "hello");
+    await br.close();
+    br = await start();
+    brokers.push(br);
+    expect(await downs(post, w)).toEqual([]);
+    await br.close();
+    brokers.pop();
+    const state = new BrokerState(file);
+    state.load();
+    const h = new BrokerHandlers(state);
+    expect(state.watches).toEqual([{ watcher_id: w, target_id: a }]);
+    state.peers.get(a)!.last_seen = new Date(Date.now() - 120_000).toISOString();
+    h.cleanStalePeers();
+    expect(h.pollMessages({ id: w }).messages.map((m) => JSON.parse(m.text).reason)).toEqual(["timeout"]);
   });
 });

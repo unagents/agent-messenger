@@ -41,19 +41,28 @@ export interface BrokerHandle {
  * SIGTERM handlers — callers own the lifecycle through `close()`
  * (`src/main.ts` does that for the standalone entry).
  */
-export async function startBroker(options: BrokerOptions & { keepaliveMs?: number } = {}): Promise<BrokerHandle> {
-  const { onSupersede, keepaliveMs, ...rest } = options;
+export async function startBroker(
+  options: BrokerOptions & { keepaliveMs?: number; disconnectGraceMs?: number; maxStreamBufferBytes?: number } = {}
+): Promise<BrokerHandle> {
+  const { onSupersede, keepaliveMs, disconnectGraceMs, maxStreamBufferBytes, ...rest } = options;
   const cfg = resolveConfig(rest);
 
   const state = new BrokerState(cfg.stateFile);
   state.load();
   let mesh: Mesh | null = null;
-  const events = new EventHub({ id: cfg.id, version: VERSION, ...(keepaliveMs ? { keepaliveMs } : {}) });
+  const events = new EventHub({
+    id: cfg.id,
+    version: VERSION,
+    ...(keepaliveMs ? { keepaliveMs } : {}),
+    ...(maxStreamBufferBytes !== undefined ? { maxBufferBytes: maxStreamBufferBytes } : {}),
+  });
   const handlers = new BrokerHandlers(state, {
     id: cfg.id,
     meshPeerTtlMs: cfg.meshPeerTtlMs,
     onRemoteMessage: () => mesh?.kick(),
     onQueued: (m) => events.notify(m),
+    onPeerRemoved: (id) => events.drop(id),
+    ...(disconnectGraceMs !== undefined ? { disconnectGraceMs } : {}),
   });
   events.attach(handlers);
   handlers.cleanStalePeers();

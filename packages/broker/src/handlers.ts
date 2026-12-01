@@ -51,7 +51,7 @@ import type {
   WatchRoute,
   WatchRouteMap,
 } from "@unagents/messenger-protocol";
-import { HEARTBEAT_TIMEOUT_MS, PEER_DOWN_MODE, PROTOCOL_MAX_STORED } from "@unagents/messenger-protocol";
+import { DISCONNECT_GRACE_MS, HEARTBEAT_TIMEOUT_MS, PEER_DOWN_MODE, PROTOCOL_MAX_STORED } from "@unagents/messenger-protocol";
 import { log } from "./log.js";
 import { checkDefinition, checkMeta, compareVersions, protocolHash, sanitizeDecls } from "./protocol.js";
 import type { BrokerState } from "./state.js";
@@ -74,6 +74,10 @@ export interface HandlerOptions {
   onRemoteMessage?: () => void;
   /** channel-push: called after a message was queued for a peer (send, relay, mesh, peer_down). */
   onQueued?: (m: Message) => void;
+  /** channel-push: called when a peer is dropped (unregister, timeout sweep, replaced by a re-registration), to close its stream. */
+  onPeerRemoved?: (id: string) => void;
+  /** channel-push: grace before a closed stream makes the peer offline (default `DISCONNECT_GRACE_MS`; tests pass their own). */
+  disconnectGraceMs?: number;
 }
 
 /** Route handlers over a `BrokerState`. Logic is transcribed 1:1 from `legacy/src/broker.js`; fallback relay and mesh methods are additions. */
@@ -86,6 +90,8 @@ export class BrokerHandlers {
   private readonly warnedProtocolConflicts = new Set<string>();
   /** channel-push: direct peers whose `/events` stream closed (memory only). Not alive until they open `/events` again. */
   private readonly offline = new Set<string>();
+  /** channel-push: streams closed within the disconnect grace (peer id -> timer). */
+  private readonly graceTimers = new Map<string, NodeJS.Timeout>();
 
   constructor(
     private readonly state: BrokerState,
@@ -210,6 +216,8 @@ export class BrokerHandlers {
     const gone = this.state.peers.get(id);
     this.state.peers.delete(id);
     this.offline.delete(id);
+    this.clearGrace(id);
+    if (gone && !gone.origin) this.opts.onPeerRemoved?.(id);
     // drop messages that can never be delivered
     this.state.messages = this.state.messages.filter((m) => !(m.to_id === id && m.delivered === 0));
     this.dropWatches(id, gone, reason);
@@ -253,11 +261,11 @@ export class BrokerHandlers {
     this.state.watches = this.state.watches.filter((w) => !(w.watcher_id === toId && w.target_id === fromId));
   }
 
-  /** Resolve a peer by id or unique name. */
+  /** Resolve a peer by id or unique name. An offline peer has no name (design channel-push.md 5.3); by id it is still found. */
   private resolvePeer(to: string): { peer: Peer; error?: undefined } | { peer?: undefined; error: string } {
     const byId = this.state.peers.get(to);
     if (byId) return { peer: byId };
-    const byName = [...this.state.peers.values()].filter((p) => p.name && p.name === to);
+    const byName = [...this.state.peers.values()].filter((p) => p.name && p.name === to && !this.offline.has(p.id));
     if (byName.length === 1) return { peer: byName[0]! };
     if (byName.length > 1) {
       return {
@@ -286,14 +294,38 @@ export class BrokerHandlers {
   streamOpened(id: string): boolean {
     const p = this.localPeer(id);
     if (!p) return false;
+    this.clearGrace(id); // reopened within the grace: no disconnect
     this.offline.delete(id);
     p.last_seen = new Date().toISOString();
     this.state.scheduleSave();
     return true;
   }
 
-  /** `/events` of `id` closed: the peer is offline at once and its watchers get `"peer_down"` (`"disconnected"`). */
+  private clearGrace(id: string): void {
+    const t = this.graceTimers.get(id);
+    if (t) {
+      clearTimeout(t);
+      this.graceTimers.delete(id);
+    }
+  }
+
+  /**
+   * `/events` of `id` closed (the one path of a disconnect). After the disconnect grace (`DISCONNECT_GRACE_MS`, 0 = at
+   * once) the peer is offline and its watchers get `"peer_down"` (`"disconnected"`), unless it opened `/events` again.
+   */
   streamClosed(id: string): void {
+    const grace = this.opts.disconnectGraceMs ?? DISCONNECT_GRACE_MS;
+    if (grace <= 0) return this.markOffline(id);
+    if (!this.localPeer(id) || this.graceTimers.has(id)) return;
+    const t = setTimeout(() => {
+      this.graceTimers.delete(id);
+      this.markOffline(id);
+    }, grace);
+    t.unref();
+    this.graceTimers.set(id, t);
+  }
+
+  private markOffline(id: string): void {
     const p = this.localPeer(id);
     if (!p || this.offline.has(id)) return;
     this.offline.add(id);
@@ -348,6 +380,8 @@ export class BrokerHandlers {
     const p = this.localPeer(body.id);
     if (!p) return { ok: false, error: "unknown peer (re-register)" };
     p.last_seen = new Date().toISOString();
+    // a heartbeat is a sign of life: back online (a 0.12 client never opens /events, so this is its only way back)
+    this.offline.delete(p.id);
     if (body.protocols !== undefined) this.mergeDecls(p, sanitizeDecls(body.protocols));
     this.state.scheduleSave(); // keep last_seen fresh on disk so peers survive a broker restart
     // declarations of this peer whose body the broker does not hold: the client re-sends them with /set-protocol
@@ -566,6 +600,8 @@ export class BrokerHandlers {
     const resolved = this.resolvePeer(body.target);
     if (resolved.error !== undefined) return { ok: false, error: resolved.error };
     const { peer } = resolved;
+    // an offline peer by id: a wait that no notice would ever end, so it is refused like an unknown peer
+    if (this.offline.has(peer.id)) return { ok: false, error: `Peer "${body.target}" not found (no id or name matches)` };
     // a peer cannot wait for itself: its own message would count as the reply, and its leaving has no one to tell
     if (peer.id === body.id) return { ok: false, error: "cannot watch yourself" };
     if (!this.state.watches.some((w) => w.watcher_id === body.id && w.target_id === peer.id)) {
