@@ -366,7 +366,15 @@ export class AgentMessenger {
   setName: MessengerClient["setName"] = (...a) => this.#c.setName(...a);
   setSummary: MessengerClient["setSummary"] = (...a) => this.#c.setSummary(...a);
   checkMessages: MessengerClient["checkMessages"] = (...a) => this.#c.checkMessages(...a);
-  onMessage: MessengerClient["onMessage"] = (...a) => this.#c.onMessage(...a);
+  /** = a handler on message・push・ping・peer_down that does not call next() (design 5.16), in the same stack as on() */
+  onMessage: MessengerClient["onMessage"] = (h) => {
+    const w: MessageEventHandler = (e) => h(e);
+    const names: MessageEventName[] = ["message", "push", "ping", "peer_down"];
+    const offs = names.map((n) => this.on(n, w));
+    return () => {
+      for (const off of offs) off();
+    };
+  };
   streamState: MessengerClient["streamState"] = (...a) => this.#c.streamState(...a);
   streamError: MessengerClient["streamError"] = (...a) => this.#c.streamError(...a);
 }

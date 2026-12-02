@@ -162,3 +162,18 @@ describe("on(message events) without attach (design 5.16)", () => {
     expect(written).toEqual([2]);
   });
 });
+
+describe("the copy onMessage(h) is in the same stack as on() (design 5.16)", () => {
+  it("h takes the message (acknowledged, not returned again by check_messages) even with an on() that keeps", async () => {
+    const { m, acked } = await setup();
+    const got: number[] = [];
+    m.on("message", (_e, next) => next());
+    m.onMessage((e) => {
+      got.push(e.id);
+    });
+    await m.connect();
+    await until(() => [1, 2, 3, 4].every((id) => acked.includes(id)));
+    expect(got.sort()).toEqual([1, 2, 3, 4]);
+    expect((await m.check_messages()).messages).toEqual([]);
+  });
+});
