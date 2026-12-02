@@ -6,6 +6,7 @@ import { DEFAULT_HTTP_PORT, DISCOVERY_BROADCAST_ADDR, FEATURE_EVENTS, DISCOVERY_
 import type { BrokerClient } from "./broker.js";
 import type { ClientConfig } from "./config.js";
 import { isLocalHost } from "./config.js";
+import { CodedError } from "./peer.js";
 import { brokerError } from "./protocol-error.js";
 import { readSavedBroker } from "./saved-broker.js";
 
@@ -44,7 +45,9 @@ const warnedLegacyConfig = new Set<string>();
  *
  *   0. pin      `set_broker(url)` for this session (`pin`)
  *   1. env      AGENT_MESSENGER_HOST (+PORT)
- *   2. saved    `client.json` broker, then (legacy) `config.json` `brokers` / `options.brokers`; first reachable
+ *   2. saved    `client.json` broker, then (legacy) `config.json` `brokers` / `options.brokers`; first reachable.
+ *               A non-empty `options.brokers` names the broker: when none of them answers, BROKER_UNREACHABLE
+ *               (no discovery, no local; design 形122 (2))
  *   3. discover UDP probe: a real broker beats a fallback, a mesh broker beats a non-mesh one; an old broker
  *               (no `events` in `/health` features) is skipped unless every one found is old
  *   4. local    127.0.0.1:PORT (caller may auto-launch)
@@ -100,6 +103,13 @@ export async function resolveBroker(
       return done({ url: c.url, host, source: c.source, kind: "saved", isLocal: isLocalHost(host) });
     }
     log(`${c.source.startsWith("saved") ? "saved" : "config"} broker not reachable: ${c.url}`);
+  }
+  // options.brokers names the broker (like env and set_broker): never go on to another one (design 形122 (2), 7 章)
+  if (brokers !== undefined && brokers.length > 0) {
+    throw new CodedError(
+      `BROKER_UNREACHABLE: none of the named brokers (options.brokers) is reachable: ${candidates.map((c) => c.url).join(", ")}`,
+      "BROKER_UNREACHABLE"
+    );
   }
 
   // 3. discovery
