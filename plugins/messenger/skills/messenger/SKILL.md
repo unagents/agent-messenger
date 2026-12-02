@@ -110,7 +110,7 @@ send_message(to: "master-cap", message: "crawling: 取得処理まで完了。�
 |---|---|
 | `Peer "<name>" not found` | 相手が `set_name` していない、または落ちている。`list_peers` で確認 |
 | `Name "<name>" is ambiguous` | 同名が複数。id で送る |
-| `Not registered with broker yet` | MCP 起動直後。数秒待って再実行 |
+| `NOT_CONNECTED: not registered with the broker yet` | MCP 起動直後。数秒待って再実行 |
 | `Remote broker … not reachable` | broker が落ちている、または接続先が違う。`get_broker` で接続先を確認し、`set_broker` で切り替える |
 | 相手が一覧に出ない | 別の broker に居る。`get_broker` で発見に応じる broker を見て、`set_broker` で合わせる |
 | `CHANNEL_UNCONFIRMED` | `kind="confirm"` が届いていれば `confirm_channel(token)` を呼んでやり直す。届いていなければ指定なしの起動。利用者に指定つきで起動し直してもらう |

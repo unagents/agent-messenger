@@ -5,7 +5,7 @@ import type { MessageMeta, PeerScope, StreamError, StreamHandlers, StreamState, 
 import { createBrokerClient } from "./broker.js";
 import type { BrokerInfo } from "./broker-info.js";
 import type { BrokerClient } from "./broker.js";
-import { DEFAULT_HTTP_PORT, FALLBACK_ENV, KEEPALIVE_TIMEOUT_MS, PUSH_BODY_TOO_LONG, pushBodyError, RESOLVE_RETRY_MS } from "./constants.js";
+import { DEFAULT_HTTP_PORT, FALLBACK_ENV, KEEPALIVE_TIMEOUT_MS, NOT_CONNECTED, PUSH_BODY_TOO_LONG, pushBodyError, RESOLVE_RETRY_MS } from "./constants.js";
 import { isLocalHost, loadConfig } from "./config.js";
 import type { ClientConfig, Env } from "./config.js";
 import { createEventStream } from "./event-stream.js";
@@ -44,7 +44,7 @@ export const PROTOCOL_LOAD_FAILED = "PROTOCOL_LOAD_FAILED";
 /** connect() after close() (design 形95) */
 export const CLOSED = "CLOSED";
 /** A send / read method of AgentMessenger called before connect (design 5.2, 5.10). */
-export const NOT_CONNECTED = "NOT_CONNECTED";
+export { NOT_CONNECTED };
 
 /**
  * Library API: connect one peer to the broker (resolution, heartbeat, re-resolution) and

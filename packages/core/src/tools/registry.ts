@@ -1,5 +1,5 @@
-import { NOT_CONNECTED } from "../messenger.js";
 import { createProtocolState } from "../protocols.js";
+import { NOT_CONNECTED } from "../constants.js";
 import { VERSION } from "../version.js";
 import { TOOL_DEFS } from "./defs.js";
 import { validateArgs } from "./validate.js";
