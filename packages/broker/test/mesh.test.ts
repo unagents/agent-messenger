@@ -1,10 +1,11 @@
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { request } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Message, Peer } from "@unagents/messenger-protocol";
+import { NAME_PENDING_RETRY_MS } from "@unagents/messenger-protocol";
 import { startBroker, type BrokerHandle } from "../src/index.js";
 
 const TOKEN = "mesh-token";
@@ -117,6 +118,7 @@ async function node(id: string, port: number, members: string[], opts: { mesh?: 
         mesh: opts.mesh ?? true,
         meshIntervalMs: INTERVAL,
         meshBrokers: members,
+        cleanIntervalMs: INTERVAL, // the stale-peer sweep runs within the test (形88 scene 2-ii)
       });
       brokers.push(n.handle);
     },
@@ -371,5 +373,76 @@ describe("mesh: discovery (announce) instead of a member list", () => {
     expect((await a.post("/list-peers", { scope: "all" })).json.map((p: Peer) => p.name).sort()).toEqual(["alice", "bob"]);
     const health = await fetch(`http://127.0.0.1:${pa}/health`).then((r) => r.json() as Promise<any>);
     expect(health).toMatchObject({ status: "ok", mesh: true });
+  });
+});
+
+describe("mesh: a name takeover crosses brokers (design 形88)", () => {
+  afterEach(() => vi.useRealTimers());
+
+  const peerDowns = async (n: Node, id: string) =>
+    ((await n.post("/poll-messages", { id })).json.messages as Message[]).filter((m) => m.mode === "peer_down");
+
+  test("R2 scene 1: /set-name takeover on A moves the id on B (no peer_down, the watch follows)", async () => {
+    const [a, b] = (await meshNodes(["broker-a", "broker-b"])) as [Node, Node];
+    const h = await a.join("boss", 101);
+    const p = await a.join("p", 102);
+    const w = await b.join("w", 201);
+    await until(async () => (await b.peers(w)).length === 2, "h and p visible on B");
+    expect((await b.post("/watch", { id: w, target: p })).json).toMatchObject({ ok: true, target_id: p });
+
+    vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
+    expect((await a.post("/set-name", { id: p, name: "boss" })).json).toMatchObject({ code: "NAME_PENDING" });
+    vi.setSystemTime(Date.now() + NAME_PENDING_RETRY_MS + 1);
+    expect((await a.post("/set-name", { id: p, name: "boss" })).json).toEqual({ ok: true, id: h });
+
+    await until(async () => {
+      const l = await b.peers(w);
+      return l.length === 1 && l[0]!.id === h && l[0]!.pid === 102;
+    }, "B holds h as p's process and no longer p");
+    await new Promise((r) => setTimeout(r, INTERVAL * 4));
+    expect(await peerDowns(b, w)).toEqual([]);
+    // the watch moved to h: h leaving gives w one peer_down for h
+    await a.post("/unregister", { id: h });
+    const downs = await until(async () => {
+      const d = await peerDowns(b, w);
+      return d.length ? d : false;
+    }, "peer_down for h on B");
+    expect(downs).toHaveLength(1);
+    expect(JSON.parse(downs[0]!.text)).toMatchObject({ target_id: h });
+  });
+
+  test("R2 scene 2-ii: a takeover on B while A was down wins over A's own registration after A restarts", async () => {
+    const [a, b] = (await meshNodes(["broker-a", "broker-b"])) as [Node, Node];
+    const q = await a.join("boss", 101);
+    const v = await a.join("v", 102);
+    await until(async () => (await b.peers()).length === 2, "q and v visible on B");
+    expect((await a.post("/watch", { id: v, target: q })).json).toMatchObject({ ok: true });
+    await a.stop();
+
+    vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
+    const reg = { pid: 301, hostname: "broker-b", cwd: "/work/b", name: "boss" };
+    expect((await b.post("/register", reg)).json).toMatchObject({ code: "NAME_PENDING" });
+    vi.setSystemTime(Date.now() + NAME_PENDING_RETRY_MS + 1);
+    expect((await b.post("/register", reg)).json).toEqual({ id: q });
+
+    await a.start();
+    await until(async () => {
+      const l = await a.peers(v);
+      return l.length === 1 && l[0]!.pid === 301 && l;
+    }, "A holds q as B's process");
+    // sweep on A: q is B's copy now, not A's stale registration
+    await a.post("/heartbeat", { id: v }); // v stays alive through the jump; only q's old registration could time out
+    vi.setSystemTime(Date.now() + 45_000);
+    await b.post("/heartbeat", { id: q });
+    await a.post("/heartbeat", { id: v });
+    await new Promise((r) => setTimeout(r, INTERVAL * 4));
+    expect(await peerDowns(a, v)).toEqual([]);
+    // a message sent through A reaches the new process on B
+    expect((await a.post("/send-message", { to: q, from_id: v, from_name: "v", text: "via A" })).json).toMatchObject({ ok: true });
+    const got = await until(async () => {
+      const r = await b.post("/poll-messages", { id: q });
+      return r.json.messages.length ? (r.json.messages as Message[]) : false;
+    }, "q on B receives");
+    expect(got.map((m) => m.text)).toEqual(["via A"]);
   });
 });

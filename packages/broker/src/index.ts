@@ -41,8 +41,9 @@ export interface BrokerHandle {
  * SIGTERM handlers — callers own the lifecycle through `close()`
  * (`src/main.ts` does that for the standalone entry).
  */
-export async function startBroker(options: BrokerOptions & { keepaliveMs?: number } = {}): Promise<BrokerHandle> {
-  const { onSupersede, keepaliveMs, ...rest } = options;
+export async function startBroker(options: BrokerOptions & { keepaliveMs?: number; cleanIntervalMs?: number } = {}): Promise<BrokerHandle> {
+  // cleanIntervalMs: the stale-peer sweep's interval, for tests (default CLEAN_INTERVAL_MS)
+  const { onSupersede, keepaliveMs, cleanIntervalMs, ...rest } = options;
   const cfg = resolveConfig(rest);
 
   const state = new BrokerState(cfg.stateFile);
@@ -58,7 +59,7 @@ export async function startBroker(options: BrokerOptions & { keepaliveMs?: numbe
   });
   events.attach(handlers);
   handlers.cleanStalePeers();
-  const cleaner = setInterval(() => handlers.cleanStalePeers(), CLEAN_INTERVAL_MS);
+  const cleaner = setInterval(() => handlers.cleanStalePeers(), cleanIntervalMs ?? CLEAN_INTERVAL_MS);
   cleaner.unref();
 
   let port = cfg.port;

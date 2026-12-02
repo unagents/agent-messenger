@@ -14,6 +14,7 @@ import type {
   ListPeersResponse,
   Message,
   MessageMeta,
+  MeshMove,
   MeshSyncRequest,
   MeshSyncResponse,
   Peer,
@@ -65,6 +66,8 @@ export const DEFAULT_MESH_PEER_TTL_MS = 300_000;
 
 /** Upper bound of the duplicate-guard memory for forwarded mesh messages. */
 const MESH_KEY_MEMORY = 2000;
+/** Design 形88: how long a takeover's `moved` entry is sent in the mesh sync (several sync rounds, a short outage). */
+const MESH_MOVED_KEEP_MS = 10 * 60 * 1000;
 
 export interface HandlerOptions {
   /** This broker's id (mesh: `origin` of the peers it hands out). */
@@ -89,6 +92,10 @@ export class BrokerHandlers {
   private readonly warnedProtocolConflicts = new Set<string>();
   /** Disconnect flags (design channel-push.md 5.3): peer id → ms its `/events` stream closed. Memory only. */
   private readonly disconnected = new Map<string, number>();
+  /** Design 形88: name takeovers on this broker that dropped an id (sent in the mesh sync for MESH_MOVED_KEEP_MS). */
+  private moves: MeshMove[] = [];
+  /** Design 形88: when a takeover gave a direct peer its current process (id -> ISO time). */
+  private readonly takenAt = new Map<string, string>();
   /** Name marks (design 00 chapter 7): name → the waiting request and the holder. Memory only. */
   private readonly nameMarks = new Map<string, { at: number; requester: string; holderId: string; dropped: boolean }>();
 
@@ -447,6 +454,7 @@ export class BrokerHandlers {
         last_seen: now,
       });
       this.disconnected.delete(prev.id);
+      this.takenAt.set(prev.id, now); // 形88
       // the id stays, its process changes: the previous process's /events gets bye(replaced) (design 形80), so
       // pushes for the new process do not reach it before the new process connects its own stream
       this.opts.onPeerRemoved?.(prev.id);
@@ -529,6 +537,10 @@ export class BrokerHandlers {
       this.opts.onPeerRemoved?.(prev.id);
       this.resetUnacked(prev.id); // design 形81
       this.movePeer(p.id, prev.id);
+      // 形88: other brokers move their copy of p.id to prev.id, and take prev.id as replaced by this process
+      const at = new Date().toISOString();
+      this.takenAt.set(prev.id, at);
+      this.moves.push({ from: p.id, to: prev.id, at });
       this.deliverPending(prev);
       this.gcProtocols();
       this.state.scheduleSave();
@@ -846,6 +858,18 @@ export class BrokerHandlers {
     return [...this.state.peers.values()].filter((p) => !p.origin && this.isAlive(p, cutoff));
   }
 
+  /** Design 形88: recent takeovers for the mesh sync (`moved` kept MESH_MOVED_KEEP_MS; `taken_at` of direct peers). */
+  meshTakeovers(): { moved?: MeshMove[]; taken_at?: Record<string, string> } {
+    const keepFrom = Date.now() - MESH_MOVED_KEEP_MS;
+    this.moves = this.moves.filter((m) => Date.parse(m.at) >= keepFrom);
+    const taken_at: Record<string, string> = {};
+    for (const [id, at] of this.takenAt) {
+      if (this.localPeer(id)) taken_at[id] = at;
+      else this.takenAt.delete(id);
+    }
+    return { ...(this.moves.length ? { moved: [...this.moves] } : {}), ...(Object.keys(taken_at).length ? { taken_at } : {}) };
+  }
+
   /** Undelivered messages addressed to peers replicated from `origin` (to be forwarded there). */
   meshOutbox(origin: string): Message[] {
     return this.state.messages.filter((m) => {
@@ -863,15 +887,33 @@ export class BrokerHandlers {
   }
 
   /** Replace everything held for `origin` by `peers` and note that `origin` is alive. */
-  meshApplyPeers(origin: string, peers: Peer[]): void {
+  meshApplyPeers(origin: string, peers: Peer[], moved?: MeshMove[], takenAt?: Record<string, string>): void {
     const now = new Date().toISOString();
     this.state.originSeen.set(origin, Date.now());
     // a replica's sign of life is its origin's sync (design 00 chapter 7)
     for (const p of peers) this.dropNameMarks(p.id);
+    // 形88: an id the origin dropped by a name takeover moves (no peer_down; watches and unsent messages follow)
+    const listed = new Set(peers.map((p) => p.id));
+    for (const m of Array.isArray(moved) ? moved : []) {
+      if (!m || typeof m.from !== "string" || typeof m.to !== "string" || !listed.has(m.to)) continue;
+      if (this.state.peers.get(m.from)?.origin !== origin) continue;
+      this.movePeer(m.from, m.to);
+    }
     const incoming = new Set<string>();
     for (const p of peers) {
       const local = this.state.peers.get(p.id);
-      if (local && !local.origin) continue; // id clash with a direct peer (e.g. a replica whose name was taken over here, keeping its id): ours wins
+      const theirs = takenAt && typeof takenAt[p.id] === "string" ? Date.parse(takenAt[p.id]!) : NaN;
+      if (local && !local.origin && theirs > Date.parse(this.takenAt.get(p.id) ?? local.registered_at)) {
+        // 形88: the origin's takeover is newer than our direct registration: ours becomes its copy (no peer_down);
+        // messages queued for it go to the origin (meshOutbox), the old process's stream is closed
+        this.takenAt.delete(p.id);
+        this.disconnected.delete(p.id);
+        this.opts.onPeerRemoved?.(p.id);
+        for (const m of this.state.messages) if (m.to_id === p.id && m.acknowledged === 0) m.delivered = 0;
+        if (this.state.watches.length) this.state.watches = this.state.watches.filter((w) => w.watcher_id !== p.id);
+        this.state.peers.delete(p.id);
+      }
+      if (local && !local.origin && this.state.peers.has(p.id)) continue; // id clash with a direct peer (e.g. a replica whose name was taken over here, keeping its id): ours wins
       // the same session registered here after failing over: drop the stale copy
       const moved = [...this.state.peers.values()].some((q) => !q.origin && q.pid === p.pid && q.hostname === p.hostname);
       if (moved) continue;
@@ -972,11 +1014,11 @@ export class BrokerHandlers {
     if (!body.from) throw new Error("mesh sync: missing from");
     // listed itself in the member list: answer with our id so the sender sees it is talking to itself
     if (body.from === this.opts.id) return { id: body.from, peers: [], accepted: [] };
-    this.meshApplyPeers(body.from, body.peers ?? []);
+    this.meshApplyPeers(body.from, body.peers ?? [], body.moved, body.taken_at);
     this.meshApplyProtocols(body.from, body.protocols ?? []);
     const accepted = this.meshAccept(body.from, body.messages ?? []);
     const protocols = this.meshLocalProtocols();
-    return { id: this.opts.id ?? "", peers: this.meshLocalPeers(), accepted, ...(protocols.length ? { protocols } : {}) };
+    return { id: this.opts.id ?? "", peers: this.meshLocalPeers(), accepted, ...(protocols.length ? { protocols } : {}), ...this.meshTakeovers() };
   }
 
   /** Route table in `BROKER_POST_ROUTES` order. */

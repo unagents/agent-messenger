@@ -500,6 +500,17 @@ export interface MeshSyncRequest {
   messages: Message[];
   /** Definitions declared by the sender's direct peers. Absent from 0.9.x brokers. */
   protocols?: StoredProtocol[];
+  /** Design 形88: ids a name takeover on the sender dropped, and where they moved. Absent from older brokers. */
+  moved?: MeshMove[];
+  /** Design 形88: when a name takeover gave a peer in `peers` its current process (id -> ISO time). Absent from older brokers. */
+  taken_at?: Record<string, string>;
+}
+
+/** Design 形88: on the broker that sends it, the process registered as `from` took over `to` at `at` (ISO). */
+export interface MeshMove {
+  from: string;
+  to: string;
+  at: string;
 }
 
 export interface MeshSyncResponse {
@@ -511,4 +522,8 @@ export interface MeshSyncResponse {
   accepted: number[];
   /** Definitions declared by the receiver's direct peers. Absent from 0.9.x brokers. */
   protocols?: StoredProtocol[];
+  /** Design 形88: as in `MeshSyncRequest`, for the receiver's takeovers. */
+  moved?: MeshMove[];
+  /** Design 形88: as in `MeshSyncRequest`, for the receiver's direct peers. */
+  taken_at?: Record<string, string>;
 }
