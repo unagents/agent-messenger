@@ -300,6 +300,8 @@ describe("name uniqueness, broker side (design 00 chapter 7)", () => {
     const r1 = h.register({ pid: 3, hostname: "h", cwd: "/c", name: "x" }) as any;
     expect(r1.code).toBe(NAME_PENDING);
     expect(r1.retry_after_ms).toBeGreaterThan(0);
+    // it waits out the mark's life (twice retry_after_ms from the mark), not 1 ms over and over
+    expect(r1.retry_after_ms).toBe(NAME_PENDING_RETRY_MS - 1);
     vi.advanceTimersByTime(NAME_PENDING_RETRY_MS);
     // the first request never retried: past twice the wait its mark is gone, the next request gets a fresh full wait
     const r2 = h.register({ pid: 3, hostname: "h", cwd: "/c", name: "x" }) as any;

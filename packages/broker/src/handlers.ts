@@ -407,8 +407,8 @@ export class BrokerHandlers {
       this.nameMarks.delete(name);
       return null;
     }
-    // another request already waits on this name: it keeps the mark until it is dropped
-    if (mark && !mark.dropped && mark.holderId === holder.id) return { conflict: this.pending(name, Math.max(1, mark.at + NAME_PENDING_RETRY_MS - now)) };
+    // another request already waits on this name: it keeps the mark until it is dropped; this one waits out the mark's life (形86)
+    if (mark && !mark.dropped && mark.holderId === holder.id) return { conflict: this.pending(name, Math.max(1, mark.at + 2 * NAME_PENDING_RETRY_MS - now)) };
     this.nameMarks.set(name, { at: now, requester, holderId: holder.id, dropped: false });
     return { conflict: this.pending(name, NAME_PENDING_RETRY_MS) };
   }
