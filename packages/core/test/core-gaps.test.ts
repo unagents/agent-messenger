@@ -202,7 +202,7 @@ describe("6.5 start failure codes (form 110 (1))", () => {
     const b = fakeBroker("http://127.0.0.1:1", log);
     b.health = async () => null; // never comes up
     const config = { ...loadConfig(cfgEnv), stateDir: join(dir, "state"), clientFile: join(dir, "client.json"), brokerCmd: "true" };
-    const c = createMessengerClient({ env: cfgEnv, log: noLog, config, brokerClient: b as never, autoStartBroker: true });
+    const c = createMessengerClient({ env: cfgEnv, log: noLog, config, brokerClient: b as never, autoStartBroker: true, startEnvLocalBroker: true });
     const p = c.connect().catch((e) => e);
     await vi.advanceTimersByTimeAsync(10_000);
     const err = await p;

@@ -193,6 +193,21 @@ describe("connect() with a named broker that does not answer (7 章: library →
     await m.close();
   }, 10000);
 
+  it("AGENT_MESSENGER_HOST=127.0.0.1 unreachable with autoStartBroker: true: no local broker started (形123 (5))", async () => {
+    const log: LogEntry[] = [];
+    const { env, config } = await setupEnv(42192, { AGENT_MESSENGER_HOST: "127.0.0.1", AGENT_MESSENGER_PORT: "42191" });
+    const { b, current } = brokerFor("http://127.0.0.1:1", log, [42192]);
+    const marker = join(dir, "started-5");
+    const logs: string[] = [];
+    const m = new AgentMessenger({ env, config: { ...config, brokerCmd: `touch ${marker}` }, autoStartBroker: true, log: (l) => logs.push(l), brokerClient: b as never });
+    await expect(m.connect()).rejects.toMatchObject({ code: BROKER_UNREACHABLE });
+    expect(current()).toBe("http://127.0.0.1:42191");
+    expect(logs.some((l) => l.includes("Starting local broker"))).toBe(false);
+    expect(existsSync(marker)).toBe(false);
+    expect(b.routes()).toEqual([]);
+    await m.close();
+  }, 10000);
+
   it("the second of options.brokers answers: connect goes there", async () => {
     const log: LogEntry[] = [];
     const srv = await eventsServer(log);

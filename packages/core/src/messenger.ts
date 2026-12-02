@@ -75,6 +75,12 @@ export interface MessengerClientOptions {
   brokers?: string[];
   /** Spawn a local broker when none is running (default false; startClient passes true). */
   autoStartBroker?: boolean;
+  /**
+   * Stdio host only (with autoStartBroker): a local broker named by `AGENT_MESSENGER_HOST` that does not answer is
+   * started as before (design UC5). Without it the named broker is never started: BROKER_UNREACHABLE (形123 (5)).
+   * Library users do not pass this.
+   */
+  startEnvLocalBroker?: boolean;
   /** Stdio host only. Library users do not pass this. */
   notifier?: Notifier;
   /** Test seam: replaces the HTTP broker client (unit tests run the client against in-memory brokers). Not part of the public API. */
@@ -211,7 +217,7 @@ async function ensureBroker(
   if (!autoStart) {
     throw new CodedError(`Local broker at ${broker.getUrl()} is not reachable (autoStartBroker is off)`, BROKER_UNREACHABLE);
   }
-  // a local broker named by set_broker before connect is never started, like options.brokers (design 形123 (5)(9))
+  // a local broker named by AGENT_MESSENGER_HOST or set_broker before connect is never started, like options.brokers (design 形123 (5)(9))
   if (named) {
     throw new CodedError(`Named broker at ${broker.getUrl()} is not reachable (a named broker is not started locally)`, BROKER_UNREACHABLE);
   }
@@ -246,6 +252,8 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
   const log: Logger = options.log ?? ((msg: string) => console.error(`[agent-messenger] ${msg}`));
   const cfg: ClientConfig = options.config ?? loadConfig(env);
   const autoStart = options.autoStartBroker === true;
+  /** a broker named by AGENT_MESSENGER_HOST is named like options.brokers, except for the stdio host (UC5) */
+  const envNamed = options.startEnvLocalBroker !== true;
   const notifier = options.notifier;
   const broker = options.brokerClient ?? createBrokerClient(cfg.token);
   const peer = createPeerState({ name: options.name ?? cfg.name, summary: options.summary, instanceId: options.instanceId });
@@ -393,7 +401,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       current = r;
       // close() stops it too, also after the start is over (the start's signal no longer follows close() then)
       const stop = sig === null ? closeAbort.signal : AbortSignal.any([sig, closeAbort.signal]);
-      await ensureBroker(cfg, env, broker, r, log, autoStart, stop, r.kind === "set_broker" && pinNamed);
+      await ensureBroker(cfg, env, broker, r, log, autoStart, stop, (r.kind === "set_broker" && pinNamed) || (r.kind === "env" && envNamed));
       if (closed) return; // close() won the race: never re-register after it
       if (stale()) return;
       // register into a copy: the id is taken over only while this resolution is still current (形108 (2))
@@ -679,7 +687,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     const g = ++resolveGen;
     const resolved = await abortable(resolveBroker(cfg, broker, log, options.brokers, pin, () => g === resolveGen && !sig.aborted), sig);
     current = resolved;
-    await abortable(ensureBroker(cfg, env, broker, resolved, log, autoStart, sig, resolved.kind === "set_broker" && pinNamed), sig);
+    await abortable(ensureBroker(cfg, env, broker, resolved, log, autoStart, sig, (resolved.kind === "set_broker" && pinNamed) || (resolved.kind === "env" && envNamed)), sig);
     if (options.startup?.checkFeatures) {
       const h = await abortable(broker.health(), sig);
       if (!h) throw new CodedError(`Broker at ${broker.getUrl()} is not reachable`, BROKER_UNREACHABLE);

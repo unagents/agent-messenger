@@ -262,6 +262,7 @@ describe("形98: a stopped connect leaves no late work behind", () => {
       log: noLog,
       brokerClient: b as never,
       autoStartBroker: true,
+      startEnvLocalBroker: true, // the stdio host's start path: without the abort check it would start the broker
       config: { ...loadConfig(cfgEnv), stateDir: dir, brokerCmd: `touch ${marker}` },
     });
     const ac = new AbortController();

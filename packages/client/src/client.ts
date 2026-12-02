@@ -41,6 +41,8 @@ export async function startClient(options: StartClientOptions = {}): Promise<voi
     log,
     config: cfg,
     autoStartBroker: true,
+    // AGENT_MESSENGER_HOST=127.0.0.1 not answering: start the local broker as before (design UC5)
+    startEnvLocalBroker: true,
     notifier: host.notifier,
     // receiver state → the gate: tools answer BROKER_TOO_OLD while the broker has no /events (design 5.3)
     streamHandlers: { onStreamState: (state, error) => host.gate.onStreamState(state, error) },
