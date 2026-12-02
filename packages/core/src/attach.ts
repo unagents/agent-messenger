@@ -2,7 +2,7 @@
 // (the official SDK's Server, or a server of our own with the same 4 members). No SDK import (form 1).
 import { CHANNEL_METHOD, createChannelGate, type ChannelGate } from "./channel.js";
 import { CodedError } from "./peer.js";
-import type { Notifier } from "./inbox.js";
+import type { InboundMessage } from "./inbox.js";
 import type { Logger } from "./resolve.js";
 import type { ToolSet } from "./tools/toolset.js";
 import type { StreamError, StreamState } from "@unagents/messenger-protocol";
@@ -28,11 +28,22 @@ export interface AttachOptions {
   onGiveUp?(reason: string): void;
 }
 
+type MessageEventName = "message" | "push" | "ping" | "peer_down";
+type DefaultAction = (event: InboundMessage) => "keep" | "ack" | Promise<"keep" | "ack">;
+const MESSAGE_EVENTS: MessageEventName[] = ["message", "push", "ping", "peer_down"];
+
 /** What attach needs from the messenger (AgentMessenger gives it). */
 export interface AttachTarget {
   tools: ToolSet;
   log: Logger;
-  setNotifier(n: Notifier): void;
+  /** Add a handler of a message event (design 5.16). Returns its remover. */
+  on(name: MessageEventName, handler: (event: InboundMessage, next: () => Promise<void>) => unknown): () => void;
+  /** Replace the default action of a message event (form 106 (3)). Returns the restorer. */
+  setDefaultAction(name: MessageEventName, action: DefaultAction): () => void;
+  /** Hand the messages the default actions kept to the events again (form 109 (2)). */
+  redeliverKept(): Promise<void>;
+  /** Called after check_messages took the buffered messages (method or tool). Returns the remover. */
+  onTaken(fn: () => void): () => void;
   /** Called on every link state change with the receiver's own stream state (raw StreamError, like the stdio host). */
   onStreamState(fn: (state: StreamState, error: StreamError | null) => void): void;
   close(): Promise<void>;
@@ -51,27 +62,91 @@ export function attachTo(target: AttachTarget, server: McpServerLike, opts: Atta
   }
 
   let gate: ChannelGate | null = null;
+  /** what attach put on the messenger and the server; undone by the remover (close, form 109 (6)) */
+  const undo: (() => void)[] = [];
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let detached = false;
   if (channel) {
     const g = createChannelGate({
-      send: (ev) => server.notification({ method: CHANNEL_METHOD, params: ev }),
+      send: (ev) => (detached ? Promise.resolve() : server.notification({ method: CHANNEL_METHOD, params: ev })),
       log: target.log,
       onGiveUp: opts.onGiveUp ?? (() => void target.close().catch(() => {})),
     });
     gate = g;
-    // the default behaviour's notice goes out on the channel (design 5.16)
-    target.setNotifier(g.notifier);
+    // the default behaviour's notices go out on the channel through the default actions (design 5.16, form 109 (1)):
+    // a handler the program adds with on() wraps them; the notifier of the inbox is not used
+    /** ids already given to the channel: a redelivered message is not noticed twice (form 106 (4), 109 (3)) */
+    const noticed = new Set<InboundMessage["id"]>();
+    /** pull messages noticed as unread and not taken yet (the count of the unread notice) */
+    const unread = new Set<InboundMessage["id"]>();
+    const once = async (e: InboundMessage, send: () => Promise<boolean | void>): Promise<void> => {
+      if (noticed.has(e.id)) return;
+      noticed.add(e.id);
+      if ((await send()) === false) noticed.delete(e.id);
+    };
+    const actions: Record<MessageEventName, DefaultAction> = {
+      // unread; check_messages takes it. Before the confirm: kept, noticed after it (form 109 (2))
+      message: async (e): Promise<"keep" | "ack"> => {
+        if (!g.isConfirmed() || detached) return "keep";
+        if (!noticed.has(e.id)) unread.add(e.id);
+        await once(e, () => g.notifier.unread(e, unread.size));
+        return "keep";
+      },
+      // the text on the channel; acknowledged once written
+      push: async (e): Promise<"keep" | "ack"> => {
+        if (noticed.has(e.id)) return "ack";
+        if (!g.isConfirmed() || detached) return "keep";
+        await once(e, () => g.notifier.push(e));
+        return noticed.has(e.id) ? "ack" : "keep";
+      },
+      ping: async (e): Promise<"keep" | "ack"> => {
+        if (!g.isConfirmed() || detached) return noticed.has(e.id) ? "ack" : "keep";
+        await once(e, () => g.notifier.ping(e));
+        return "ack";
+      },
+      peer_down: async (e): Promise<"keep" | "ack"> => {
+        if (!g.isConfirmed() || detached) return noticed.has(e.id) ? "ack" : "keep";
+        await once(e, () => (g.notifier.peerDown ? g.notifier.peerDown(e) : g.notifier.unread(e, 1)));
+        return "ack";
+      },
+    };
+    for (const name of MESSAGE_EVENTS) {
+      undo.push(target.on(name, (_e, next) => next()));
+      undo.push(target.setDefaultAction(name, actions[name]));
+    }
+    undo.push(
+      target.onTaken(() => {
+        for (const id of unread) noticed.delete(id);
+        unread.clear();
+      })
+    );
+    // the confirm marks the gate confirmed, then the kept messages go through the events again (form 109 (2))
+    g.notifier.bindRedeliver?.(async (first) => {
+      if (first) await first();
+      if (!detached) await target.redeliverKept();
+    });
     target.onStreamState((state, error) => g.onStreamState(state, error ?? undefined));
     const prevInit = server.oninitialized;
-    server.oninitialized = () => {
+    const init = () => {
       prevInit?.();
+      if (detached) return;
       // the confirm event goes out after initialized (same as the stdio host)
-      setTimeout(() => void g.start(), 0);
+      timer = setTimeout(() => {
+        timer = null;
+        if (!detached) void g.start();
+      }, 0);
     };
+    server.oninitialized = init;
+    undo.push(() => {
+      if (timer) clearTimeout(timer);
+      timer = null;
+      if (server.oninitialized === init) server.oninitialized = prevInit;
+    });
   }
 
   const tools = target.tools;
   const prevFallback = server.fallbackRequestHandler;
-  server.fallbackRequestHandler = async (request, extra) => {
+  const fallback: NonNullable<McpServerLike["fallbackRequestHandler"]> = async (request, extra) => {
     if (request.method === "tools/list") {
       // answered from what is at hand right away (no refetch: a slow list makes the next call fail)
       const list = tools.list();
@@ -88,7 +163,25 @@ export function attachTo(target: AttachTarget, server: McpServerLike, opts: Atta
     throw Object.assign(new Error(`Method not found: ${request.method}`), { code: METHOD_NOT_FOUND });
   };
 
-  return tools.onChange(() => {
-    server.notification({ method: LIST_CHANGED_METHOD }).catch((e) => target.log(`list_changed FAILED: ${e instanceof Error ? e.message : String(e)}`));
+  server.fallbackRequestHandler = fallback;
+  undo.push(() => {
+    if (server.fallbackRequestHandler === fallback) server.fallbackRequestHandler = prevFallback;
   });
+
+  undo.push(
+    tools.onChange(() => {
+      server.notification({ method: LIST_CHANGED_METHOD }).catch((e) => target.log(`list_changed FAILED: ${e instanceof Error ? e.message : String(e)}`));
+    })
+  );
+  return () => {
+    if (detached) return;
+    detached = true;
+    for (const fn of undo.splice(0).reverse()) {
+      try {
+        fn();
+      } catch {
+        // one remover that throws does not keep the others
+      }
+    }
+  };
 }

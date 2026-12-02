@@ -31,6 +31,7 @@ export function createToolSet(runner: ToolRunner): ToolSet & { changed(): void }
       const aborted: ToolResult = { content: [{ type: "text", text: CALL_CANCELLED_TEXT }], isError: true };
       if (signal?.aborted) return aborted;
       if (!signal) return runner.call(name, args ?? {});
+      const run = runner.call(name, args ?? {}, { signal });
       let off = () => {};
       const stop = new Promise<ToolResult>((resolve) => {
         const h = () => resolve(aborted);
@@ -38,7 +39,7 @@ export function createToolSet(runner: ToolRunner): ToolSet & { changed(): void }
         off = () => signal.removeEventListener("abort", h);
       });
       try {
-        return await Promise.race([runner.call(name, args ?? {}), stop]);
+        return await Promise.race([run, stop]);
       } finally {
         off();
       }

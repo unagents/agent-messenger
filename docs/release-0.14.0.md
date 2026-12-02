@@ -34,11 +34,16 @@
 | `.` 型 | `AgentMessengerOptions`・`MessengerClient`・`MessengerClientOptions`・`SendResult`・`LinkState`・`LinkStateEvent`・`BrokerClient`・`BrokerInfo`・`ClientConfig`・`Env`・`ResolvedBroker`・`DiscoveredBroker`・`BrokerKind`・`Logger`・`InboundMessage`・`MessageHandler`・`PeerState`・`ProtocolInfo` など、protocol から写した `Peer`・`MessageMeta`・`StreamEvent` など |
 | `./tools` | `TOOL_DEFS`・`INSTRUCTIONS`・`TOOLS`・`createToolRegistry`・`toolDescriptors`・`formatPeer`・`formatMessage`・`formatBrokerInfo`、型 `ToolDef`・`ToolRegistry`・`ToolResult` など |
 
-後で埋める欄（並行の作業の merge の後）:
+`AgentMessenger`（feature/core-stage2 f86ce1d・feature/core-attach 09916b4 を合わせた後。形106・形107・形109）:
 
-- `AgentMessenger` の method（道具と同じ名前）: （feature/core-stage2 の S2-6（8a3fda8）の merge の後に書く）
-- 出来事（`on` の message・push・ping・peer_down、`next()`）: （同上）
-- `attach`・ToolSet・channel の部品: （feature/core-attach の merge の後に書く）
+| 口 | 中身 |
+|---|---|
+| method（道具と同じ名前・13 個） | `set_name`・`set_summary`・`set_protocol`・`unset_protocol`・`set_broker`（connect の前は控えるだけ。connect の最中は終わるのを待つ）、`list_peers`・`send_message`（`await_reply` の watch の失敗は `watch: { error }`）・`send_ping`・`check_messages`・`get_protocol`・`get_broker`・`watch_peer`・`unwatch_peer`（connect の前は `NOT_CONNECTED`、close の後は `CLOSED`、古い broker は `BROKER_TOO_OLD`）。他に `connect({ signal })`・`close()`・`state()`・`peer`・`instructions()`、今の library の口の写し（`send`・`checkMessages`・`onMessage` など。0.15.0 で外す） |
+| 出来事 | `on(name, handler)`・`off`。`message`・`push`・`ping`・`peer_down` の handler は `(event, next) => …`、`state` は `(event, next) => …`。後から足した handler が外側。`next()` を呼ばないと program が受け取った物として ack、`next()` は内側（一番内側は既定の動作）。handler が投げたら残して今の時計で配り直す。handler の中で遅れて呼んだ `next()` も待ってから ack する。型 `MessageEventName`・`MessengerEventName`・`MessageEventHandler`・`StateEventHandler`・`DefaultEventAction` を `.` から出す |
+| `attach(server, { channel?, onGiveUp? })` | MCP の server（公式 SDK の `Server`、または同じ 4 つの member を持つ物）に道具と channel の知らせを載せる。server の connect の前、`connect()` の前に呼ぶ（後だと、それまでに届いた ping は捨てられる）。1 つの messenger に 1 回（2 回目は `ALREADY_ATTACHED`）。attach は 4 つの出来事に `(e, next) => next()` を足し、既定の動作（`setDefaultAction`）で channel に知らせる。channel の確認の前に届いた物は残し、確認の後に 1 度だけ知らせる（同じ id は二度知らせない）。attach の前に置いた `oninitialized` は包んで呼ぶ。**attach の後に `oninitialized`・tools/list・tools/call の handler を代入しない**。`close()` で attach が置いた listener・timer・`oninitialized`・fallback を外す |
+| `tools`（ToolSet） | `list()`・`call(name, args, { signal })`・`onChange(fn)`。0.14.0 は既定の道具（TOOL_DEFS）だけ。`call` は method と同じ判定（connect の前は `NOT_CONNECTED`、close の後は `CLOSED`）を通り、取り消しの signal は道具の処理（`ctx.signal`）まで渡る。取り消した呼び出しは `CALL_CANCELLED` |
+| `./channel` | `createChannelGate`・`CHANNEL_METHOD`・`confirmEvent`・`unreadEvent`・`messageEvent`・`pingEvent`・`peerDownEvent`・`CONFIRM_CONTENT`・`CONFIRM_TOOL_DESCRIPTOR`・`UNCONFIRMED_TEXT`・`TOKEN_MISMATCH_TEXT`・`UNCONFIRMED_EXIT_REASON`・`HELD_LIMIT`、型 `ChannelEvent`・`ChannelGate`・`ChannelGateOptions` |
+| error の code | `ABORTED`・`ALREADY_ATTACHED`・`BROKER_START_FAILED`・`BROKER_TOO_OLD`・`BROKER_UNREACHABLE`・`CALL_CANCELLED`・`CLOSED`・`MCP_ALREADY_CONNECTED`・`NOT_CONNECTED`・`PROTOCOL_LOAD_FAILED`（`CodedError` の `code`。道具の結果では本文の頭に `CODE: `）。他に `LIST_CHANGED_METHOD` |
 
 ## 互換
 

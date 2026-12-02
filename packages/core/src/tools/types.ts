@@ -32,6 +32,8 @@ export interface ToolContext {
   protocols: ProtocolState;
   /** get_broker / set_broker. Absent in a bare registry (tests); the tools then say they are unavailable. */
   connection?: BrokerConnection;
+  /** The call's cancel (attach's tools/call, form 107 (1)); absent when the call cannot be cancelled. */
+  signal?: AbortSignal;
 }
 
 export interface ToolDef {
@@ -53,5 +55,6 @@ export interface ToolDescriptor {
 
 export interface ToolRegistry {
   list(): ToolDescriptor[];
-  call(name: string, args: Record<string, unknown> | undefined): Promise<ToolResult>;
+  /** `signal`: the call's cancel (form 107 (1)); the handler gets it as `ctx.signal`. */
+  call(name: string, args: Record<string, unknown> | undefined, opts?: { signal?: AbortSignal }): Promise<ToolResult>;
 }

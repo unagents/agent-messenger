@@ -38,9 +38,9 @@ describe("attach on the SDK Server (design 5.15)", () => {
     expect(JSON.stringify(before.content)).toContain("CHANNEL_UNCONFIRMED");
     const ok = await client.callTool({ name: CONFIRM_TOOL_DESCRIPTOR.name, arguments: { token: confirm!.params.meta.token } });
     expect(ok.isError).toBeUndefined();
-    // after the confirm the real tool runs (not connected: the registry's answer)
+    // after the confirm the runner runs: before connect it is NOT_CONNECTED like the methods (form 109 (4))
     const after = await client.callTool({ name: "whoami", arguments: {} });
-    expect(JSON.stringify(after.content)).toContain("Not registered");
+    expect(JSON.stringify(after.content)).toContain("NOT_CONNECTED");
     (m.tools as unknown as { changed(): void }).changed();
     await tick();
     expect(notes.some((n) => n.method === "notifications/tools/list_changed")).toBe(true);
@@ -55,7 +55,7 @@ describe("attach on the SDK Server (design 5.15)", () => {
     expect(list.tools.map((t) => t.name)).toEqual(TOOLS.map((t) => t.name));
     expect(notes.length).toBe(0);
     const r = await client.callTool({ name: "whoami", arguments: {} });
-    expect(JSON.stringify(r.content)).toContain("Not registered");
+    expect(JSON.stringify(r.content)).toContain("NOT_CONNECTED");
     await m.close();
     await client.close();
   });
@@ -145,7 +145,10 @@ describe("attach details (form 107)", () => {
       {
         tools: createToolSet({ list: () => [], call: async () => ({ content: [{ type: "text", text: "ran" }] }) }),
         log: () => {},
-        setNotifier: () => {},
+        on: () => () => {},
+        setDefaultAction: () => () => {},
+        redeliverKept: async () => {},
+        onTaken: () => () => {},
         onStreamState: (fn) => void (feed = fn),
         close: async () => {},
       },

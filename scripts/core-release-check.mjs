@@ -301,6 +301,9 @@ async function main() {
       check(`bun ${bv} build --compile takes the tarball in`, false, errText(e));
       bin = "";
     }
+  } else {
+    // no bun is a FAIL, not a silent skip (form 108 (4)): the release check must not get thinner unnoticed
+    check("bun: found", false, bun ? `not found: ${bun}` : "no bun (npm install failed and $CORE_CHECK_BUN is not set)");
   }
 
   // 4. published broker 0.13.1: node app and (if built) the bun binary

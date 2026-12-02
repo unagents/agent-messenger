@@ -124,7 +124,11 @@ export function createInbox(opts: {
     if (doneIds.size > MAX_DONE) doneIds.delete(doneIds.values().next().value as number);
   }
 
-  /** every fetch / read runs one at a time (event fetch, check_messages, fetchPending, carryOver, redeliver) */
+  /**
+   * every fetch / read runs one at a time: the event fetch (poll), checkMessages, fetchForHandlers, carryOver and the
+   * notifier's redeliver (stdio host). The handlers' dispatch and redeliverKept (AgentMessenger's events, attach) run
+   * outside it, one at a time by the `dispatching` flag, so a handler may call checkMessages.
+   */
   let tail: Promise<unknown> = Promise.resolve();
   function exclusive<T>(fn: () => Promise<T>): Promise<T> {
     const r = tail.then(fn, fn);

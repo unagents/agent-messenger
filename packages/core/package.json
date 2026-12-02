@@ -36,6 +36,7 @@
   },
   "dependencies": {},
   "devDependencies": {
-    "@unagents/messenger-protocol": "0.13.1"
+    "@unagents/messenger-protocol": "0.13.1",
+    "@modelcontextprotocol/sdk": "^1.32.1"
   }
 }

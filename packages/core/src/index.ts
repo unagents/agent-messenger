@@ -10,6 +10,7 @@ export { VERSION } from "./version.js";
 export { createMessengerClient, BROKER_START_FAILED, BROKER_TOO_OLD, BROKER_UNREACHABLE, CLOSED, NOT_CONNECTED, PROTOCOL_LOAD_FAILED } from "./messenger.js";
 export { AgentMessenger } from "./agent-messenger.js";
 export type { AgentMessengerOptions, SendMessageResult, UnwatchResult, WatchResult } from "./agent-messenger.js";
+export type { DefaultEventAction, MessageEventHandler, MessageEventName, MessengerEventName, StateEventHandler } from "./agent-messenger.js";
 export type { BrokerInfo } from "./broker-info.js";
 export type { LinkState, LinkStateEvent, MessengerClient, MessengerClientOptions, SendResult } from "./messenger.js";
 export type { PeerProtocolFilter, ProtocolDetail, ProtocolInfo, ProtocolPeer } from "./protocols.js";

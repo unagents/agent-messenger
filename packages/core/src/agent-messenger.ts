@@ -13,6 +13,7 @@ import type { Logger } from "./resolve.js";
 import { ALREADY_ATTACHED, attachTo, type AttachOptions, type McpServerLike } from "./attach.js";
 import { createToolSet, type ToolSet } from "./tools/toolset.js";
 import { INSTRUCTIONS } from "./tools/defs.js";
+import type { ToolResult } from "./tools/types.js";
 
 /** The events of design 5.16 that carry a received message. */
 export type MessageEventName = "message" | "push" | "ping" | "peer_down";
@@ -103,8 +104,34 @@ export class AgentMessenger {
    * The joint with the core stage 2 methods: the runner below (today the tool registry) is the one place to change.
    */
   get tools(): ToolSet {
-    if (!this.#toolSet) this.#toolSet = createToolSet(this.#c.registry);
+    if (!this.#toolSet) this.#toolSet = createToolSet({ list: () => this.#c.registry.list(), call: (n, a, o) => this.#runTool(n, a, o) });
     return this.#toolSet;
+  }
+
+  /** after check_messages took the buffer (method or tool): attach resets its unread count */
+  #takenListeners = new Set<() => void>();
+  #taken(): void {
+    for (const fn of [...this.#takenListeners]) {
+      try {
+        fn();
+      } catch {
+        // a listener that throws changes nothing
+      }
+    }
+  }
+
+  /**
+   * The ToolSet's runner (form 109 (4)): the same checks as the methods. After close: CLOSED; before connect: NOT_CONNECTED
+   * (during a connect it waits for it). The cancel signal goes down to the tool's handler (form 107 (1)).
+   */
+  async #runTool(name: string, args: Record<string, unknown> | undefined, opts?: { signal?: AbortSignal }): Promise<ToolResult> {
+    const fail = (code: string, text: string): ToolResult => ({ content: [{ type: "text", text: `${code}: ${text}` }], isError: true });
+    if (!this.#closed && !this.#connected && this.#connecting) await this.#connecting.catch(() => {});
+    if (this.#closed) return fail(CLOSED, "client closed");
+    if (!this.#connected) return fail(NOT_CONNECTED, "call connect() first");
+    const r = await this.#c.registry.call(name, args, opts);
+    if (name === "check_messages" && !r.isError) this.#taken();
+    return r;
   }
 
   /** The instructions to pass to `new Server(info, { instructions })` (design 5.15). Today the fixed text. */
@@ -116,7 +143,8 @@ export class AgentMessenger {
    * Put the tools and the channel notices on an MCP server (design 5.15). Call before the server connects
    * (else MCP_ALREADY_CONNECTED) and before `connect()` (pings that arrive before attach are dropped).
    * Once per messenger (a second attach is ALREADY_ATTACHED). Do not set tools/list or tools/call handlers
-   * on that server yourself.
+   * on that server yourself. An `oninitialized` set before attach is wrapped and still called; do not assign
+   * `oninitialized` after attach (it would drop the channel confirm). close() takes off what attach put there.
    */
   async attach(server: McpServerLike, opts: AttachOptions = {}): Promise<void> {
     if (this.#detach) throw new CodedError(`${ALREADY_ATTACHED}: attach was already called on this messenger`, ALREADY_ATTACHED);
@@ -124,7 +152,13 @@ export class AgentMessenger {
       {
         tools: this.tools,
         log: this.#log,
-        setNotifier: (n) => this.#c.setNotifier(n),
+        on: (name, handler) => this.on(name, handler),
+        setDefaultAction: (name, action) => this.setDefaultAction(name, action),
+        redeliverKept: () => this.redeliverKept(),
+        onTaken: (fn) => {
+          this.#takenListeners.add(fn);
+          return () => void this.#takenListeners.delete(fn);
+        },
         // the stream's own state and error (not the link's error, whose message already carries the code)
         onStreamState: (fn) =>
           void this.#linkListeners.push(() => {
@@ -197,7 +231,12 @@ export class AgentMessenger {
       return p;
     };
     await call(hs.length - 1);
-    await Promise.all(pending);
+    // a next() called late (after its handler resolved, while the others are awaited) is awaited too before the ack
+    // (form 109 (5)): wait until no new step was started meanwhile
+    for (let n = 0; n !== pending.length; ) {
+      n = pending.length;
+      await Promise.all(pending);
+    }
     // not calling next(): taken by the program, acknowledged (design 5.16 ack); next(): the default action's rule
     return keep ? KEEP_UNREAD : undefined;
   }
@@ -387,7 +426,9 @@ export class AgentMessenger {
 
   async check_messages(): Promise<{ messages: InboundMessage[] }> {
     this.#ready();
-    return { messages: await this.#c.checkMessages() };
+    const messages = await this.#c.checkMessages();
+    this.#taken();
+    return { messages };
   }
 
   async get_protocol(args: { name: string; version?: string }): Promise<ProtocolDetail> {
