@@ -77,7 +77,7 @@ export interface MessengerClientOptions {
    * Internal (AgentMessenger): the startup steps of design 5.2 that the current stdio host does not take yet — step 3
    * (an old broker fails the start with BROKER_TOO_OLD) and step 5 (load and declare `protocols`, PROTOCOL_LOAD_FAILED).
    */
-  startup?: { checkFeatures?: boolean; protocols?: { repo: string; version?: string }[]; pin?: string | null; persist?: boolean };
+  startup?: { checkFeatures?: boolean; protocols?: { repo: string; version?: string; name?: string }[]; pin?: string | null; persist?: boolean };
   /** Test seam: shorter stream timings. Not part of the public API. */
   streamTiming?: { keepaliveTimeoutMs?: number; reconnectMinMs?: number; reconnectMaxMs?: number };
 }
@@ -509,7 +509,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
   }
 
   /** Step 5 (design 5.2): load and declare the noted protocols in order; on a failure undo the start and throw. */
-  async function loadStartupProtocols(list: { repo: string; version?: string }[], sig: AbortSignal): Promise<void> {
+  async function loadStartupProtocols(list: { repo: string; version?: string; name?: string }[], sig: AbortSignal): Promise<void> {
     for (const p of list) {
       if (closed) return;
       // a load in progress is waited out (cutting it loose would leave a declaration behind): check between loads
@@ -518,7 +518,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
         throw abortedError();
       }
       try {
-        await setProtocolDef(protocolEnv, p.repo, p.version);
+        await setProtocolDef(protocolEnv, p.repo, p.version, p.name);
       } catch (e) {
         await undoStart();
         const err = new CodedError(`${PROTOCOL_LOAD_FAILED}: ${p.repo}: ${errorMessage(e)}`, PROTOCOL_LOAD_FAILED);

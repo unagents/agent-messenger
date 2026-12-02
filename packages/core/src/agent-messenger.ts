@@ -7,11 +7,12 @@ import type { ProtocolInfo } from "./protocols.js";
 /** Options of `AgentMessenger` (design 5.2): the library options of `createMessengerClient`, plus `protocols`. */
 export type AgentMessengerOptions = Omit<MessengerClientOptions, "startup"> & {
   /** Same as `set_protocol` before connect (design 5.6): loaded and declared by connect (step 5). */
-  protocols?: { repo: string; version?: string }[];
+  /** `name`: the protocol of the repo's `.protocol/protocol.json` (index) to load (決25) */
+  protocols?: { repo: string; version?: string; name?: string }[];
 };
 
 /** The startup notes `connect` uses (design 5.2, step 1 pin and step 5 protocols). */
-type StartupNotes = { checkFeatures: boolean; protocols: { repo: string; version?: string }[]; pin: string | null; persist: boolean };
+type StartupNotes = { checkFeatures: boolean; protocols: { repo: string; version?: string; name?: string }[]; pin: string | null; persist: boolean };
 
 function fieldOf(arg: unknown, key: string): unknown {
   return typeof arg === "string" ? arg : arg !== null && typeof arg === "object" ? (arg as Record<string, unknown>)[key] : undefined;
@@ -98,19 +99,25 @@ export class AgentMessenger {
   }
 
   /** Before connect: noted (connect loads and declares it, step 5). After: loaded and declared, like the tool. */
-  async set_protocol(arg: string | { repo: string; version?: string }): Promise<ProtocolInfo | { repo: string; version?: string }> {
+  async set_protocol(
+    arg: string | { repo: string; version?: string; name?: string }
+  ): Promise<ProtocolInfo | { repo: string; version?: string; name?: string }> {
     const repo = valueOf(arg, "repo");
     const version = typeof arg === "object" ? optionalOf(arg, "version") : undefined;
+    const name = typeof arg === "object" ? optionalOf(arg, "name") : undefined;
     if ((await this.#route()) === "send") return this.#c.setProtocol(repo, version);
-    const note = version === undefined ? { repo } : { repo, version };
-    const i = this.#startup.protocols.findIndex((p) => p.repo === repo);
+    const note: { repo: string; version?: string; name?: string } = { repo };
+    if (version !== undefined) note.version = version;
+    if (name !== undefined) note.name = name;
+    const i = this.#startup.protocols.findIndex((p) => p.repo === repo && p.name === name);
     if (i === -1) this.#startup.protocols.push(note);
     else this.#startup.protocols[i] = note;
     return { ...note };
   }
 
   /**
-   * Before connect: drops the noted protocols (all, or those whose repo is `name` or ends with `/name`). After: like the
+   * Before connect: drops the noted protocols (all, or those named `name`: a note naming an index entry by its name,
+   * another by its repo being `name` or ending with `/name`; design 形96 (1)). After: like the
    * tool. Resolves with the number removed.
    */
   async unset_protocol(arg?: string | { name?: string }): Promise<{ removed: number }> {
@@ -118,7 +125,11 @@ export class AgentMessenger {
     if ((await this.#route()) === "send") return { removed: await this.#c.unsetProtocolCount(name) };
     const before = this.#startup.protocols.length;
     this.#startup.protocols =
-      name === undefined ? [] : this.#startup.protocols.filter((p) => p.repo !== name && !p.repo.endsWith(`/${name}`));
+      name === undefined
+        ? []
+        : this.#startup.protocols.filter((p) =>
+            p.name !== undefined ? p.name !== name : p.repo !== name && !p.repo.endsWith(`/${name}`)
+          );
     return { removed: before - this.#startup.protocols.length };
   }
 
