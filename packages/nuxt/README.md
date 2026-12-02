@@ -87,12 +87,20 @@ itself; watch `on('state', ...)`). When the start fails (for example `BROKER_UNR
 | `node-listener` (your code listens) | nothing exits; `useMessenger().ready()` (and `globalThis[Symbol.for('@unagents/messenger-nuxt')].current.ready`) rejects with the coded error. Wait for it before you listen, and do not listen when it rejects |
 | `node-server` and the other server presets (Nitro listens itself) | the code and message are logged and the process exits with 1 |
 | `nuxi dev` | the code and message are logged and the Nitro worker exits with 1; `nuxi dev` itself keeps running and every request answers HTTP 500 `worker exited with code 1` (measured with Nuxt 4.5.2 / Nitro 2.13.5 and an unreachable named broker). Fix the broker and restart `nuxi dev` |
-| `nitro-prerender` (prerendering pages at build) | the module does not connect; `useMessenger()` throws (not initialised) and the MCP tools answer `NOT_CONNECTED` |
+| `nitro-prerender` (prerendering pages at build) | the module does not connect; `useMessenger()` throws a `CodedError` with code `NOT_CONNECTED` and the MCP tools answer `NOT_CONNECTED: ...` |
 
-Brokers: with `brokers` set (and no `AGENT_MESSENGER_HOST`), the first reachable one is used; when none answers the start
-fails with `BROKER_UNREACHABLE`. It never goes on to discovery or to `127.0.0.1` silently. Without `brokers`, the order is
-the one of core: `AGENT_MESSENGER_HOST`, the saved broker, the config file, discovery, then
-`127.0.0.1:<AGENT_MESSENGER_PORT|7901>`. The module never starts a local broker unless `autoStartBroker: true`.
+After close (the Nitro `close` hook or `useMessenger().close()`), `useMessenger()` throws a `CodedError` with code `CLOSED`,
+the methods of a messenger you still hold reject with `CLOSED` (core), and the MCP tools answer `CLOSED: ...`.
+
+Brokers: `messenger.brokers` is core's `options.brokers`; the order is the one of core. `AGENT_MESSENGER_HOST` (with
+`AGENT_MESSENGER_PORT`) comes first. Then, when `brokers` is not empty, the first of them that answers `/health` is used,
+tried **before** the saved broker (`client.json`, left on the host by `set_broker(url, { persist: true })` of another
+session), so the config of this app is not overridden by that. When none of them answers, the start fails with
+`BROKER_UNREACHABLE`: it never goes on to the saved broker, discovery or `127.0.0.1` silently, and it does not start a
+local broker even with `autoStartBroker: true`. After the start, while the named brokers are down, it retries them (and
+moves to another one of `brokers` that answers); it does not go on to discovery. Without `brokers` (empty), the order is
+`AGENT_MESSENGER_HOST`, the saved broker, discovery, then `127.0.0.1:<AGENT_MESSENGER_PORT|7901>`, and a local broker is
+started only with `autoStartBroker: true`.
 The token is **not** part of runtimeConfig: pass `AGENT_MESSENGER_TOKEN` as an env variable.
 
 ## runtimeConfig
