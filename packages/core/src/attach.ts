@@ -149,12 +149,12 @@ export function attachTo(target: AttachTarget, server: McpServerLike, opts: Atta
     );
     // the confirm marks the gate confirmed, then the kept messages go through the events again (form 109 (2))
     g.notifier.bindRedeliver?.(async (first) => {
-      if (first) await first();
-      if (detached) return;
+      // batched from before first(): a pull that comes while the held notices go out joins the one notice
       const mine: InboundMessage[] = [];
       batch = mine;
       try {
-        await target.redeliverKept();
+        if (first) await first();
+        if (!detached) await target.redeliverKept();
       } finally {
         batch = null;
       }
