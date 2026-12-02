@@ -24,7 +24,7 @@
  *   E2E_BROKER_HOST / E2E_BROKER_PORT: use an already running broker instead (skips discovery)
  *   E2E_CLI: path of the CLI entry to drive (default packages/cli/dist/main.mjs)
  *   E2E_KEEP=1: keep the temp dir
- *   Mixed versions / runtimes (scripts/e2e-matrix.mjs sets these; see docs/e2e.md):
+ *   Mixed versions / runtimes (scripts/e2e-matrix.mjs sets these; see docs/development.md):
  *   E2E_RUNTIME_BIN: executable that runs the CLI and the brokers (default: this node; e.g. a bun binary)
  *   E2E_BROKER_MAIN: broker entry for the direct broker and mesh broker A (default packages/broker/dist/main.mjs)
  *   E2E_MESH_BROKER_MAIN_B: broker entry for mesh broker B and C (default E2E_BROKER_MAIN)

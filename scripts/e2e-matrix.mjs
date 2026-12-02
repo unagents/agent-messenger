@@ -47,7 +47,15 @@ const old = {
  * `env` / `flags` are passed to scripts/e2e-mcp.mjs.
  */
 const ROWS = [
-  { id: "base", what: "new cli + new client (node, native if built) + new broker (reference)", needs: [], env: {}, flags: [] },
+  {
+    id: "base",
+    what: "new cli + new client (node, native if built) + new broker (reference)",
+    needs: [],
+    env: {},
+    get flags() {
+      return existsSync(join(ROOT, "packages", `client-${TARGET}`, "bin", "messenger-client")) ? [] : ["--no-native"];
+    },
+  },
   {
     id: "new-client-old-broker",
     what: `new client (node) ↔ broker ${OLD_VERSION} (direct and both mesh brokers)`,
@@ -113,7 +121,11 @@ function prepare(need) {
   if (need === "old") {
     if (!existsSync(old.broker) || !existsSync(old.cli) || !existsSync(old.clientDir)) {
       const pk = ["messenger", "messenger-broker", "messenger-client", "messenger-protocol"];
-      npmInstall(join(WORK, "old"), pk.map((p) => `@unagents/${p}@${OLD_VERSION}`));
+      try {
+        npmInstall(join(WORK, "old"), pk.map((p) => `@unagents/${p}@${OLD_VERSION}`));
+      } catch (e) {
+        return `${OLD_VERSION} install failed: ${e.message}`;
+      }
     }
     return existsSync(old.broker) && existsSync(old.cli) && existsSync(old.clientDir) ? "" : `${OLD_VERSION} packages not installed`;
   }
