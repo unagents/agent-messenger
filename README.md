@@ -20,7 +20,7 @@ Claude Code セッション同士（同一ホスト・別ホスト）でメッ�
                               └───────────────────────────────────────────┘
 ```
 
-動作要件: Node.js 20 以上。Claude Code は channel の指定つきで起動する（次の版から必須。claude.ai か Console の login が要る）。着信は channel だけで会話に入る（[channel.md](docs/channel.md)）。
+動作要件: Node.js 20 以上。Claude Code は channel の指定つきで起動する（0.13.0 から必須。claude.ai か Console の login が要る）。着信は channel だけで会話に入る（[channel.md](docs/channel.md)）。
 
 ## クイックスタート
 

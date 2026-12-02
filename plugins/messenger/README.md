@@ -19,7 +19,7 @@ claude mcp remove --scope user agent-messenger
 
 ## 起動
 
-channel の指定つきで起動する（次の版から必須）:
+channel の指定つきで起動する（0.13.0 から必須）:
 
 ```bash
 claude --dangerously-load-development-channels plugin:messenger@agent-messenger
