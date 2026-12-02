@@ -239,16 +239,28 @@ describe("6.5 get_protocol and the 5 set_* after connect: the data matches the t
     sameRequests(b, "/set-summary");
   });
 
-  // KNOWN GAP (reported, not fixed here): design 6.5 says the tool only calls the method, but the set_name tool posts
-  // /set-name itself (tools/defs.ts) while the method goes through the NAME_PENDING wait (messenger.ts doSetName).
-  // it.fails: this passes while the gap is there and starts failing once the tool calls the method.
-  it.fails("set_name under NAME_PENDING once: the tool gives the method's result", async () => {
+  // 形115 (1): the set_name / set_summary tools go through the methods, so the tool waits out NAME_PENDING too.
+  it("set_name under NAME_PENDING once: the tool gives the method's result", async () => {
     let n = 0;
     const answer = () => (++n % 2 === 1 ? { ok: false, code: "NAME_PENDING", error: "name pending", retry_after_ms: 10 } : { ok: true });
-    const { m } = await setup({ "/set-name": answer });
+    const { b, m } = await setup({ "/set-name": answer });
     await m.connect();
     expect(await m.set_name({ name: "carol" })).toEqual({ name: "carol" });
     expect(await toolText(m, "set_name", { name: "carol" })).toBe('Name set: "carol"');
+    expect(b.bodies("/set-name")).toHaveLength(4);
+  });
+
+  // 形115 (1): a refusal keeps the tool's text ("Failed: <broker error>", isError) and the old name / summary.
+  it("set_name / set_summary refused: the tool says Failed: <broker error> and keeps the old value", async () => {
+    const { m } = await setup({
+      "/set-name": { ok: false, code: "NAME_TAKEN", error: "name taken" },
+      "/set-summary": { ok: false, error: "nope" },
+    });
+    await m.connect();
+    const before = { name: m.peer.name, summary: m.peer.summary };
+    expect(await m.registry.call("set_name", { name: "dave" })).toEqual({ content: [{ type: "text", text: "Failed: name taken" }], isError: true });
+    expect(await m.registry.call("set_summary", { summary: "s" })).toEqual({ content: [{ type: "text", text: "Failed: nope" }], isError: true });
+    expect({ name: m.peer.name, summary: m.peer.summary }).toEqual(before);
   });
 
   it("set_protocol, get_protocol, unset_protocol", async () => {

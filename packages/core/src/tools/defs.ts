@@ -76,6 +76,18 @@ export function formatMessage(m: InboundMessage): string {
 }
 
 /** POST /watch for this session; a missing route (older broker) or a refusal becomes a message, never a throw. */
+/** Waits for a set_name / set_summary method: null when it resolved, the broker's `error` when the broker refused; other errors are thrown on. */
+async function brokerRefusal(p: Promise<void>): Promise<string | null> {
+  try {
+    await p;
+    return null;
+  } catch (e) {
+    const refused = (e as { brokerError?: unknown } | null)?.brokerError;
+    if (typeof refused === "string") return refused;
+    throw e;
+  }
+}
+
 async function watchTarget(ctx: Parameters<ToolDef["handler"]>[1], target: string): Promise<{ ok: boolean; message: string }> {
   try {
     const r = await postWatch(ctx.broker, { id: ctx.peer.id as string, target });
@@ -234,6 +246,11 @@ export const TOOL_DEFS: readonly ToolDef[] = [
     requiresRegistration: true,
     async handler(args, ctx) {
       const newName = String(args.name);
+      if (ctx.names) {
+        const refused = await brokerRefusal(ctx.names.setName(newName));
+        if (refused !== null) return text(`Failed: ${refused}`, true);
+        return text(`Name set: "${newName}"`);
+      }
       const r = await ctx.broker.post("/set-name", { id: ctx.peer.id as string, name: newName });
       if (!r.ok) return text(`Failed: ${r.error}`, true);
       ctx.peer.name = newName;
@@ -251,6 +268,11 @@ export const TOOL_DEFS: readonly ToolDef[] = [
     requiresRegistration: true,
     async handler(args, ctx) {
       const summary = String(args.summary);
+      if (ctx.names) {
+        const refused = await brokerRefusal(ctx.names.setSummary(summary));
+        if (refused !== null) return text(`Failed: ${refused}`, true);
+        return text(`Summary updated: "${summary}"`);
+      }
       const r = await ctx.broker.post("/set-summary", { id: ctx.peer.id as string, summary });
       if (!r.ok) return text(`Failed: ${r.error}`, true);
       ctx.peer.summary = summary;

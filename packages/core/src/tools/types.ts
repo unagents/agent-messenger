@@ -32,6 +32,18 @@ export interface ToolContext {
   protocols: ProtocolState;
   /** get_broker / set_broker. Absent in a bare registry (tests); the tools then say they are unavailable. */
   connection?: BrokerConnection;
+  /**
+   * set_name / set_summary: the client's methods of the same name (the NAME_PENDING wait, the takeover, run in turn
+   * with the re-registration; 形115 (1)). A broker refusal rejects with `brokerError` (the broker's `error`). Absent in
+   * a bare registry (tests); the tools then post themselves.
+   */
+  names?: NameMethods;
+}
+
+/** The client's setName / setSummary as the tools see them (`ToolContext.names`). */
+export interface NameMethods {
+  setName(name: string): Promise<void>;
+  setSummary(summary: string): Promise<void>;
 }
 
 export interface ToolDef {

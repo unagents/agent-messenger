@@ -235,6 +235,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     inbox,
     protocols,
     connection: { get: () => getBroker(), set: (url, persist) => setBroker(url, { persist: persist === true }) },
+    names: { setName: (name) => client.setName(name), setSummary: (summary) => client.setSummary(summary) },
   });
   const protocolEnv = { broker, peer, protocols };
 
@@ -902,7 +903,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
   protocols.reregister = (seen: number) => reresolveFor(seen, "protocol call: unknown peer");
   protocols.generation = () => regGen;
 
-  return {
+  const client: MessengerClient = {
     peer,
     registry,
     connect,
@@ -936,7 +937,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     async setSummary(summary) {
       const id = requireRegistered();
       const r = await broker.post("/set-summary", { id, summary });
-      if (!r.ok) throw new Error(`Failed: ${r.error}`);
+      if (!r.ok) throw Object.assign(new Error(`Failed: ${r.error}`), { brokerError: r.error });
       peer.summary = summary;
     },
     checkMessages() {
@@ -957,13 +958,14 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       return out;
     },
   };
+  return client;
 
   async function doSetName(name: string): Promise<void> {
     {
       if (closed) throw new Error("client closed");
       const id = requireRegistered();
       const r = await postWithNameRetry(() => broker.post("/set-name", { id, name }), log, undefined, closeAbort.signal);
-      if (!r.ok) throw new CodedError(`Failed: ${brokerErrorText(r)}`, ("code" in r && r.code) || "SET_NAME_FAILED");
+      if (!r.ok) throw Object.assign(new CodedError(`Failed: ${brokerErrorText(r)}`, ("code" in r && r.code) || "SET_NAME_FAILED"), { brokerError: r.error });
       // taking over the name's holder: the broker answers with that registration's id, used from now on
       if ("id" in r && typeof r.id === "string" && r.id !== peer.id) {
         if (closed) {
