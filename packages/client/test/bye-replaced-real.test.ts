@@ -72,6 +72,8 @@ function makeClient(name: string, heartbeatMs: number, n: string) {
     AGENT_MESSENGER_CONFIG: join(dir, `c-${n}.json`),
     AGENT_MESSENGER_CLIENT_STATE: join(dir, `s-${n}.json`),
   });
+  // a holder silent past the NAME_PENDING wait (a stalled process): set directly, the env value is capped at 15 s (形87)
+  cfg.heartbeatIntervalMs = heartbeatMs;
   const rec = { events: [] as number[], states: [] as StreamState[], failed: [] as CodedError[] };
   const client = createMessengerClient({
     config: cfg,

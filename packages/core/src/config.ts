@@ -45,6 +45,21 @@ export interface ClientConfig {
   brokerCmd: string;
 }
 
+/** Upper bound of the heartbeat interval set by env (design 形87): a name mark's wait gets at least one heartbeat. */
+export const HEARTBEAT_INTERVAL_MAX_MS = 15_000;
+let heartbeatCapWarned = false;
+
+/** Heartbeat interval from env; above `HEARTBEAT_INTERVAL_MAX_MS` it is capped, with one warning per process (形87). */
+function heartbeatInterval(raw: string | undefined): number {
+  const ms = parseInt(raw ?? String(HEARTBEAT_INTERVAL_MS), 10);
+  if (!(ms > HEARTBEAT_INTERVAL_MAX_MS)) return ms;
+  if (!heartbeatCapWarned) {
+    heartbeatCapWarned = true;
+    process.stderr.write(`agent-messenger: heartbeat interval ${ms} ms is above ${HEARTBEAT_INTERVAL_MAX_MS} ms; using ${HEARTBEAT_INTERVAL_MAX_MS} ms\n`);
+  }
+  return HEARTBEAT_INTERVAL_MAX_MS;
+}
+
 export function loadConfig(env: Env): ClientConfig {
   const rawHost = (env[ENV.HOST] ?? "").trim();
   const stateDir = join(homedir(), ".agent-messenger");
@@ -61,7 +76,7 @@ export function loadConfig(env: Env): ClientConfig {
     discoveryPort: parseInt(env[ENV.DISCOVERY_PORT] ?? String(DEFAULT_DISCOVERY_PORT), 10),
     discoveryAddr: env[ENV.DISCOVERY_ADDR] ?? "",
     discoveryTimeoutMs: parseInt(env[ENV.DISCOVERY_TIMEOUT_MS] ?? String(DEFAULT_DISCOVERY_TIMEOUT_MS), 10),
-    heartbeatIntervalMs: parseInt(env[ENV.HEARTBEAT_MS] ?? String(HEARTBEAT_INTERVAL_MS), 10),
+    heartbeatIntervalMs: heartbeatInterval(env[ENV.HEARTBEAT_MS]),
     graceMs: parseInt(env[GRACE_MS_ENV] ?? String(DEFAULT_GRACE_MS), 10),
     brokerCmd: env[BROKER_CMD_ENV] ?? DEFAULT_BROKER_CMD,
   };
