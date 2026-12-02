@@ -4,7 +4,7 @@
  * the same id is not dropped.
  */
 import { describe, expect, it } from "vitest";
-import { createInbox } from "../src/inbox.js";
+import { createInbox, KEEP_UNREAD } from "../src/inbox.js";
 import type { InboundMessage } from "../src/inbox.js";
 import { createPeerState } from "../src/peer.js";
 
@@ -69,6 +69,95 @@ describe("inbox: a switch found in the fetch clears the acknowledged ids (A3 dec
     await s.inbox.poll(false);
     expect(s.seen).toEqual(["from a", "from b"]);
     expect(s.acks).toEqual([{ url: "http://b", ids: [2] }]);
+    s.inbox.stop();
+  });
+
+  it("M4 decision 1: the old broker's unread message moves to carried; the new broker's same id is taken and not lost", async () => {
+    const s = setup();
+    // like attach before the confirm: a handler leaves the pull message unread (kept in the buffer)
+    s.inbox.onMessage((m: InboundMessage) => (m.text === "from a" ? KEEP_UNREAD : undefined));
+    s.next["http://a"] = [msg(3, "from a")];
+    await s.inbox.poll(false);
+    expect(s.acks).toEqual([]);
+    s.switchTo("http://b");
+    s.next["http://b"] = [msg(3, "from b")];
+    await s.inbox.poll(false);
+    expect(s.seen).toEqual(["from a", "from b"]);
+    // only the new broker's message is acknowledged, on the new broker; nothing goes to the old one
+    expect(s.acks).toEqual([{ url: "http://b", ids: [3] }]);
+    // the old one is not lost: check_messages returns it (carried), and nothing more is acknowledged
+    const taken = await s.inbox.checkMessages();
+    expect(taken.map((m) => m.text)).toEqual(["from a"]);
+    expect(s.acks).toEqual([{ url: "http://b", ids: [3] }]);
+    s.inbox.stop();
+  });
+
+  it("M4 decision 1: an attach-like notice for the new broker's same id goes out after the switch", async () => {
+    const s = setup();
+    // attach's shape: a pull message is noticed once and kept unread; a switch forgets the noticed ids
+    const noticed = new Set<number>();
+    const notices: string[] = [];
+    s.inbox.onMessage((m: InboundMessage) => {
+      if (!noticed.has(m.id)) {
+        noticed.add(m.id);
+        notices.push(m.text);
+      }
+      return KEEP_UNREAD;
+    });
+    s.inbox.onBrokerSwitch(() => noticed.clear());
+    s.next["http://a"] = [msg(4, "from a")];
+    await s.inbox.poll(false);
+    s.switchTo("http://b");
+    s.next["http://b"] = [msg(4, "from b")];
+    await s.inbox.poll(false);
+    expect(notices).toEqual(["from a", "from b"]);
+    expect(s.acks).toEqual([]);
+    const taken = await s.inbox.checkMessages();
+    expect(taken.map((m) => m.text)).toEqual(["from a", "from b"]);
+    // check_messages acknowledges only the new broker's buffered id, on the new broker
+    expect(s.acks).toEqual([{ url: "http://b", ids: [4] }]);
+    s.inbox.stop();
+  });
+
+  it("M4 decision 1: a handler running across the switch does not acknowledge its old id on the new broker", async () => {
+    const s = setup();
+    let release = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    s.inbox.onMessage(async (m: InboundMessage) => {
+      if (m.text === "from a") await gate;
+    });
+    s.next["http://a"] = [msg(5, "from a")];
+    const first = s.inbox.poll(false);
+    await new Promise((r) => setTimeout(r, 20));
+    s.switchTo("http://b");
+    await s.inbox.poll(false);
+    release();
+    await first;
+    await new Promise((r) => setTimeout(r, 20));
+    expect(s.acks).toEqual([]);
+    s.inbox.stop();
+  });
+
+  it("M4 decision 1: a handler keeping across the switch does not hide the new broker's same id", async () => {
+    const s = setup();
+    let release = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    s.inbox.onMessage(async (m: InboundMessage) => {
+      if (m.text === "from a") await gate;
+      return KEEP_UNREAD;
+    });
+    s.next["http://a"] = [msg(6, "from a")];
+    const first = s.inbox.poll(false);
+    await new Promise((r) => setTimeout(r, 20));
+    s.switchTo("http://b");
+    s.next["http://b"] = [msg(6, "from b")];
+    await s.inbox.poll(false);
+    release();
+    await first;
+    await new Promise((r) => setTimeout(r, 20));
+    // the running dispatch goes round again and hands the new broker's message over (not skipped as kept)
+    expect(s.seen).toEqual(["from a", "from b"]);
+    expect(s.acks).toEqual([]);
     s.inbox.stop();
   });
 });

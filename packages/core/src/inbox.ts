@@ -109,6 +109,8 @@ export function createInbox(opts: {
   const switchListeners = new Set<() => void>();
   /** the broker the last fetch went to: a fetch from another one is a switch (set_broker or a re-resolve) */
   let fetchedUrl: string | null = null;
+  /** counts the switches found in the fetch: a handler running across one does not acknowledge its (old) id */
+  let switchCount = 0;
   /** buffered ids a handler left unread (KEEP_UNREAD): dispatch skips them; checkMessages takes them */
   const kept = new Set<number>();
   /** messages carried over from a previous broker (see `carryOver`); already acknowledged there */
@@ -271,6 +273,7 @@ export function createInbox(opts: {
           if (localBuffer.indexOf(entry) === -1 || kept.has(entry.id)) continue;
           let ok = true;
           let keep = false;
+          const switchSeen = switchCount;
           try {
             const hs = handlers.slice();
             for (let j = 0; j < hs.length; j++) if ((await (hs[j] as (m: InboundMessage) => unknown)(entry)) === KEEP_UNREAD) keep = true;
@@ -282,6 +285,9 @@ export function createInbox(opts: {
             failed = true;
             continue;
           }
+          // the broker switched while the handler ran: the entry went to `carried`; its id means nothing on the new
+          // one (neither kept nor acknowledged)
+          if (switchCount !== switchSeen) continue;
           if (keep) {
             kept.add(entry.id);
             continue;
@@ -340,6 +346,16 @@ export function createInbox(opts: {
       // message ids are per broker (like carryOver): the old broker's acknowledged / held ids must not drop the new one's
       doneIds.clear();
       ackPending.length = 0;
+      // the old broker's unacknowledged messages go to `carried` like the end of carryOverOnce (no poll / ack of the
+      // old one here): left in the buffer, their ids would hide the new broker's same ids and be acknowledged there
+      // (form 117 (2), M4 decision 1)
+      switchCount++;
+      carried.push(...localBuffer.filter((m) => m.mode !== "ping"));
+      carriedNotified = false;
+      localBuffer.length = 0;
+      kept.clear();
+      notifiedIds.clear();
+      if (carried.length > MAX_BUFFER) carried.splice(0, carried.length - MAX_BUFFER);
       for (const fn of [...switchListeners]) {
         try {
           fn();
