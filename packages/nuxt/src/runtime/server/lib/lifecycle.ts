@@ -36,6 +36,11 @@ export function failureModeOf(preset: string | undefined): StartupFailure {
   return preset === 'node-listener' ? 'reject' : 'exit'
 }
 
+/** Prerender (`nitro-prerender`) builds pages only: it does not connect (design 形122 (3)). */
+export function connectsIn(preset: string | undefined): boolean {
+  return preset !== 'nitro-prerender'
+}
+
 export interface StartDeps {
   options: AgentMessengerOptions
   /** Defaults to `new AgentMessenger(o)` (replaced in tests). */

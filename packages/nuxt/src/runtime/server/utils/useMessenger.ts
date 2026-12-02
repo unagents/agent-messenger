@@ -5,6 +5,7 @@ import { getStore } from '../lib/lifecycle'
  * The `AgentMessenger` of this Nitro process (one server = one peer, design 6.2), plus `ready()`.
  * The methods that talk to the broker wait for the one `connect()` of the plugin: they go on when it succeeded and fail
  * with its coded error when it failed. `on`・`off`・`state`・`peer`・`tools` are the messenger's own (no wait).
+ * `close()` goes through the same clean-up as the Nitro `close` hook (relay handlers off, store cleared; design 形122 (4)).
  */
 export type MessengerApi = AgentMessenger & {
   /** The result of the plugin's `connect()`: resolves when connected, rejects with its `MessengerError` (code). */
@@ -26,6 +27,7 @@ export function useMessenger(): MessengerApi {
     api = new Proxy(m, {
       get(target, key) {
         if (key === 'ready') return ready
+        if (key === 'close') return () => entry.stop()
         const v = Reflect.get(target, key, target) as unknown
         if (typeof v !== 'function') return v
         const fn = v as (...a: unknown[]) => unknown

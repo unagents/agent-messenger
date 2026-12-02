@@ -1,4 +1,5 @@
 import type { z } from 'zod'
+import { NOT_CONNECTED } from '@unagents/messenger-core'
 import type { ToolSet } from '@unagents/messenger-core'
 import { toolDescriptors } from '@unagents/messenger-core/tools'
 import type { ToolResult } from '@unagents/messenger-core/tools'
@@ -19,7 +20,8 @@ export type ToolSource = Pick<ToolSet, 'list' | 'call'>
  * Map the tools of the `AgentMessenger` (its ToolSet, design 5.8 / 6.2) to the shape `defineMcpTool` of
  * @nuxtjs/mcp-toolkit takes. The list comes from `getTools()` when the messenger exists (else the default set);
  * `getTools` is evaluated on every call so a reloaded worker uses its current messenger.
- * Unregistered guard, unknown tool and the `Error (<name>): ...` wrapping come from the ToolSet.
+ * Unregistered guard, unknown tool and the `Error (<name>): ...` wrapping come from the ToolSet. Without a messenger (not
+ * started, prerender, or closed) the answer is the core code `NOT_CONNECTED: ...` (design 6.2 / 形122 (5)).
  * `ready` (optional) is awaited before a call: the plugin's connect result (design 6.2).
  */
 export function toMcpToolDefinitions(getTools: () => ToolSource | undefined, ready?: () => Promise<void> | undefined): McpToolDefinitionInput[] {
@@ -32,7 +34,7 @@ export function toMcpToolDefinitions(getTools: () => ToolSource | undefined, rea
     inputSchema: jsonSchemaToZodShape(d.inputSchema),
     handler: async (args) => {
       const t = getTools()
-      if (!t) return { content: [{ type: 'text', text: 'Not registered with broker yet' }], isError: true }
+      if (!t) return { content: [{ type: 'text', text: `${NOT_CONNECTED}: messenger not started (call connect() first)` }], isError: true }
       try {
         await ready?.()
       }

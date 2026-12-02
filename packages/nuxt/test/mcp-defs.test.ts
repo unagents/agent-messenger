@@ -82,12 +82,12 @@ describe('toMcpToolDefinitions', () => {
     expect(posts).toHaveLength(0)
   })
 
-  it('answers "Not registered with broker yet" without a messenger', async () => {
+  it('answers the core code NOT_CONNECTED without a messenger', async () => {
     const defs = toMcpToolDefinitions(() => undefined)
     for (const d of defs) {
       const r = await d.handler({})
       expect(r.isError).toBe(true)
-      expect(r.content[0].text).toBe('Not registered with broker yet')
+      expect(r.content[0].text).toBe('NOT_CONNECTED: messenger not started (call connect() first)')
     }
   })
 

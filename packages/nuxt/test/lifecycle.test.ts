@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { BROKER_UNREACHABLE, CodedError } from '@unagents/messenger-core'
 import type { AgentMessenger } from '@unagents/messenger-core'
-import { HOOK_EVENTS, failureModeOf, getStore, startMessenger } from '../src/runtime/server/lib/lifecycle'
+import { HOOK_EVENTS, connectsIn, failureModeOf, getStore, startMessenger } from '../src/runtime/server/lib/lifecycle'
 import type { HookCaller } from '../src/runtime/server/lib/lifecycle'
 
 interface Fake {
@@ -85,6 +85,13 @@ describe('startMessenger (design 6.2: one connect, no retry loop)', () => {
     expect(failureModeOf('node-server')).toBe('exit')
     expect(failureModeOf('nitro-dev')).toBe('exit')
     expect(failureModeOf(undefined)).toBe('exit')
+  })
+
+  it('connectsIn: prerender does not connect, the other presets do', () => {
+    expect(connectsIn('nitro-prerender')).toBe(false)
+    expect(connectsIn('node-server')).toBe(true)
+    expect(connectsIn('nitro-dev')).toBe(true)
+    expect(connectsIn(undefined)).toBe(true)
   })
 
   it('a successful connect resolves ready and logs the peer id', async () => {

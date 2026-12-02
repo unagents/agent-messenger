@@ -86,6 +86,19 @@ describe('useMessenger: the AgentMessenger plus ready() (design 6.2)', () => {
     expect(m.peer.id).toBe('p1')
   })
 
+  it('close() goes through the entry stop (the same clean-up as the Nitro close hook)', async () => {
+    const entry = install()
+    let stops = 0
+    ;(entry as { stop: () => Promise<void> }).stop = async () => {
+      stops++
+      getStore().current = undefined
+    }
+    await useMessenger().close()
+    expect(stops).toBe(1)
+    expect(calls.some((c) => c.fn === 'close')).toBe(false)
+    expect(getStore().current).toBeUndefined()
+  })
+
   it('returns the same object for the same messenger', () => {
     install()
     expect(useMessenger()).toBe(useMessenger())
