@@ -109,7 +109,7 @@ export function createInbox(opts: {
   const switchListeners = new Set<() => void>();
   /** the broker the last fetch went to: a fetch from another one is a switch (set_broker or a re-resolve) */
   let fetchedUrl: string | null = null;
-  /** counts the switches found in the fetch: a handler running across one does not acknowledge its (old) id */
+  /** counts the switches (found in the fetch, or carryOver): a handler running across one does not acknowledge its (old) id */
   let switchCount = 0;
   /** buffered ids a handler left unread (KEEP_UNREAD): dispatch skips them; checkMessages takes them */
   const kept = new Set<number>();
