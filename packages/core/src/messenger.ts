@@ -979,15 +979,21 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       const sfSig = startFail?.signal ?? null;
       const sfErr = startFailed;
       const sig = sfSig ? AbortSignal.any([closeAbort.signal, sfSig]) : closeAbort.signal;
-      let r: Awaited<ReturnType<typeof broker.post>>;
-      try {
-        r = await postWithNameRetry(() => broker.post("/set-name", { id, name }), log, undefined, sig);
-      } catch (e) {
-        if (sfSig?.aborted && !closeAbort.signal.aborted && sfErr) {
-          const se = await sfErr;
-          throw se instanceof CodedError ? new CodedError(se.message, se.code) : new CodedError(errorMessage(se), "UNKNOWN");
-        }
+      const startFailure = async (): Promise<never> => {
+        const se = await sfErr;
+        throw se instanceof CodedError ? new CodedError(se.message, se.code) : new CodedError(errorMessage(se), "UNKNOWN");
+      };
+      const r = await postWithNameRetry(() => broker.post("/set-name", { id, name }), log, undefined, sig).catch((e) => {
+        if (sfSig?.aborted && !closeAbort.signal.aborted && sfErr) return startFailure();
         throw e;
+      });
+      // the start failed while a /set-name was on the way: its answer is not used (形111)
+      if (sfSig?.aborted && !closed && sfErr) {
+        if (r.ok && "id" in r && typeof r.id === "string" && r.id !== id) {
+          // the takeover went through: the inherited id must not stay registered
+          await broker.post("/unregister", { id: r.id }).catch(() => {});
+        }
+        return startFailure();
       }
       if (!r.ok) throw new CodedError(`Failed: ${brokerErrorText(r)}`, ("code" in r && r.code) || "SET_NAME_FAILED");
       // taking over the name's holder: the broker answers with that registration's id, used from now on

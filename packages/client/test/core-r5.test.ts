@@ -148,6 +148,7 @@ describe("形108 (1): a re-resolve queued behind setName keeps the start's signa
       return { ok: true };
     });
     const c = client(b, 60_000);
+    const name0 = c.peer.name;
     try {
       const p = c.connect();
       p.catch(() => {});
@@ -173,9 +174,39 @@ describe("形108 (1): a re-resolve queued behind setName keeps the start's signa
       expect(routes(b).filter((r) => r.startsWith("/register"))).toEqual(["/register:"]);
       expect(routes(b).filter((r) => r.startsWith("/set-name")).length).toBe(setNames);
       expect(c.peer.id).toBe(null);
-      expect(c.peer.name).not.toBe("x");
+      expect(c.peer.name).toBe(name0);
     } finally {
       pending = false;
+      await c.close();
+      await srv.close();
+    }
+  });
+
+  it("a /set-name on the way when the start fails: its takeover is taken back, setName ends with the start's code (形111)", async () => {
+    const srv = await eventsServer("hold");
+    let answerSetName: (v: unknown) => void = () => {};
+    const b = fakeBroker(srv.url, (route) => {
+      if (route === "/register") return { id: "id1" };
+      if (route === "/set-name") return new Promise((r) => (answerSetName = r));
+      return { ok: true };
+    });
+    const c = client(b, 60_000);
+    const name0 = c.peer.name;
+    try {
+      const p = c.connect();
+      p.catch(() => {});
+      await until(() => routes(b).includes("/register:") && srv.held.length === 1);
+      const s = c.setName("x");
+      s.catch(() => {});
+      await until(() => routes(b).includes("/set-name:id1"));
+      srv.answerOld(); // the start fails while the /set-name is on the way
+      await expect(p).rejects.toMatchObject({ code: "BROKER_TOO_OLD" });
+      answerSetName({ ok: true, id: "id9" }); // the takeover went through at the broker
+      await expect(s).rejects.toMatchObject({ code: "BROKER_TOO_OLD" });
+      expect(routes(b)).toContain("/unregister:id9");
+      expect(c.peer.id).toBe(null);
+      expect(c.peer.name).toBe(name0);
+    } finally {
       await c.close();
       await srv.close();
     }
