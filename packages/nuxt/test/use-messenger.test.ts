@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { AgentMessenger, NOT_CONNECTED } from '@unagents/messenger-core'
-import { getStore } from '../src/runtime/server/lib/lifecycle'
+import { AgentMessenger, CLOSED, NOT_CONNECTED } from '@unagents/messenger-core'
+import { getStore, startMessenger } from '../src/runtime/server/lib/lifecycle'
 import type { MessengerEntry } from '../src/runtime/server/lib/lifecycle'
 import { useMessenger } from '../src/runtime/server/utils/useMessenger'
 
@@ -40,19 +40,56 @@ function install(m: AgentMessenger = fakeMessenger()): MessengerEntry {
   return entry
 }
 
+let savedClosed: boolean | undefined
+
 beforeEach(() => {
   saved = getStore().current
+  savedClosed = getStore().closed
   calls.length = 0
 })
 
 afterEach(() => {
   getStore().current = saved
+  getStore().closed = savedClosed
 })
 
 describe('useMessenger: the AgentMessenger plus ready() (design 6.2)', () => {
-  it('throws when the plugin is not loaded', () => {
+  it('throws the core code NOT_CONNECTED when the plugin is not loaded (or prerender: the plugin does not start)', () => {
     getStore().current = undefined
-    expect(() => useMessenger()).toThrow('not initialised')
+    getStore().closed = undefined
+    let err: unknown
+    try {
+      useMessenger()
+    }
+    catch (e) {
+      err = e
+    }
+    expect((err as { code?: unknown }).code).toBe(NOT_CONNECTED)
+    expect((err as Error).message).toMatch(/^NOT_CONNECTED: /)
+  })
+
+  it('throws the core code CLOSED after close (useMessenger().close() and the Nitro close hook share entry.stop)', async () => {
+    const m = fakeMessenger() as unknown as Record<string, unknown>
+    m.connect = async () => {}
+    m.close = async () => {}
+    const entry = startMessenger({ options: {}, create: () => m as unknown as AgentMessenger, log: () => {} })
+    await entry.ready
+    expect(useMessenger()).toBeDefined()
+    await useMessenger().close()
+    let err: unknown
+    try {
+      useMessenger()
+    }
+    catch (e) {
+      err = e
+    }
+    expect((err as { code?: unknown }).code).toBe(CLOSED)
+    expect((err as Error).message).toMatch(/^CLOSED: /)
+    // the next start (HMR, a new worker) clears the mark
+    const again = startMessenger({ options: {}, create: () => m as unknown as AgentMessenger, log: () => {} })
+    await again.ready
+    expect(useMessenger()).toBeDefined()
+    await again.stop()
   })
 
   it('the tool-named methods wait for the connect, then call the messenger with the same arguments', async () => {

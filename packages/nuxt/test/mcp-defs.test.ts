@@ -91,6 +91,15 @@ describe('toMcpToolDefinitions', () => {
     }
   })
 
+  it('answers the core code CLOSED after close', async () => {
+    const defs = toMcpToolDefinitions(() => undefined, undefined, () => true)
+    for (const d of defs) {
+      const r = await d.handler({})
+      expect(r.isError).toBe(true)
+      expect(r.content[0].text).toBe('CLOSED: messenger closed')
+    }
+  })
+
   it('evaluates getTools on every call', async () => {
     let current: ToolSource | undefined
     const send = toMcpToolDefinitions(() => current).find((d) => d.name === 'check_messages')!

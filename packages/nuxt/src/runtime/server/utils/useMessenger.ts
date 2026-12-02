@@ -1,5 +1,5 @@
 import type { AgentMessenger } from '@unagents/messenger-core'
-import { getStore } from '../lib/lifecycle'
+import { absentError, getStore } from '../lib/lifecycle'
 
 /**
  * The `AgentMessenger` of this Nitro process (one server = one peer, design 6.2), plus `ready()`.
@@ -17,9 +17,14 @@ const NO_WAIT = new Set<PropertyKey>(['on', 'off', 'state', 'close', 'connect', 
 
 const proxies = new WeakMap<object, MessengerApi>()
 
+/**
+ * Throws the core coded error when there is no messenger: `CLOSED` after close, `NOT_CONNECTED` before the plugin started
+ * one or while prerendering (design 6.2; the core methods use the same codes).
+ */
 export function useMessenger(): MessengerApi {
-  const entry = getStore().current
-  if (!entry) throw new Error('[messenger] not initialised (module plugin not loaded or closed)')
+  const store = getStore()
+  const entry = store.current
+  if (!entry) throw absentError(store)
   const m = entry.messenger
   let api = proxies.get(m)
   if (!api) {

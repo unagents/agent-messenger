@@ -1,4 +1,4 @@
-import { AgentMessenger, BROKER_UNREACHABLE, CodedError, createBrokerClient, loadConfig, normalizeBrokerUrl } from '@unagents/messenger-core'
+import { AgentMessenger, BROKER_UNREACHABLE, CLOSED, CodedError, NOT_CONNECTED, createBrokerClient, loadConfig, normalizeBrokerUrl } from '@unagents/messenger-core'
 import type { AgentMessengerOptions, InboundMessage, MessageEventName } from '@unagents/messenger-core'
 
 const STORE_KEY = Symbol.for('@unagents/messenger-nuxt')
@@ -16,6 +16,20 @@ export interface MessengerEntry {
 
 export interface MessengerStore {
   current?: MessengerEntry
+  /** Set when the current entry was closed (Nitro `close` or `useMessenger().close()`); cleared by the next start. */
+  closed?: boolean
+}
+
+/** The core code for "no messenger here" (design 6.2): CLOSED after close, else NOT_CONNECTED (not started, prerender). */
+export function absentCode(store: MessengerStore = getStore()): typeof CLOSED | typeof NOT_CONNECTED {
+  return store.closed ? CLOSED : NOT_CONNECTED
+}
+
+/** The coded error `useMessenger()` throws without a messenger (same message form as core: `CODE: text`). */
+export function absentError(store: MessengerStore = getStore()): CodedError {
+  const code = absentCode(store)
+  const text = code === CLOSED ? 'messenger closed' : 'messenger not started (module plugin not loaded, or prerender)'
+  return new CodedError(`${code}: ${text}`, code)
 }
 
 export function getStore(g: object = globalThis): MessengerStore {
@@ -165,11 +179,15 @@ export function startMessenger(deps: StartDeps): MessengerEntry {
         catch (e) {
           log(`close failed: ${errText(e)}`)
         }
-        if (store.current === entry) store.current = undefined
+        if (store.current === entry) {
+          store.current = undefined
+          store.closed = true
+        }
       })()
       return stopPromise
     },
   }
   store.current = entry
+  store.closed = false
   return entry
 }
