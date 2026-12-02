@@ -98,6 +98,12 @@ export interface ChannelGateOptions {
   onGiveUp(reason: string): void;
   /** Token source (tests). */
   newToken?: () => string;
+  /**
+   * Whether the client is taken to have a confirm from the start (default true: the stdio flow, every unconfirmed call
+   * counts toward UNCONFIRMED_CALL_LIMIT). false (attach's `confirm: "manual"`, form 120 (2)): an unconfirmed call counts
+   * only after a confirm went out by start() or on an earlier call's own stream.
+   */
+  confirmOffered?: boolean;
 }
 
 /**
@@ -110,18 +116,23 @@ export function createChannelGate(opts: ChannelGateOptions) {
   const tokens = new Set<string>();
   let confirmed = false;
   let unconfirmedCalls = 0;
+  /** a confirm is taken to have reached the client (see confirmOffered) */
+  let offered = opts.confirmOffered ?? true;
   let held: ChannelEvent[] = [];
   /** the inbox's redelivery (push + ack, unread + notified ids), run on confirm */
   let redeliver: ((first?: () => Promise<void>) => Promise<void>) | null = null;
   let streamError: StreamError | null = null;
 
-  async function sendConfirm() {
+  /** `via`: the send of one tool call (its own stream, form 120 (2)); default opts.send */
+  async function sendConfirm(via?: (ev: ChannelEvent) => Promise<void>): Promise<boolean> {
     const t = newToken();
     tokens.add(t);
     try {
-      await opts.send(confirmEvent(t));
+      await (via ?? opts.send)(confirmEvent(t));
+      return true;
     } catch (e) {
       opts.log(`Channel confirm FAILED: ${e instanceof Error ? e.message : String(e)}`);
+      return false;
     }
   }
 
@@ -197,8 +208,10 @@ export function createChannelGate(opts: ChannelGateOptions) {
 
   return {
     notifier,
-    /** Send the first confirm event (after initialize). */
-    start: sendConfirm,
+    /** Send the first confirm event (after initialize, or when the caller says so: attach's `confirm: "manual"`). */
+    async start(): Promise<void> {
+      if (await sendConfirm()) offered = true;
+    },
     isConfirmed: () => confirmed,
     /** Stream state from the receiver (unit c). */
     onStreamState(state: StreamState, error?: StreamError) {
@@ -207,8 +220,11 @@ export function createChannelGate(opts: ChannelGateOptions) {
     tools(list: ToolDescriptor[]): ToolDescriptor[] {
       return [...list, CONFIRM_TOOL_DESCRIPTOR];
     },
-    /** Gate one tool call; `next` runs the real tool. */
-    async call(name: string, args: Record<string, unknown>, next: () => Promise<ToolResult>): Promise<ToolResult> {
+    /**
+     * Gate one tool call; `next` runs the real tool. `via` sends a notice on this call's own stream (the SDK's
+     * extra.sendNotification): the confirm sent again before the confirm goes there (form 120 (2)).
+     */
+    async call(name: string, args: Record<string, unknown>, next: () => Promise<ToolResult>, via?: (ev: ChannelEvent) => Promise<void>): Promise<ToolResult> {
       if (name === CONFIRM_TOOL) {
         if (confirmed) return text(JSON.stringify({ ok: true, already: true }));
         const t = typeof args.token === "string" ? args.token : "";
@@ -217,9 +233,11 @@ export function createChannelGate(opts: ChannelGateOptions) {
         return text(JSON.stringify({ ok: true, already: false }));
       }
       if (!confirmed) {
-        unconfirmedCalls++;
-        await sendConfirm();
-        if (unconfirmedCalls >= UNCONFIRMED_CALL_LIMIT) queueMicrotask(() => opts.onGiveUp(UNCONFIRMED_EXIT_REASON));
+        // a call that comes before any confirm could reach the client is not counted (form 120 (2)(c))
+        const counted = offered;
+        if (counted) unconfirmedCalls++;
+        if ((await sendConfirm(via)) && via) offered = true;
+        if (counted && unconfirmedCalls >= UNCONFIRMED_CALL_LIMIT) queueMicrotask(() => opts.onGiveUp(UNCONFIRMED_EXIT_REASON));
         return text(UNCONFIRMED_TEXT, true);
       }
       if (streamError) return text(`${streamError.code}: ${streamError.message}`, true);

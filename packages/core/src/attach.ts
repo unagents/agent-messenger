@@ -17,7 +17,11 @@ const METHOD_NOT_FOUND = -32601;
 export interface McpServerLike {
   registerCapabilities(capabilities: object): void;
   // a method (not a function property): the SDK's Server, whose request type is narrower, is assignable under strict
-  fallbackRequestHandler?(request: { method: string; params?: unknown }, extra: { signal: AbortSignal }): Promise<unknown>;
+  // extra.sendNotification (the SDK gives it): a notice on the request's own stream (relatedRequestId, form 120 (2))
+  fallbackRequestHandler?(
+    request: { method: string; params?: unknown },
+    extra: { signal: AbortSignal; sendNotification?(n: { method: string; params?: unknown }): Promise<void> }
+  ): Promise<unknown>;
   notification(n: { method: string; params?: unknown }): Promise<void>;
   oninitialized?: () => void;
 }
@@ -27,7 +31,20 @@ export interface AttachOptions {
   channel?: boolean;
   /** Called when the confirm did not come within the limit (default: close the messenger; the core does not exit). */
   onGiveUp?(reason: string): void;
+  /**
+   * When the channel confirm starts (form 120 (2)). "initialized" (default): right after initialized (the stdio flow).
+   * "manual": the caller starts it (AgentMessenger.startChannelConfirm), e.g. once the streamable HTTP client's GET
+   * stream is open; until a confirm went out, unconfirmed tool calls do not count toward the give-up limit.
+   * Either way, a tool call before the confirm gets the confirm again on its own stream.
+   */
+  confirm?: "initialized" | "manual";
 }
+
+/**
+ * What attachTo gives back: the remover of what attach put on the target and the server (the messenger calls it on
+ * close), with startConfirm: send the channel confirm now (no-op without the channel, after the confirm or after it).
+ */
+export type Attached = (() => void) & { startConfirm(): Promise<void> };
 
 type MessageEventName = "message" | "push" | "ping" | "peer_down";
 type DefaultAction = (event: InboundMessage) => "keep" | "ack" | Promise<"keep" | "ack">;
@@ -56,9 +73,9 @@ export interface AttachTarget {
   close(): Promise<void>;
 }
 
-/** Returns the remover of the listeners attach put on the target (the messenger calls it on close). */
-export function attachTo(target: AttachTarget, server: McpServerLike, opts: AttachOptions = {}): () => void {
+export function attachTo(target: AttachTarget, server: McpServerLike, opts: AttachOptions = {}): Attached {
   const channel = opts.channel ?? true;
+  const manual = opts.confirm === "manual";
   const caps: Record<string, unknown> = { tools: { listChanged: true } };
   if (channel) caps.experimental = { "claude/channel": {} };
   try {
@@ -78,6 +95,7 @@ export function attachTo(target: AttachTarget, server: McpServerLike, opts: Atta
       send: (ev) => (detached ? Promise.resolve() : server.notification({ method: CHANNEL_METHOD, params: ev })),
       log: target.log,
       onGiveUp: opts.onGiveUp ?? (() => void target.close().catch(() => {})),
+      confirmOffered: !manual,
     });
     gate = g;
     // the default behaviour's notices go out on the channel through the default actions (design 5.16, form 109 (1)):
@@ -195,12 +213,15 @@ export function attachTo(target: AttachTarget, server: McpServerLike, opts: Atta
         if (!detached) void g.start();
       }, 0);
     };
-    server.oninitialized = init;
-    undo.push(() => {
-      if (timer) clearTimeout(timer);
-      timer = null;
-      if (server.oninitialized === init) server.oninitialized = prevInit;
-    });
+    // "manual": nothing on initialized; the caller starts the confirm (form 120 (2)(a))
+    if (!manual) {
+      server.oninitialized = init;
+      undo.push(() => {
+        if (timer) clearTimeout(timer);
+        timer = null;
+        if (server.oninitialized === init) server.oninitialized = prevInit;
+      });
+    }
   }
 
   const tools = target.tools;
@@ -216,8 +237,12 @@ export function attachTo(target: AttachTarget, server: McpServerLike, opts: Atta
       const name = p.name ?? "";
       const args = p.arguments ?? {};
       const run = () => tools.call(name, args, { signal: extra?.signal });
+      // the confirm sent again before the confirm goes on this call's own stream: on streamable HTTP it reaches the
+      // client in the answer of the POST, before any GET stream is open (form 120 (2)(b))
+      const send = extra?.sendNotification?.bind(extra);
+      const via = send ? (ev: unknown) => (detached ? Promise.resolve() : send({ method: CHANNEL_METHOD, params: ev })) : undefined;
       // after close the runner answers CLOSED (form 112 (1)); the gate is off with the rest
-      return gate && !detached ? gate.call(name, args, run) : run();
+      return gate && !detached ? gate.call(name, args, run, via) : run();
     }
     if (prevFallback) return prevFallback(request, extra);
     throw Object.assign(new Error(`Method not found: ${request.method}`), { code: METHOD_NOT_FOUND });
@@ -231,7 +256,7 @@ export function attachTo(target: AttachTarget, server: McpServerLike, opts: Atta
       server.notification({ method: LIST_CHANGED_METHOD }).catch((e) => target.log(`list_changed FAILED: ${e instanceof Error ? e.message : String(e)}`));
     })
   );
-  return () => {
+  const detach = () => {
     if (detached) return;
     detached = true;
     for (const fn of undo.splice(0).reverse()) {
@@ -242,4 +267,10 @@ export function attachTo(target: AttachTarget, server: McpServerLike, opts: Atta
       }
     }
   };
+  return Object.assign(detach, {
+    startConfirm: async () => {
+      if (!gate || detached || gate.isConfirmed()) return;
+      await gate.start();
+    },
+  });
 }

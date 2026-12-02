@@ -46,7 +46,7 @@ export default defineNuxtConfig({
 
 ## core の attach（0.14.0〜）
 
-`@unagents/messenger-core` の `AgentMessenger.attach(server, { channel?, onGiveUp? })` は、道具と channel の知らせを MCP の server（公式 SDK の `Server` か、同じ 4 つの口を持つ物）に載せる。
+`@unagents/messenger-core` の `AgentMessenger.attach(server, { channel?, onGiveUp?, confirm? })` は、道具と channel の知らせを MCP の server（公式 SDK の `Server` か、同じ 4 つの口を持つ物）に載せる。
 
 - 呼ぶ順: `attach(server)` → `messenger.connect()` → `server.connect(transport)`。
   - `attach` は `server.connect` の前に呼ぶ。後だと `MCP_ALREADY_CONNECTED`。
@@ -56,6 +56,17 @@ export default defineNuxtConfig({
   - channel を持たない MCP の client には `attach(server, { channel: false })` を使う（確認の往復も `CHANNEL_UNCONFIRMED` も無い）。
   - 確認は時間では切れない。確認の前に `confirm_channel` の他の道具が 3 回（`UNCONFIRMED_CALL_LIMIT`）呼ばれると、`onGiveUp(reason)` が呼ばれる（`reason` は `UNCONFIRMED_EXIT_REASON`）。
   - `onGiveUp` の既定は messenger の `close()`（core は process を終えない）。その後の道具の呼び出しは `CLOSED`。終わらせ方を変える時は `onGiveUp` を渡す。
+- 確認の始め方（`confirm`。形120 (2)）:
+  - `"initialized"`（既定。stdio の今の流れ）: `initialized` の直後に確認の出来事（kind=confirm）を送る。
+  - `"manual"`: attach は自分で送らない。呼び手が `messenger.startChannelConfirm()` で始める。確認の出来事が 1 度も出ていない間の、確認の前の道具の呼び出しは、上の 3 回に数えない。
+  - どちらでも、確認の前に `confirm_channel` の他の道具が呼ばれると、確認の出来事をその呼び出しの流れ（SDK の `extra.sendNotification`。`relatedRequestId` つき）で送り直す。stdio では今と同じ知らせになる。
+- streamable HTTP（SDK の `StreamableHTTPServerTransport`）で使う時:
+  - MCP の session ごとに `Server` と `AgentMessenger` を作り、`attach` する（1 つの messenger に 1 回なので、session の間で使い回さない）。
+  - `initialized` の直後は client の GET の SSE がまだ開いておらず、SDK は request に紐づかない知らせを黙って捨てる。既定のままだと最初の確認の出来事は届かない。
+  - 確認は、client が道具を呼んだ時に、その POST の答えの stream に載って届く（上の送り直し）。client が `confirm_channel` を呼んだ後の未読・push などの知らせは、GET の SSE で、その session の client にだけ届く。
+  - 道具を待たずに確認を出したい時は `confirm: "manual"` にし、GET の SSE が開いた後に `startChannelConfirm()` を呼ぶ。
+  - SDK の `enableJsonResponse: true` では、request に紐づく知らせは答えに載らない（SDK が書かない）ので、送り直しの確認も届かない。
+- 0.14.0 の道具の組（ToolSet）は固定なので、`notifications/tools/list_changed` は出さない（形120 (4)。capability の `tools.listChanged` は今のまま `true`）。
 - `attach` は 1 つの `AgentMessenger` に 1 回だけ。2 回目は `ALREADY_ATTACHED`。`close()` の後は、attach していない messenger でも `ALREADY_ATTACHED`（server に何も付けない。形114 (3)）。`close()` で `attach` の listener は外れる。
 - 取り消された道具の呼び出し（MCP の `notifications/cancelled`）の結果は、`CALL_CANCELLED: …` の error の結果。
 - channel の部品（`createChannelGate`・知らせを組む関数・`confirm_channel` の定義・文の定数）は `@unagents/messenger-core/channel` から出る。

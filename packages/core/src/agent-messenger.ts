@@ -151,7 +151,7 @@ export class AgentMessenger {
   async attach(server: McpServerLike, opts: AttachOptions = {}): Promise<void> {
     // a closed messenger takes no attach either (form 114 (3)): nothing is put on a server for it
     if (this.#detach || this.#closed) throw new CodedError(`${ALREADY_ATTACHED}: attach was already called on this messenger, or it is closed`, ALREADY_ATTACHED);
-    const offTools = attachTo(
+    const attached = attachTo(
       {
         tools: this.tools,
         log: this.#log,
@@ -175,10 +175,23 @@ export class AgentMessenger {
       server,
       opts
     );
+    this.#startConfirm = attached.startConfirm;
     this.#detach = () => {
-      offTools();
+      attached();
       this.#linkListeners = [];
     };
+  }
+
+  /** set by attach: sends the channel confirm (form 120 (2)) */
+  #startConfirm: (() => Promise<void>) | null = null;
+
+  /**
+   * Send the channel confirm now (form 120 (2)(a)). For `attach(server, { confirm: "manual" })`: e.g. on streamable HTTP,
+   * once the client's GET stream is open. No-op before attach, without the channel, after the confirm or after close().
+   */
+  async startChannelConfirm(): Promise<void> {
+    if (this.#closed || !this.#startConfirm) return;
+    await this.#startConfirm();
   }
 
   /** handlers of the `state` event (design 5.16); the latest is the outermost */
