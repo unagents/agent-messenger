@@ -3,6 +3,10 @@ import type { LinkStateEvent, MessengerClient, MessengerClientOptions } from "./
 import type { PeerState } from "./peer.js";
 import type { BrokerInfo } from "./broker-info.js";
 import type { ProtocolInfo } from "./protocols.js";
+import type { Logger } from "./resolve.js";
+import { attachTo, type AttachOptions, type McpServerLike } from "./attach.js";
+import { createToolSet, type ToolSet } from "./tools/toolset.js";
+import { INSTRUCTIONS } from "./tools/defs.js";
 
 /** Options of `AgentMessenger` (design 5.2): the library options of `createMessengerClient`, plus `protocols`. */
 export type AgentMessengerOptions = Omit<MessengerClientOptions, "startup" | "onState"> & {
@@ -45,13 +49,58 @@ export class AgentMessenger {
   constructor(options: AgentMessengerOptions = {}) {
     const { protocols, ...rest } = options;
     this.#startup = { checkFeatures: true, protocols: (protocols ?? []).map((p) => ({ ...p })), pin: null, persist: false };
+    this.#log = rest.log ?? ((msg: string) => console.error(`[agent-messenger] ${msg}`));
     this.#c = createMessengerClient({ ...rest, startup: this.#startup, onState: (e) => this.#emitState(e) });
+  }
+
+  readonly #log: Logger;
+  #toolSet: (ToolSet & { changed(): void }) | null = null;
+  /** attach's own state listeners (not `on` handlers: they always run) */
+  #linkListeners: ((e: LinkStateEvent) => void)[] = [];
+
+  /**
+   * The tools attach puts on an MCP server (design 5.8). 0.14.0: the default set (TOOL_DEFS).
+   * The joint with the core stage 2 methods: the runner below (today the tool registry) is the one place to change.
+   */
+  get tools(): ToolSet {
+    if (!this.#toolSet) this.#toolSet = createToolSet(this.#c.registry);
+    return this.#toolSet;
+  }
+
+  /** The instructions to pass to `new Server(info, { instructions })` (design 5.15). Today the fixed text. */
+  instructions(): string {
+    return INSTRUCTIONS;
+  }
+
+  /**
+   * Put the tools and the channel notices on an MCP server (design 5.15). Call before the server connects
+   * (else MCP_ALREADY_CONNECTED). Do not set tools/list or tools/call handlers on that server yourself.
+   */
+  async attach(server: McpServerLike, opts: AttachOptions = {}): Promise<void> {
+    attachTo(
+      {
+        tools: this.tools,
+        log: this.#log,
+        setNotifier: (n) => this.#c.setNotifier(n),
+        onLinkState: (fn) => void this.#linkListeners.push(fn),
+        close: () => this.close(),
+      },
+      server,
+      opts
+    );
   }
 
   /** handlers of the `state` event (design 5.16); the latest is the outermost */
   #stateHandlers: ((event: LinkStateEvent, next: () => void) => unknown)[] = [];
 
   #emitState(e: LinkStateEvent): void {
+    for (const fn of this.#linkListeners) {
+      try {
+        fn({ ...e });
+      } catch {
+        // an attach listener that throws changes nothing in the link
+      }
+    }
     // outermost first; next() calls the one inside, the innermost next() is the default (nothing; core logs it)
     const call = (i: number): void => {
       if (i < 0) return;

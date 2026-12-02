@@ -57,6 +57,8 @@ export interface Inbox {
   carryOver(): Promise<void>;
   /** Stop polling and dispatching (the client is closing). Pending work ends at its next step. */
   stop(): void;
+  /** Set the notifier after creation (attach, design 5.15/5.16). Same as passing it to createInbox. */
+  setNotifier(n: Notifier): void;
 }
 
 const MAX_BUFFER = 200;
@@ -77,7 +79,9 @@ export function createInbox(opts: {
   /** Declared protocols: marks messages with `meta` and remembers who spoke which version. */
   protocols?: ProtocolState;
 }): Inbox {
-  const { broker, peer, log, notifier, protocols } = opts;
+  const { broker, peer, log, protocols } = opts;
+  /** set at creation (stdio host) or later by attach (setNotifier) */
+  let notifier = opts.notifier;
   /** messages received but not yet acknowledged */
   const localBuffer: InboundMessage[] = [];
   /** ids already covered by an unread notice (cleared by checkMessages) */
@@ -345,6 +349,10 @@ export function createInbox(opts: {
     });
   }
   if (notifier?.bindRedeliver) notifier.bindRedeliver(redeliver);
+  function setNotifier(n: Notifier): void {
+    notifier = n;
+    if (n.bindRedeliver) n.bindRedeliver(redeliver);
+  }
 
   async function checkMessages(): Promise<InboundMessage[]> {
     await fetchForHandlers();
@@ -418,5 +426,5 @@ export function createInbox(opts: {
     clearRetry();
   }
 
-  return { poll, checkMessages, onMessage, carryOver, stop };
+  return { poll, checkMessages, onMessage, carryOver, stop, setNotifier };
 }

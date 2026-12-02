@@ -19,3 +19,6 @@ export { ABORTED, CodedError } from "./peer.js";
 export { BROKER_TOO_OLD_MESSAGE } from "./event-stream.js";
 export type { StreamError, StreamEvent, StreamHandlers, StreamState } from "@unagents/messenger-protocol";
 export type { MessageMeta, MessageMode, Peer, PeerScope, ProtocolDecl, ProtocolDefinition } from "@unagents/messenger-protocol";
+export { MCP_ALREADY_CONNECTED, LIST_CHANGED_METHOD } from "./attach.js";
+export type { McpServerLike, AttachOptions } from "./attach.js";
+export type { ToolSet } from "./tools/toolset.js";
