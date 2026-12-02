@@ -13,6 +13,8 @@
 - 非対話（`claude -p`、Agent SDK）では channel が登録されないので使えない。
 - 新しい client は新しい broker が要る。古い broker（`/events` が無い）には `BROKER_TOO_OLD` の error を返し、broker の再解決を続ける。
 - 新しい broker は 0.12 系の client も受ける（`/poll-messages` で今までどおり動く）。
+- 実測（2026-12-02、一時の broker）: 新しい broker は 0.10.0 と 0.12.3 の library の client を受けた（登録、`list_peers`、send の pull と push、`checkMessages`、heartbeat、unregister が通った）。版を申告しない生の HTTP（`/register` → `/send-message` → `/poll-messages` → `/acknowledge-messages` → `/heartbeat` → `/unregister`）も通った。0.11 は測っていない。
+- 新しい library の client を古い broker に繋ぐと、connect は成功するが broker からの配信は来ない（log に `BROKER_TOO_OLD`）。道具を `BROKER_TOO_OLD` で止めるのは MCP の本体だけ。なので library を broker より先に上げない。
 
 ## 新しい機能
 
