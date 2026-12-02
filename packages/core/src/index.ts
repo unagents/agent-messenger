@@ -13,6 +13,7 @@ export type { MessengerClient, MessengerClientOptions, SendResult } from "./mess
 export type { PeerProtocolFilter, ProtocolDetail, ProtocolInfo, ProtocolPeer } from "./protocols.js";
 export type { InboundMessage, MessageHandler } from "./inbox.js";
 export type { PeerState } from "./peer.js";
+export { ABORTED, CodedError } from "./peer.js";
 export { BROKER_TOO_OLD_MESSAGE } from "./event-stream.js";
 export type { StreamError, StreamEvent, StreamHandlers, StreamState } from "@unagents/messenger-protocol";
 export type { MessageMeta, MessageMode, Peer, PeerScope, ProtocolDecl, ProtocolDefinition } from "@unagents/messenger-protocol";

@@ -59,8 +59,17 @@ export class CodedError extends Error {
   }
 }
 
-export type Sleep = (ms: number) => Promise<void>;
-const defaultSleep: Sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+export type Sleep = (ms: number, signal?: AbortSignal) => Promise<void>;
+/** stops its timer when `signal` aborts (an aborted wait must not delay the exit) */
+const defaultSleep: Sleep = (ms, signal) =>
+  new Promise((r) => {
+    const t = setTimeout(() => {
+      signal?.removeEventListener("abort", stop);
+      r();
+    }, ms);
+    const stop = () => clearTimeout(t);
+    signal?.addEventListener("abort", stop, { once: true });
+  });
 
 /** Text of a broker error: the broker's `error` already starts with its `code` (no doubling). */
 export function brokerErrorText(r: { error: string; code?: string }): string {
@@ -101,7 +110,7 @@ function abortableSleep(sleep: Sleep, ms: number, signal?: AbortSignal): Promise
   return new Promise((resolve, reject) => {
     const onAbort = () => reject(new CodedError(`${ABORTED}: name wait stopped`, ABORTED));
     signal.addEventListener("abort", onAbort, { once: true });
-    sleep(ms).then(
+    sleep(ms, signal).then(
       () => {
         signal.removeEventListener("abort", onAbort);
         resolve();

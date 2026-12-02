@@ -11,7 +11,7 @@ import type { ClientConfig, Env } from "./config.js";
 import { createEventStream } from "./event-stream.js";
 import { createInbox } from "./inbox.js";
 import type { InboundMessage, MessageHandler, Notifier } from "./inbox.js";
-import { brokerErrorText, CodedError, createPeerState, detectGitRoot, detectTty, postWithNameRetry, registerPeer } from "./peer.js";
+import { ABORTED, brokerErrorText, CodedError, createPeerState, detectGitRoot, detectTty, postWithNameRetry, registerPeer } from "./peer.js";
 import type { PeerState } from "./peer.js";
 import {
   createProtocolState,
@@ -661,6 +661,15 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       if (!r.ok) throw new CodedError(`Failed: ${brokerErrorText(r)}`, ("code" in r && r.code) || "SET_NAME_FAILED");
       // taking over the name's holder: the broker answers with that registration's id, used from now on
       if ("id" in r && typeof r.id === "string" && r.id !== peer.id) {
+        if (closed) {
+          // close() did not wait for this setName: the takeover finished after it, so the inherited id must not stay
+          try {
+            await broker.post("/unregister", { id: r.id });
+          } catch {
+            // best effort
+          }
+          throw new CodedError(`${ABORTED}: client closed during setName`, ABORTED);
+        }
         log(`Name "${name}" taken over: peer id ${peer.id} -> ${r.id}`);
         peer.id = r.id;
         // a new id is a new registration: the stream must reconnect with it (pushes go to the new id)

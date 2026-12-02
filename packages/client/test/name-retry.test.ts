@@ -42,6 +42,32 @@ describe("NAME_PENDING wait: stopped by a signal (form 47)", () => {
     await expect(postWithNameRetry(() => b.post("/set-name", {}), noLog, undefined, ac.signal)).rejects.toBeInstanceOf(CodedError);
     expect(b.calls).toHaveLength(0);
   });
+
+  it("the default sleep's timer is cleared on abort (an aborted wait does not delay the exit)", async () => {
+    const b = fakeBroker([{ ok: false, code: NAME_PENDING, retry_after_ms: 60_000, error: "pending" }]);
+    const ac = new AbortController();
+    const cleared: unknown[] = [];
+    const orig = globalThis.clearTimeout;
+    globalThis.clearTimeout = ((t: Parameters<typeof clearTimeout>[0]) => {
+      cleared.push(t);
+      return orig(t);
+    }) as typeof clearTimeout;
+    try {
+      const p = postWithNameRetry(() => b.post("/set-name", {}), noLog, undefined, ac.signal);
+      await new Promise((r) => setTimeout(r, 10));
+      ac.abort();
+      await expect(p).rejects.toMatchObject({ code: "ABORTED" });
+      expect(cleared.length).toBeGreaterThanOrEqual(1);
+    } finally {
+      globalThis.clearTimeout = orig;
+    }
+  });
+
+  it("ABORTED and CodedError are exported from the core package", async () => {
+    const core = await import("../../core/src/index.js");
+    expect(core.ABORTED).toBe("ABORTED");
+    expect(new core.CodedError("m", core.ABORTED)).toBeInstanceOf(CodedError);
+  });
 });
 
 describe("registerPeer: name uniqueness", () => {
