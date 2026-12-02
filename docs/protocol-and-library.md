@@ -47,11 +47,12 @@ export default defineNuxtConfig({
 
 ## core の broker の選び（0.14.0〜）
 
-`@unagents/messenger-core` は broker を次の順で選ぶ: connect の前の `set_broker(url)`、env の `AGENT_MESSENGER_HOST`（と `AGENT_MESSENGER_PORT`）、保存した選び（`client.json`）と `options.brokers`（`/health` が通った最初の物）、発見（UDP）、手元（`127.0.0.1`）。
+`@unagents/messenger-core` は broker を次の順で選ぶ: connect の前の `set_broker(url)`、env の `AGENT_MESSENGER_HOST`（と `AGENT_MESSENGER_PORT`）、`options.brokers`（空でない時。`/health` が通った最初の物。保存した選びより先に試し、保存した選びには移らない。形123 (2)）、保存した選び（`client.json`。`options.brokers` を渡さない時）、発見（UDP）、手元（`127.0.0.1`）。
 
 - 発見は古い broker（`/health` の `features` に `events` が無い物。0.12 以前）を飛ばして次の候補へ進み、log に 1 行出す。全ての候補が古い時だけ `BROKER_TOO_OLD`。起動の後の再解決でも同じ（形120 (3)）
 - broker を指名する 3 つの手: (1) env の `AGENT_MESSENGER_HOST`・`AGENT_MESSENGER_PORT`、(2) `options.brokers`（書いた順に試し、`/health` が通った最初の物）、(3) connect の前の `set_broker(url)`。指名した broker は古くても飛ばさず、`BROKER_TOO_OLD` で失敗する
-- 指名した broker が全て届かない時は、発見と手元（`127.0.0.1`）へ進まず、library（`AgentMessenger`・`createMessengerClient`）の `connect()` が `BROKER_UNREACHABLE` で reject する（形122 (2)）。発見の宛先に生きた broker が在っても繋がない。起動の後の再解決でも、`options.brokers`・`AGENT_MESSENGER_HOST` の broker が落ちている間は発見へ移らず、試し直して戻った broker に繋ぎ直す（connect の前の `set_broker` の pin は、前からの決まりで猶予の後に外れて解決し直す）。`options.brokers` が複数なら、その時に届く最初の物に繋ぐ。手元の broker を起こす条件（stdio の本体だけ）は変わらない
+- 指名した broker が全て届かない時は、発見と手元（`127.0.0.1`）へ進まず、library（`AgentMessenger`・`createMessengerClient`）の `connect()` が `BROKER_UNREACHABLE` で reject する（形122 (2)）。発見の宛先に生きた broker が在っても繋がない。起動の後の再解決でも、`options.brokers`・`AGENT_MESSENGER_HOST` の broker が落ちている間は発見へ移らず、試し直して戻った broker に繋ぎ直す。connect の前の `set_broker` で指した broker も、落ちて猶予が過ぎても指定を外さず、同じ broker に試し直す（形123 (3)。connect の後の `set_broker(url)` の pin は前のとおり猶予の後に外れて解決し直す。引数なしの `set_broker()` は指定を外して解決し直す）。`options.brokers` が複数なら、その時に届く最初の物に繋ぐ。手元の broker を起こす条件（stdio の本体だけ）は変わらない
+- `set_broker("host:port")` の様に scheme の無い値は、connect の前も後も `http://host:port`（port が無ければ 7901）に正規化する（形123 (6)）。正しくない値は `INVALID_BROKER_URL`
 - 同じ host に古い broker（例: bantou の server 0.9.x が中で立てる 0.10.0）が在り発見で当たり得る時も、新しい broker が答えればそちらへ繋ぐ。確実に決めたい時は指名の手を使う
 
 ## core の attach（0.14.0〜）
