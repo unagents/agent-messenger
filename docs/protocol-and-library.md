@@ -44,6 +44,14 @@ export default defineNuxtConfig({
 - `messenger:message` に listener があればそこへ配信（全 listener 成功で ack、失敗は再配信）。無ければ消費せず `useMessenger().checkMessages()` で取得
 - `@nuxtjs/mcp-toolkit` を入れた場合のみ、ツールを `/mcp` に追加する。`/mcp` 自体に認証は無く、broker の token を迂回できる点に注意
 
+## core の broker の選び（0.14.0〜）
+
+`@unagents/messenger-core` は broker を次の順で選ぶ: connect の前の `set_broker(url)`、env の `AGENT_MESSENGER_HOST`（と `AGENT_MESSENGER_PORT`）、保存した選び（`client.json`）と `options.brokers`（`/health` が通った最初の物）、発見（UDP）、手元（`127.0.0.1`）。
+
+- 発見は古い broker（`/health` の `features` に `events` が無い物。0.12 以前）を飛ばして次の候補へ進み、log に 1 行出す。全ての候補が古い時だけ `BROKER_TOO_OLD`。起動の後の再解決でも同じ（形120 (3)）
+- broker を指名する 3 つの手: (1) env の `AGENT_MESSENGER_HOST`・`AGENT_MESSENGER_PORT`、(2) `options.brokers`（`/health` が通らない時は発見に落ちる）、(3) connect の前の `set_broker(url)`。指名した broker は古くても飛ばさず、`BROKER_TOO_OLD` で失敗する
+- 同じ host に古い broker（例: bantou の server 0.9.x が中で立てる 0.10.0）が在り発見で当たり得る時も、新しい broker が答えればそちらへ繋ぐ。確実に決めたい時は指名の手を使う
+
 ## core の attach（0.14.0〜）
 
 `@unagents/messenger-core` の `AgentMessenger.attach(server, { channel?, onGiveUp? })` は、道具と channel の知らせを MCP の server（公式 SDK の `Server` か、同じ 4 つの口を持つ物）に載せる。

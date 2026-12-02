@@ -47,13 +47,15 @@
 
 ## 互換
 
-- core 0.14.0 は 0.13 以降の broker が要る。0.12 の broker（`/events` が無い）では `connect` が `BROKER_TOO_OLD` で失敗する（形6・8.3）。`core-release-check` で公開済みの broker 0.12.4 に対して確かめる。
+- core 0.14.0 は 0.13 以降の broker が要る。0.12 の broker（`/events` が無い）では `connect` が `BROKER_TOO_OLD` で失敗する（形6・8.3）。`core-release-check` で公開済みの broker 0.12.4 に対して確かめる。発見では古い broker を飛ばし、新しい broker が在ればそちらへ繋ぐ（[直した事](#直した事)）。
 - protocol は出さない。core 0.14 で protocol に足した値（`NAME_PENDING`・`NAME_TAKEN`・`NAME_PENDING_RETRY_MS`）と型は、build で core の dist の js と d.ts に写す（形104 (1)）。core の `dependencies` は空。
 - CJS は出さない（形104 (3)）。
 
 ## 直した事
 
 - bun の発見（UDP。形101）: bun では、閉じた宛先への send の error（ECONNREFUSED）が次の別の宛先への send で返り、その packet が落ちる。発見の送信（client の発見、broker の announce・probe・responder の返信）は、ECONNREFUSED が続く間は同じ宛先へ送り直す（上限は 1 回の呼び出しの中の宛先の数）。node の動きは変えない。0.13.1 からの不具合。test は `packages/core/test/discovery-refused.test.ts`・`packages/broker/test/discovery-refused.test.ts`、実機の確かめは `scripts/bun-udp-discovery.ts`。
+- 発見で古い broker を飛ばす（形120 (3)）: broker を指名していない時の発見で、`/health` の `features` に `events` が無い broker（0.12 以前。例: bantou の server 0.9.x が中で立てる broker 0.10.0）に当たったら、log に 1 行（`discovery: skipped old broker <URL> (<id>; no events in /health features)`）出して次の候補へ進む。全ての候補が古い時だけ、今のまま `BROKER_TOO_OLD`（log に `discovery: every broker found is old ...`）。起動の後の再解決（形98・形100）でも同じ。`/health` が答えない候補は古いと見なさず、今のまま選ぶ。broker を指名した時（下の 3 つの手と、保存した選び）は飛ばさず、古ければ今のまま `BROKER_TOO_OLD`。古い broker しか無い時は手元の broker（fallback）を起こさない（見つかった broker の `/health` が答えるので、形54 の「見つからず手元にも届かない時」に当たらない）。test は `packages/core/test/discovery-skip-old.test.ts`。
+  - broker を指名する手: (1) env の `AGENT_MESSENGER_HOST`（と `AGENT_MESSENGER_PORT`）、(2) `options.brokers`（`/health` が通った最初の物。通らない時は発見に落ちる）、(3) connect の前の `set_broker(url)`。
 - 解決の世代（形100）: 古くなった・止めた再解決は、その場で抜けて古い結果で登録しない。形105（起動の失敗で再解決を止める）は feature/core-stage2 の残り（S2-6 まで）の merge の後に入る。
 
 ## 既知の事
