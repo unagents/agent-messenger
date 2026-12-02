@@ -8,6 +8,8 @@ import type { ToolSet } from "./tools/toolset.js";
 import type { StreamError, StreamState } from "@unagents/messenger-protocol";
 
 export const MCP_ALREADY_CONNECTED = "MCP_ALREADY_CONNECTED";
+/** A second attach on the same AgentMessenger (form 107 (2)). */
+export const ALREADY_ATTACHED = "ALREADY_ATTACHED";
 export const LIST_CHANGED_METHOD = "notifications/tools/list_changed";
 const METHOD_NOT_FOUND = -32601;
 
@@ -36,7 +38,8 @@ export interface AttachTarget {
   close(): Promise<void>;
 }
 
-export function attachTo(target: AttachTarget, server: McpServerLike, opts: AttachOptions = {}): void {
+/** Returns the remover of the listeners attach put on the target (the messenger calls it on close). */
+export function attachTo(target: AttachTarget, server: McpServerLike, opts: AttachOptions = {}): () => void {
   const channel = opts.channel ?? true;
   const caps: Record<string, unknown> = { tools: { listChanged: true } };
   if (channel) caps.experimental = { "claude/channel": {} };
@@ -85,7 +88,7 @@ export function attachTo(target: AttachTarget, server: McpServerLike, opts: Atta
     throw Object.assign(new Error(`Method not found: ${request.method}`), { code: METHOD_NOT_FOUND });
   };
 
-  tools.onChange(() => {
+  return tools.onChange(() => {
     server.notification({ method: LIST_CHANGED_METHOD }).catch((e) => target.log(`list_changed FAILED: ${e instanceof Error ? e.message : String(e)}`));
   });
 }

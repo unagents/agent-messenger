@@ -1,10 +1,10 @@
 import { createMessengerClient } from "./messenger.js";
 import type { LinkStateEvent, MessengerClient, MessengerClientOptions } from "./messenger.js";
-import type { PeerState } from "./peer.js";
+import { CodedError, type PeerState } from "./peer.js";
 import type { BrokerInfo } from "./broker-info.js";
 import type { ProtocolInfo } from "./protocols.js";
 import type { Logger } from "./resolve.js";
-import { attachTo, type AttachOptions, type McpServerLike } from "./attach.js";
+import { ALREADY_ATTACHED, attachTo, type AttachOptions, type McpServerLike } from "./attach.js";
 import { createToolSet, type ToolSet } from "./tools/toolset.js";
 import { INSTRUCTIONS } from "./tools/defs.js";
 
@@ -57,6 +57,8 @@ export class AgentMessenger {
   #toolSet: (ToolSet & { changed(): void }) | null = null;
   /** attach's own state listeners (not `on` handlers: they always run) */
   #linkListeners: ((e: LinkStateEvent) => void)[] = [];
+  /** set once attach succeeded: removes attach's listeners (close) */
+  #detach: (() => void) | null = null;
 
   /**
    * The tools attach puts on an MCP server (design 5.8). 0.14.0: the default set (TOOL_DEFS).
@@ -74,10 +76,13 @@ export class AgentMessenger {
 
   /**
    * Put the tools and the channel notices on an MCP server (design 5.15). Call before the server connects
-   * (else MCP_ALREADY_CONNECTED). Do not set tools/list or tools/call handlers on that server yourself.
+   * (else MCP_ALREADY_CONNECTED) and before `connect()` (pings that arrive before attach are dropped).
+   * Once per messenger (a second attach is ALREADY_ATTACHED). Do not set tools/list or tools/call handlers
+   * on that server yourself.
    */
   async attach(server: McpServerLike, opts: AttachOptions = {}): Promise<void> {
-    attachTo(
+    if (this.#detach) throw new CodedError(`${ALREADY_ATTACHED}: attach was already called on this messenger`, ALREADY_ATTACHED);
+    const offTools = attachTo(
       {
         tools: this.tools,
         log: this.#log,
@@ -93,6 +98,10 @@ export class AgentMessenger {
       server,
       opts
     );
+    this.#detach = () => {
+      offTools();
+      this.#linkListeners = [];
+    };
   }
 
   /** handlers of the `state` event (design 5.16); the latest is the outermost */
@@ -169,6 +178,8 @@ export class AgentMessenger {
 
   close(): Promise<void> {
     this.#closed = true;
+    // attach's listeners go with the messenger (form 107 (2)); a second attach stays ALREADY_ATTACHED
+    this.#detach?.();
     return this.#c.close();
   }
 

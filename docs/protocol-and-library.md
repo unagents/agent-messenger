@@ -31,3 +31,14 @@ export default defineNuxtConfig({
 
 - `messenger:message` に listener があればそこへ配信（全 listener 成功で ack、失敗は再配信）。無ければ消費せず `useMessenger().checkMessages()` で取得
 - `@nuxtjs/mcp-toolkit` を入れた場合のみ、ツールを `/mcp` に追加する。`/mcp` 自体に認証は無く、broker の token を迂回できる点に注意
+
+## core の attach（0.14.0〜）
+
+`@unagents/messenger-core` の `AgentMessenger.attach(server, { channel?, onGiveUp? })` は、道具と channel の知らせを MCP の server（公式 SDK の `Server` か、同じ 4 つの口を持つ物）に載せる。
+
+- 呼ぶ順: `attach(server)` → `messenger.connect()` → `server.connect(transport)`。
+  - `attach` は `server.connect` の前に呼ぶ。後だと `MCP_ALREADY_CONNECTED`。
+  - `attach` は `messenger.connect()` の前に呼ぶ。後に呼ぶと、それまでに届いた ping は捨てられる（push は channel の確認の後に出る）。
+- `attach` は 1 つの `AgentMessenger` に 1 回だけ。2 回目は `ALREADY_ATTACHED`（`close()` の後も同じ）。`close()` で `attach` の listener は外れる。
+- 取り消された道具の呼び出し（MCP の `notifications/cancelled`）の結果は、`CALL_CANCELLED: …` の error の結果。
+- channel の部品（`createChannelGate`・知らせを組む関数・`confirm_channel` の定義・文の定数）は `@unagents/messenger-core/channel` から出る。

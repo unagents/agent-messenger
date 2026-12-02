@@ -5,5 +5,5 @@ export { formatBrokerInfo } from "../broker-info.js";
 export type { BrokerConnection } from "../broker-info.js";
 export type { Inbox, InboundMessage, Notifier } from "../inbox.js";
 export type { PeerState } from "../peer.js";
-export { createToolSet, ABORTED_TEXT } from "./toolset.js";
+export { createToolSet, CALL_CANCELLED_TEXT } from "./toolset.js";
 export type { ToolSet, ToolRunner } from "./toolset.js";
