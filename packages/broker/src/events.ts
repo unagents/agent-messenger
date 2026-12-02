@@ -79,15 +79,14 @@ export class EventHub {
     }
   }
 
-  /** The peer `id` left the table (unregistered, swept, taken over): close its stream without `bye` and without a disconnect flag. */
+  /**
+   * The peer `id` left the table (unregistered, swept, taken over): close its stream with `bye(replaced)` and without a
+   * disconnect flag. `replaced` is reused (no new reason) so clients that only know `replaced`/`shutdown` still parse it.
+   */
   drop(id: string): void {
     const conn = this.conns.get(id);
     if (!conn) return;
-    this.conns.delete(id);
-    clearInterval(conn.timer);
-    const { res } = conn;
-    if (!res.writableEnded && !res.destroyed) res.end(() => res.socket?.destroy());
-    else res.socket?.destroy();
+    this.end(id, conn, "replaced");
     log.info(`events: stream of ${id} closed (peer removed)`);
   }
 

@@ -159,6 +159,33 @@ describe("name uniqueness, broker side (design 00 chapter 7)", () => {
     expect(state.watches).toHaveLength(3);
   });
 
+  test("set-name takeover: watches the previous holder made are dropped; the new process gets no peer_down for them", () => {
+    vi.useFakeTimers();
+    mkdirSync(ROOT, { recursive: true });
+    const dir = mkdtempSync(join(ROOT, "name-"));
+    dirs.push(dir);
+    const state = new BrokerState(join(dir, "broker.json"));
+    const h = new BrokerHandlers(state, { id: "me" });
+    const a = h.register({ pid: 1, hostname: "h", cwd: "/a", name: "x" }) as any;
+    const b = h.register({ pid: 2, hostname: "h", cwd: "/b", name: "b" }) as any;
+    const w = h.register({ pid: 3, hostname: "h", cwd: "/w", name: "w" }) as any;
+    const v = h.register({ pid: 4, hostname: "h", cwd: "/v", name: "v" }) as any;
+    h.watch({ id: a.id, target: w.id }); // the previous holder watches w
+    h.watch({ id: a.id, target: b.id }); // the previous holder watches the requester
+    h.watch({ id: v.id, target: a.id }); // v watches the previous holder
+    h.watch({ id: b.id, target: v.id }); // the requester watches v
+    expect(h.setName({ id: b.id, name: "x" })).toMatchObject({ code: NAME_PENDING });
+    vi.advanceTimersByTime(NAME_PENDING_RETRY_MS);
+    expect(h.setName({ id: b.id, name: "x" })).toEqual({ ok: true, id: a.id });
+    expect(state.watches).toEqual([
+      { watcher_id: v.id, target_id: a.id },
+      { watcher_id: a.id, target_id: v.id },
+    ]);
+    // w leaves: the new process under the inherited id was not watching it
+    expect(h.unregister({ id: w.id } as any)).toBeTruthy();
+    expect(state.messages.some((m) => m.mode === "peer_down")).toBe(false);
+  });
+
   test("set-name: the holder's heartbeat gives NAME_TAKEN; setting one's own name does not wait", () => {
     vi.useFakeTimers();
     const h = make();
