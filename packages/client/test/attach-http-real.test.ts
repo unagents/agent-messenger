@@ -183,4 +183,21 @@ describe("attach on streamable HTTP (form 120 (2))", () => {
       await host.done();
     }
   });
+
+  it('confirm: "manual": the count starts after a confirm went out on a call; the limit then gives up', async () => {
+    const gaveUp: string[] = [];
+    const host = await mcpHost(() => ({ name: "httpg", connect: false, opts: { confirm: "manual", onGiveUp: (r) => void gaveUp.push(r) } }));
+    try {
+      const a = await host.open();
+      // startChannelConfirm does not start the count; call 1 is not counted, calls 2-4 are 1-3
+      await a.messenger().startChannelConfirm();
+      for (let i = 0; i < 3; i++) await a.client.callTool({ name: "get_broker", arguments: {} });
+      await sleep(50);
+      expect(gaveUp).toEqual([]);
+      await a.client.callTool({ name: "get_broker", arguments: {} });
+      expect(await until(() => gaveUp.length === 1, 2000)).toBe(true);
+    } finally {
+      await host.done();
+    }
+  });
 });

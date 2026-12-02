@@ -34,7 +34,8 @@ export interface AttachOptions {
   /**
    * When the channel confirm starts (form 120 (2)). "initialized" (default): right after initialized (the stdio flow).
    * "manual": the caller starts it (AgentMessenger.startChannelConfirm), e.g. once the streamable HTTP client's GET
-   * stream is open; until a confirm went out, unconfirmed tool calls do not count toward the give-up limit.
+   * stream is open; until a confirm went out on a tool call's own stream, unconfirmed tool calls do not count toward
+   * the give-up limit.
    * Either way, a tool call before the confirm gets the confirm again on its own stream.
    */
   confirm?: "initialized" | "manual";
@@ -42,7 +43,7 @@ export interface AttachOptions {
 
 /**
  * What attachTo gives back: the remover of what attach put on the target and the server (the messenger calls it on
- * close), with startConfirm: send the channel confirm now (no-op without the channel, after the confirm or after it).
+ * close), with startConfirm: send the channel confirm now (no-op without the channel, after the confirm or after the remover ran).
  */
 export type Attached = (() => void) & { startConfirm(): Promise<void> };
 

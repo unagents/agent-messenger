@@ -101,7 +101,8 @@ export interface ChannelGateOptions {
   /**
    * Whether the client is taken to have a confirm from the start (default true: the stdio flow, every unconfirmed call
    * counts toward UNCONFIRMED_CALL_LIMIT). false (attach's `confirm: "manual"`, form 120 (2)): an unconfirmed call counts
-   * only after a confirm went out by start() or on an earlier call's own stream.
+   * only after a confirm went out on an earlier call's own stream (`via`). start() does not start the count: the SDK's
+   * streamable HTTP drops a notice without a GET stream and still resolves, so a resolved send there says nothing.
    */
   confirmOffered?: boolean;
 }
@@ -210,7 +211,7 @@ export function createChannelGate(opts: ChannelGateOptions) {
     notifier,
     /** Send the first confirm event (after initialize, or when the caller says so: attach's `confirm: "manual"`). */
     async start(): Promise<void> {
-      if (await sendConfirm()) offered = true;
+      await sendConfirm();
     },
     isConfirmed: () => confirmed,
     /** Stream state from the receiver (unit c). */
