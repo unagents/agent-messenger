@@ -45,9 +45,10 @@ const warnedLegacyConfig = new Set<string>();
  *
  *   0. pin      `set_broker(url)` for this session (`pin`)
  *   1. env      AGENT_MESSENGER_HOST (+PORT)
- *   2. saved    `client.json` broker, then (legacy) `config.json` `brokers` / `options.brokers`; first reachable.
+ *   2. saved    a non-empty `options.brokers` alone (before and instead of `client.json`; design 形123 (2)), else
+ *               `client.json` broker, then (legacy) `config.json` `brokers`; first reachable.
  *               A non-empty `options.brokers` names the broker: when none of them answers, BROKER_UNREACHABLE
- *               (no discovery, no local; design 形122 (2))
+ *               (no saved choice, no discovery, no local; design 形122 (2))
  *   3. discover UDP probe: a real broker beats a fallback, a mesh broker beats a non-mesh one; an old broker
  *               (no `events` in `/health` features) is skipped unless every one found is old
  *   4. local    127.0.0.1:PORT (caller may auto-launch)
@@ -79,7 +80,10 @@ export async function resolveBroker(
   }
 
   // 2. saved: client.json, then the legacy config file (or the library option)
-  const saved = readSavedBroker(cfg);
+  // a non-empty options.brokers (set in code by the embedding program) comes before the saved choice and replaces
+  // it: another session's client.json on the host does not win over it (design 形123 (2))
+  const named = brokers !== undefined && brokers.length > 0;
+  const saved = named ? null : readSavedBroker(cfg);
   const candidates: { url: string; source: string }[] = [];
   if (saved) {
     try {
@@ -105,7 +109,7 @@ export async function resolveBroker(
     log(`${c.source.startsWith("saved") ? "saved" : "config"} broker not reachable: ${c.url}`);
   }
   // options.brokers names the broker (like env and set_broker): never go on to another one (design 形122 (2), 7 章)
-  if (brokers !== undefined && brokers.length > 0) {
+  if (named) {
     throw new CodedError(
       `BROKER_UNREACHABLE: none of the named brokers (options.brokers) is reachable: ${candidates.filter((c) => c.source === "config (options)").map((c) => c.url).join(", ")}`,
       "BROKER_UNREACHABLE"

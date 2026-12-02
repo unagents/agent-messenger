@@ -266,6 +266,8 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
   let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   /** `set_broker(url)` pin: first in the resolution order until `set_broker()` or the grace period after a failure ends it. */
   let pin: string | null = null;
+  /** The pin came from set_broker before connect: it names the broker and is never dropped by a failure (design 形123 (3)). */
+  let pinNamed = false;
   /** how the current broker was found */
   let current: ResolvedBroker | null = null;
   /** the link state (design 5.2); every change goes to options.onState */
@@ -524,11 +526,12 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       return;
     }
     if (!graceOver || now - lastResolveAttempt < RESOLVE_RETRY_MS) return;
-    if (pin !== null) {
+    if (pin !== null && !pinNamed) {
       // the grace period was spent retrying the pinned broker: give the pin up, resolve from the top (it does not come back by itself)
       log(`Pinned broker ${pin} unreachable for ${cfg.graceMs} ms — pin dropped, resolving again`);
       pin = null;
     }
+    // a pin from set_broker before connect stays: reresolve keeps the same URL and retries it (design 形123 (3))
     await reresolve("connection failure");
   }
 
@@ -661,7 +664,11 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
 
   async function startSteps(sig: AbortSignal): Promise<void> {
     // a pin noted before connect (AgentMessenger set_broker) becomes the session pin, like set_broker after connect
-    if (pin === null && options.startup?.pin) pin = options.startup.pin;
+    // "host:port" is normalized to http://host:port like set_broker after connect (design 形123 (6))
+    if (pin === null && options.startup?.pin) {
+      pin = normalizeBrokerUrl(options.startup.pin, DEFAULT_HTTP_PORT);
+      pinNamed = true;
+    }
     const g = ++resolveGen;
     const resolved = await abortable(resolveBroker(cfg, broker, log, options.brokers, pin, () => g === resolveGen && !sig.aborted), sig);
     current = resolved;
@@ -859,7 +866,14 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       // no URL: drop the pin and resolve again (env, saved, discovery, local)
       // a new generation: a re-resolve still running does not set its URL over this one (形100 (2))
       const g = ++resolveGen;
-      const r = await resolveBroker(cfg, broker, log, options.brokers, null, () => g === resolveGen);
+      let r: ResolvedBroker;
+      try {
+        r = await resolveBroker(cfg, broker, log, options.brokers, null, () => g === resolveGen);
+      } catch (e) {
+        if ((e as { code?: string }).code !== "BROKER_UNREACHABLE") throw e;
+        // same wording as the other set_broker errors (`...; still connected to <prev>`)
+        throw brokerError("BROKER_UNREACHABLE", `${errorMessage(e).replace(/^BROKER_UNREACHABLE: /, "")}; still connected to ${prev || "(none)"}`);
+      }
       broker.setUrl(prev);
       target = r.url;
       resolvedAuto = r;
@@ -898,6 +912,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     }
 
     pin = urlArg === undefined ? null : target;
+    pinNamed = false; // set_broker after connect: the pin is given up after the grace period as before
     if (resolvedAuto) {
       current = resolvedAuto;
     } else {

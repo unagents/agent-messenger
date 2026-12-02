@@ -149,6 +149,17 @@ describe("connect() with a named broker that does not answer (7 章: library →
     await m.close();
   });
 
+  it("set_broker('host:port') before connect is normalized: http://host:port (形123 (6))", async () => {
+    const log: LogEntry[] = [];
+    const { env, config } = await setupEnv(42162);
+    const { b, current } = brokerFor("http://127.0.0.1:1", log, [42162]);
+    const m = new AgentMessenger({ env, config: { ...config, brokerCmd: "false" }, log: () => {}, brokerClient: b as never });
+    expect(await m.set_broker("127.0.0.1:42161")).toEqual({ url: "http://127.0.0.1:42161" });
+    await expect(m.connect()).rejects.toMatchObject({ code: BROKER_UNREACHABLE });
+    expect(current()).toBe("http://127.0.0.1:42161");
+    await m.close();
+  });
+
   it("the second of options.brokers answers: connect goes there", async () => {
     const log: LogEntry[] = [];
     const srv = await eventsServer(log);
