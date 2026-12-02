@@ -75,6 +75,8 @@ export interface HandlerOptions {
   onRemoteMessage?: () => void;
   /** channel-push: called after a message was queued for a peer (send, relay, mesh, peer_down). */
   onQueued?: (m: Message) => void;
+  /** channel-push: called when a peer id leaves the table (close its `/events` stream). */
+  onPeerRemoved?: (id: string) => void;
 }
 
 /** Route handlers over a `BrokerState`. Logic is transcribed 1:1 from `legacy/src/broker.js`; fallback relay and mesh methods are additions. */
@@ -213,6 +215,7 @@ export class BrokerHandlers {
     const gone = this.state.peers.get(id);
     this.state.peers.delete(id);
     this.disconnected.delete(id);
+    this.opts.onPeerRemoved?.(id);
     // drop messages that can never be delivered or acknowledged (announced on /events = delivered, still unacked)
     this.state.messages = this.state.messages.filter((m) => !(m.to_id === id && m.acknowledged === 0));
     if (this.state.watches.length === 0) return;
@@ -224,6 +227,33 @@ export class BrokerHandlers {
         continue;
       }
       kept.push(w);
+    }
+    this.state.watches = kept;
+  }
+
+  /**
+   * `set-name` takeover: the process registered as `fromId` lives on as `toId`. Drop `fromId` without `peer_down`;
+   * its unacked messages go to `toId` (announced again on the new stream) and its watch entries (either side) move to
+   * `toId`. Entries watching `toId` (the previous holder) stay: the holder counts as restarted.
+   */
+  private movePeer(fromId: string, toId: string): void {
+    this.state.peers.delete(fromId);
+    this.disconnected.delete(fromId);
+    this.opts.onPeerRemoved?.(fromId);
+    for (const m of this.state.messages) {
+      if (m.to_id === fromId && m.acknowledged === 0) {
+        m.to_id = toId;
+        m.delivered = 0;
+      }
+    }
+    if (this.state.watches.length === 0) return;
+    const kept: typeof this.state.watches = [];
+    for (const w of this.state.watches) {
+      const watcher_id = w.watcher_id === fromId ? toId : w.watcher_id;
+      const target_id = w.target_id === fromId ? toId : w.target_id;
+      if (watcher_id === target_id) continue;
+      if (kept.some((k) => k.watcher_id === watcher_id && k.target_id === target_id)) continue;
+      kept.push({ ...w, watcher_id, target_id });
     }
     this.state.watches = kept;
   }
@@ -459,7 +489,7 @@ export class BrokerHandlers {
         ...(p.protocols ? { protocols: p.protocols } : {}),
       });
       this.disconnected.delete(prev.id);
-      this.removePeer(p.id, "unregistered");
+      this.movePeer(p.id, prev.id);
       this.deliverPending(prev);
       this.gcProtocols();
       this.state.scheduleSave();

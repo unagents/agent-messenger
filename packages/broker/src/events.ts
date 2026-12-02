@@ -79,6 +79,18 @@ export class EventHub {
     }
   }
 
+  /** The peer `id` left the table (unregistered, swept, taken over): close its stream without `bye` and without a disconnect flag. */
+  drop(id: string): void {
+    const conn = this.conns.get(id);
+    if (!conn) return;
+    this.conns.delete(id);
+    clearInterval(conn.timer);
+    const { res } = conn;
+    if (!res.writableEnded && !res.destroyed) res.end(() => res.socket?.destroy());
+    else res.socket?.destroy();
+    log.info(`events: stream of ${id} closed (peer removed)`);
+  }
+
   /** Broker shutdown: `bye(shutdown)` on every stream, then close the sockets. */
   closeAll(): void {
     for (const [id, conn] of [...this.conns]) this.end(id, conn, "shutdown");
