@@ -1,6 +1,6 @@
 # release 0.12.4 (push body limit)
 
-Based on v0.12.3. Package versions are not changed in this branch.
+Based on v0.12.3. Only `@unagents/messenger-protocol` and `@unagents/messenger-broker` are versioned 0.12.4 (the broker depends on protocol 0.12.4); the other packages stay 0.12.3.
 
 ## What changes
 
@@ -14,7 +14,7 @@ Note: the earlier `feature/push-body-limit` branch used 500 (refusing 501+). Thi
 
 ## Effect on senders
 
-- 0.10.0 library senders: `send` fails (the call throws `Failed to send: PUSH_BODY_TOO_LONG: ...`).
+- 0.10.0 library senders: `send(to, text, "push")` with a text over 50 characters fails (the call throws `Failed to send: PUSH_BODY_TOO_LONG: ...`). Pull sends are not affected.
 - 0.12.3 stdio `send_message`: returns an error result (`isError: true`) with text `Failed to send: <error>`. The `code` field is not shown.
 
 ## Mesh
