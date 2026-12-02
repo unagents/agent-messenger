@@ -108,12 +108,18 @@ void m.close();
 `;
 
 const APP = `
-import { AgentMessenger, VERSION } from "@unagents/messenger-core";
+import { AgentMessenger, VERSION, loadProtocol } from "@unagents/messenger-core";
 import { TOOLS } from "@unagents/messenger-core/tools";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const [mode, name, peer] = process.argv.slice(2);
 if (mode === "smoke") {
   console.log("SMOKE " + VERSION + " " + typeof AgentMessenger + " " + TOOLS.length);
+  process.exit(0);
+}
+if (mode === "load") {
+  // 決25 の段 (3): read a definition through .protocol/protocol.json without a broker (a local dir of the project)
+  const d = await loadProtocol({ path: name });
+  console.log("LOADED " + JSON.stringify([d.name, d.version, d.ref, d.json.description, d.markdown]));
   process.exit(0);
 }
 const me = new AgentMessenger({ name, log: () => {} });
@@ -256,6 +262,18 @@ async function main() {
   } catch (e) {
     check("node (ESM) imports the tarball", false, errText(e));
   }
+  // a local definition under a monorepo-like dir, found through the index (決25)
+  mkdirSync(join(proj, "defs", ".protocol"), { recursive: true });
+  mkdirSync(join(proj, "defs", "packages", "srv", "protocol"), { recursive: true });
+  writeFileSync(join(proj, "defs", ".protocol", "protocol.json"), JSON.stringify({ protocols: [{ name: "check", path: "packages/srv/protocol" }] }));
+  writeFileSync(join(proj, "defs", "packages", "srv", "protocol", "protocol.json"), JSON.stringify({ name: "check", version: "0.1.0", description: "core check" }));
+  writeFileSync(join(proj, "defs", "packages", "srv", "protocol", "PROTOCOL.md"), "doc");
+  const LOADED = 'LOADED ["check","0.1.0","local","core check","doc"]';
+  try {
+    check("node: loadProtocol reads a local definition via the index", run(process.execPath, ["app.mjs", "load", "defs"], proj).includes(LOADED));
+  } catch (e) {
+    check("node: loadProtocol reads a local definition via the index", false, errText(e));
+  }
   try {
     run(process.execPath, ["-e", "require('@unagents/messenger-core')"], proj);
     check("node require() (CJS) — not offered (exports has import only)", false, "require worked");
@@ -292,6 +310,11 @@ async function main() {
       check(`bun ${bv} imports the tarball`, /^SMOKE /m.test(run(bun, ["app.mjs", "smoke"], proj)));
     } catch (e) {
       check(`bun ${bv} imports the tarball`, false, errText(e));
+    }
+    try {
+      check(`bun ${bv}: loadProtocol reads a local definition via the index`, run(bun, ["app.mjs", "load", "defs"], proj).includes('LOADED ["check","0.1.0","local","core check","doc"]'));
+    } catch (e) {
+      check(`bun ${bv}: loadProtocol reads a local definition via the index`, false, errText(e));
     }
     try {
       run(bun, ["build", "--compile", "app.mjs", "--outfile", "app-bin"], proj);
