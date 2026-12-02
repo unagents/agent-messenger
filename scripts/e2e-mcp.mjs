@@ -24,6 +24,12 @@
  *   E2E_BROKER_HOST / E2E_BROKER_PORT: use an already running broker instead (skips discovery)
  *   E2E_CLI: path of the CLI entry to drive (default packages/cli/dist/main.mjs)
  *   E2E_KEEP=1: keep the temp dir
+ *   Mixed versions / runtimes (scripts/e2e-matrix.mjs sets these; see docs/e2e.md):
+ *   E2E_RUNTIME_BIN: executable that runs the CLI and the brokers (default: this node; e.g. a bun binary)
+ *   E2E_BROKER_MAIN: broker entry for the direct broker and mesh broker A (default packages/broker/dist/main.mjs)
+ *   E2E_MESH_BROKER_MAIN_B: broker entry for mesh broker B and C (default E2E_BROKER_MAIN)
+ *   E2E_CLIENT_PKG_DIR / E2E_PROTOCOL_PKG_DIR: package dirs served by the mock registry instead of
+ *     packages/client / packages/protocol (e.g. an installed @unagents/messenger-client@0.13.1)
  *
  * Also runs the mesh scenario (design broker-autonomy 6.2): two mesh brokers find each other by UDP announce
  * (AGENT_MESSENGER_DISCOVERY_TARGETS on loopback), two clients pinned with set_broker, the connected broker is
@@ -49,7 +55,12 @@ import { fileURLToPath } from "node:url";
 const ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
 /** the CLI under test; E2E_CLI points at an installed copy (e.g. node_modules/@unagents/messenger/dist/main.mjs) */
 const CLI = process.env.E2E_CLI ?? join(ROOT, "packages", "cli", "dist", "main.mjs");
-const BROKER_MAIN = join(ROOT, "packages", "broker", "dist", "main.mjs");
+const BROKER_MAIN = process.env.E2E_BROKER_MAIN ?? join(ROOT, "packages", "broker", "dist", "main.mjs");
+const MESH_BROKER_MAIN_B = process.env.E2E_MESH_BROKER_MAIN_B ?? BROKER_MAIN;
+/** runtime of the CLI and the brokers (node by default; bun for the bun row of the matrix) */
+const RUNTIME = process.env.E2E_RUNTIME_BIN ?? process.execPath;
+const CLIENT_PKG_DIR = process.env.E2E_CLIENT_PKG_DIR ?? join(ROOT, "packages", "client");
+const PROTOCOL_PKG_DIR = process.env.E2E_PROTOCOL_PKG_DIR ?? join(ROOT, "packages", "protocol");
 const TARGET = `${process.platform}-${process.arch}`;
 const NATIVE_PKG = `@unagents/messenger-client-${TARGET}`;
 
@@ -185,7 +196,7 @@ function track(p) {
 /** run the CLI to completion */
 function runCli(cliArgs, env) {
   return new Promise((resolveP, reject) => {
-    const p = track(spawn(process.execPath, [CLI, ...cliArgs], { env, stdio: ["ignore", "pipe", "pipe"] }));
+    const p = track(spawn(RUNTIME, [CLI, ...cliArgs], { env, stdio: ["ignore", "pipe", "pipe"] }));
     let stdout = "";
     let stderr = "";
     p.stdout.setEncoding("utf8").on("data", (d) => (stdout += d));
@@ -218,7 +229,7 @@ async function startBrokerDirect() {
     AGENT_MESSENGER_STATE: join(TMP, "broker.json"),
     AGENT_MESSENGER_BROKER_ID: "e2e-broker",
   });
-  const p = track(spawn(process.execPath, [BROKER_MAIN], { env, stdio: ["ignore", "ignore", "pipe"] }));
+  const p = track(spawn(RUNTIME, [BROKER_MAIN], { env, stdio: ["ignore", "ignore", "pipe"] }));
   let stderr = "";
   p.stderr.setEncoding("utf8").on("data", (d) => (stderr += d));
   const exited = new Promise((r) => p.on("exit", (c, sig) => r(c ?? sig)));
@@ -234,7 +245,7 @@ async function startBrokerCli(registryUrl, pkgsDir, port, discovery) {
     AGENT_MESSENGER_STATE: join(TMP, `broker-cli-${port}.json`),
     AGENT_MESSENGER_BROKER_ID: "e2e-broker-cli",
   });
-  const p = track(spawn(process.execPath, [CLI, "broker"], { env, stdio: ["ignore", "ignore", "pipe"] }));
+  const p = track(spawn(RUNTIME, [CLI, "broker"], { env, stdio: ["ignore", "ignore", "pipe"] }));
   let stderr = "";
   p.stderr.setEncoding("utf8").on("data", (d) => (stderr += d));
   const exited = new Promise((r) => p.on("exit", (c, sig) => r(c ?? sig)));
@@ -252,7 +263,7 @@ class Mcp {
     this.pending = new Map();
     this.nextId = 1;
     this.buf = "";
-    this.proc = track(spawn(process.execPath, [CLI, "mcp"], { env, stdio: ["pipe", "pipe", "pipe"] }));
+    this.proc = track(spawn(RUNTIME, [CLI, "mcp"], { env, stdio: ["pipe", "pipe", "pipe"] }));
     this.proc.stdout.setEncoding("utf8").on("data", (chunk) => {
       this.buf += chunk;
       let i;
@@ -554,7 +565,7 @@ async function meshPost(url, token, path, body = {}) {
 }
 
 /** start a mesh broker on loopback; all brokers and clients share one explicit discovery target list */
-async function startMeshBroker(id, port, dport, token, targets) {
+async function startMeshBroker(id, port, dport, token, targets, main = BROKER_MAIN) {
   const env = baseEnv({
     AGENT_MESSENGER_PORT: String(port),
     AGENT_MESSENGER_BIND: "127.0.0.1",
@@ -569,7 +580,7 @@ async function startMeshBroker(id, port, dport, token, targets) {
     AGENT_MESSENGER_MESH_ANNOUNCE_MS: "500",
     AGENT_MESSENGER_MESH_INTERVAL_MS: "500",
   });
-  const p = track(spawn(process.execPath, [BROKER_MAIN], { env, stdio: ["ignore", "ignore", "pipe"] }));
+  const p = track(spawn(RUNTIME, [main], { env, stdio: ["ignore", "ignore", "pipe"] }));
   let stderr = "";
   p.stderr.setEncoding("utf8").on("data", (d) => (stderr += d));
   const exited = new Promise((r) => p.on("exit", (c, sig) => r(c ?? sig)));
@@ -583,7 +594,7 @@ async function meshFlow(registryUrl, pkgs) {
   const targets = [da, db, dc].map((d) => `127.0.0.1:${d}`).join(",");
   mkdirSync(PROTO_DIR, { recursive: true });
   const A = await startMeshBroker("mesh-a", pa, da, TOKEN, targets);
-  const B = await startMeshBroker("mesh-b", pb, db, TOKEN, targets);
+  const B = await startMeshBroker("mesh-b", pb, db, TOKEN, targets, MESH_BROKER_MAIN_B);
   const opened = [];
   let C = null;
   let probe = null;
@@ -679,7 +690,7 @@ async function meshFlow(registryUrl, pkgs) {
     check("mesh 7: list_peers(protocol) still shows X (declaration re-sent on the new broker)", l7.text.includes("Name: mesh-x") && l7.text.includes(`Protocol: ${MESH_PROTO}@1.0.0`), l7.text.split("\n").slice(0, 2).join(" | "));
 
     // 8. a broker with another token is never a member
-    C = await startMeshBroker("mesh-c", pc, dc, "another-token", targets);
+    C = await startMeshBroker("mesh-c", pc, dc, "another-token", targets, MESH_BROKER_MAIN_B);
     const pcPeer = (await meshPost(C.url, "another-token", "/register", { pid: process.pid, hostname: "e2e-probe-c", cwd: ROOT, name: "mesh-c-peer" })).id;
     await sleep(3000);
     const lb = await meshPost(B.url, TOKEN, "/list-peers", { scope: "all" });
@@ -714,9 +725,9 @@ async function main() {
   const registry = await startRegistry();
   // same set and order as the release: protocol (broker depends on it) → broker → client → platform
   const published = [
-    registry.publish(join(ROOT, "packages", "protocol")),
+    registry.publish(PROTOCOL_PKG_DIR),
     registry.publish(join(ROOT, "packages", "broker")),
-    registry.publish(join(ROOT, "packages", "client")),
+    registry.publish(CLIENT_PKG_DIR),
   ];
   if (haveNative) published.push(registry.publish(nativeDir));
   log(`mock registry ${registry.url}: ${published.map((p) => `${p.name}@${p.version} (${p.filename}, ${p.size} B)`).join("; ")}`);
