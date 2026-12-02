@@ -5,6 +5,7 @@ import { errorMessage, protocolErrorCode } from "../protocol-error.js";
 import { getProtocol, listPeers, parseMeta, planOutgoing, setProtocol, unsetProtocol } from "../protocols.js";
 import { isMissingRoute, isPeerDown, peerDownNotice, postUnwatch, postWatch, unsupportedMessage, UNWATCH_ROUTE, WATCH_ROUTE } from "../peer-watch.js";
 import { normalizeVersion } from "../semver.js";
+import { pushBodyError } from "../constants.js";
 import { VERSION } from "../version.js";
 import type { ToolDef, ToolResult } from "./types.js";
 
@@ -143,7 +144,7 @@ export const TOOL_DEFS: readonly ToolDef[] = [
           type: "string",
           enum: ["pull", "push"],
           description:
-            '"pull" (default) = the receiver sees only an unread notice (sender shown) and reads the text with check_messages. "push" = the text is shown in the receiver\'s conversation directly.',
+            '"pull" (default) = the receiver sees only an unread notice (sender shown) and reads the text with check_messages. "push" = the text is shown in the receiver\'s conversation directly. push is limited to 500 characters (longer is refused, nothing is sent); send long text with "pull".',
         },
         meta: {
           type: "object",
@@ -171,6 +172,9 @@ export const TOOL_DEFS: readonly ToolDef[] = [
         const meta = parseMeta(args.meta);
         const to = String(args.to);
         const plan = planOutgoing(ctx.protocols, to, String(args.message), meta);
+        // refuse a too-long push before sending (an old broker would take it); a broker refusal is shown as is below
+        const tooLong = pushBodyError(delivery, plan.text);
+        if (tooLong !== undefined) return text(`Failed to send: ${tooLong}`, true);
         const r = await ctx.broker.post("/send-message", {
           from_id: ctx.peer.id ?? undefined,
           from_name: ctx.peer.name,

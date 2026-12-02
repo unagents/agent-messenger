@@ -101,3 +101,18 @@ export const KEEPALIVE_TIMEOUT_MS = 30_000;
 export const RECONNECT_MIN_MS = 500;
 export const RECONNECT_MAX_MS = 10_000;
 export const EVENT_LINE_MAX_BYTES = 64 * 1024;
+
+/**
+ * Push body limit (0.13.1). Copies of `PUSH_BODY_MAX_CHARS` / `PUSH_BODY_TOO_LONG` / `pushBodyError` in
+ * `@unagents/messenger-protocol` for the same reason as above; `test/push-body-limit.test.ts` pins them.
+ */
+export const PUSH_BODY_MAX_CHARS = 500;
+export const PUSH_BODY_TOO_LONG = "PUSH_BODY_TOO_LONG";
+
+/** Error text when a push body is over the limit (counted in Unicode code points), else `undefined`. */
+export function pushBodyError(mode: string | undefined, text: string | undefined): string | undefined {
+  if (mode !== "push" || typeof text !== "string") return undefined;
+  const n = [...text].length;
+  if (n <= PUSH_BODY_MAX_CHARS) return undefined;
+  return `${PUSH_BODY_TOO_LONG}: push body is ${n} characters, over the limit of ${PUSH_BODY_MAX_CHARS}. Send it with delivery "pull", or shorten it to ${PUSH_BODY_MAX_CHARS} characters or less.`;
+}

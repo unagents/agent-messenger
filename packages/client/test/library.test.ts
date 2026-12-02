@@ -185,6 +185,17 @@ describe("createMessengerClient", () => {
     await expect(a.send("nobody-here", "x")).rejects.toThrow(/^Failed to send:/);
   });
 
+  it("send(): a push over 500 characters is refused with PUSH_BODY_TOO_LONG and nothing is queued (0.13.1)", async () => {
+    const err = await a.send("fake-b", "a".repeat(501), "push").catch((e: Error & { code?: string }) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error & { code?: string }).code).toBe("PUSH_BODY_TOO_LONG");
+    expect((err as Error).message).toMatch(/^Failed to send: PUSH_BODY_TOO_LONG: push body is 501 characters/);
+    expect((await raw<{ messages: unknown[] }>("/poll-messages", { id: fakeB })).messages).toEqual([]);
+    await a.send("fake-b", "あ".repeat(500), "push");
+    const ok = await raw<{ messages: { text: string; mode: string }[] }>("/poll-messages", { id: fakeB });
+    expect(ok.messages.map((m) => [m.mode, m.text])).toEqual([["push", "あ".repeat(500)]]);
+  });
+
   it("send() / ping(): a body that is not a non-empty string is refused and nothing is queued (issue #2)", async () => {
     for (const bad of [undefined, null, 5, {}, ""]) {
       await expect(a.send("fake-b", bad as never)).rejects.toThrow(/^message body must (be a string|not be empty)/);

@@ -4,7 +4,7 @@ import type { MessageMeta, PeerScope, StreamError, StreamHandlers, StreamState }
 import { createBrokerClient } from "./broker.js";
 import type { BrokerInfo } from "./broker-info.js";
 import type { BrokerClient } from "./broker.js";
-import { DEFAULT_HTTP_PORT, FALLBACK_ENV, RESOLVE_RETRY_MS } from "./constants.js";
+import { DEFAULT_HTTP_PORT, FALLBACK_ENV, PUSH_BODY_TOO_LONG, pushBodyError, RESOLVE_RETRY_MS } from "./constants.js";
 import { isLocalHost, loadConfig } from "./config.js";
 import type { ClientConfig, Env } from "./config.js";
 import { createEventStream } from "./event-stream.js";
@@ -434,6 +434,9 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     const id = requireRegistered();
     if (mode === "ping" && typeof text !== "string") throw new Error(`ping subject must be a string (got ${typeof text})`);
     const plan = mode === "ping" ? { text, meta, warning: undefined } : planOutgoing(protocols, to, text, meta);
+    // refuse a too-long push before sending, so an old broker without the check never gets it
+    const tooLong = pushBodyError(mode, plan.text);
+    if (tooLong !== undefined) throw Object.assign(new Error(`Failed to send: ${tooLong}`), { code: PUSH_BODY_TOO_LONG });
     const r = await broker.post("/send-message", {
       from_id: id,
       from_name: peer.name,
@@ -442,7 +445,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       mode,
       ...(plan.meta === undefined ? {} : { meta: plan.meta }),
     });
-    if (!r.ok) throw new Error(`Failed to send: ${r.error}`);
+    if (!r.ok) throw Object.assign(new Error(`Failed to send: ${r.error}`), r.code === undefined ? {} : { code: r.code });
     const out: SendResult = { to_id: r.to_id, to_name: r.to_name ?? "", message_id: r.message_id };
     if (plan.warning) out.warning = plan.warning;
     return out;

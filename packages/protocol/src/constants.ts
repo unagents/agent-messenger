@@ -140,3 +140,27 @@ export const PEER_DOWN_MODE = "peer_down" as const;
 export const PEER_DOWN_REASONS = ["timeout", "unregistered"] as const;
 
 export type PeerDownReason = (typeof PEER_DOWN_REASONS)[number];
+
+// --- Push body limit (0.13.1) ---
+
+/** Max length of a `mode: "push"` message text, in Unicode code points (`[...text].length`). Pull has no limit. */
+export const PUSH_BODY_MAX_CHARS = 500;
+
+/** Error `code` when a push text is longer than `PUSH_BODY_MAX_CHARS`. */
+export const PUSH_BODY_TOO_LONG = "PUSH_BODY_TOO_LONG" as const;
+
+/** Length of a text in Unicode code points (a surrogate-pair emoji counts as 1). */
+export function countChars(text: string): number {
+  return [...text].length;
+}
+
+/**
+ * Error text when a push body is too long, or `undefined` when it is within the limit (or not a push).
+ * Shared by the broker and the client so both refuse with the same words.
+ */
+export function pushBodyError(mode: string | undefined, text: string | undefined): string | undefined {
+  if (mode !== "push" || typeof text !== "string") return undefined;
+  const n = countChars(text);
+  if (n <= PUSH_BODY_MAX_CHARS) return undefined;
+  return `${PUSH_BODY_TOO_LONG}: push body is ${n} characters, over the limit of ${PUSH_BODY_MAX_CHARS}. Send it with delivery "pull", or shorten it to ${PUSH_BODY_MAX_CHARS} characters or less.`;
+}
