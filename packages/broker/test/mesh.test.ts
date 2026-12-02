@@ -482,4 +482,25 @@ describe("mesh: a name takeover crosses brokers (design 形88)", () => {
     const l = await a.peers();
     expect(l.map((p) => [p.id, p.pid])).toEqual([[q, 101]]);
   });
+
+  test("messages queued on A before the takeover on B reach the new process on B (形88)", async () => {
+    const [a, b] = (await meshNodes(["broker-a", "broker-b"])) as [Node, Node];
+    const q = await a.join("boss", 101);
+    const v = await a.join("v", 102);
+    await until(async () => (await b.peers()).length === 2, "q and v visible on B");
+    expect((await a.post("/send-message", { to: q, from_id: v, from_name: "v", text: "before" })).json).toMatchObject({ ok: true });
+
+    vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
+    const reg = { pid: 301, hostname: "broker-b", cwd: "/work/b", name: "boss" };
+    expect((await b.post("/register", reg)).json).toMatchObject({ code: "NAME_PENDING" });
+    vi.setSystemTime(Date.now() + NAME_PENDING_RETRY_REPLICA_MS + 1);
+    await a.post("/heartbeat", { id: v });
+    await new Promise((r) => setTimeout(r, INTERVAL * 4));
+    expect((await b.post("/register", reg)).json).toEqual({ id: q });
+    const got = await until(async () => {
+      const r = await b.post("/poll-messages", { id: q });
+      return r.json.messages.length ? (r.json.messages as Message[]) : false;
+    }, "q on B receives the message queued on A");
+    expect(got.map((m) => m.text)).toEqual(["before"]);
+  });
 });
