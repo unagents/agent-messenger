@@ -116,13 +116,17 @@ export function buildAnnounce(a: { token: string; id: string; port: number; vers
 /** Send one announce through `sock` (the responder socket) to every target. */
 export function sendAnnounce(sock: Socket, packet: DiscoveryAnnounce, targets: UdpTarget[]): void {
   const buf = Buffer.from(JSON.stringify(packet));
-  for (const t of targets) {
+  // bun reports a refused earlier send as the error of the next send and drops that packet: resend once.
+  const send = (t: UdpTarget, retry: boolean): void => {
     try {
-      sock.send(buf, t.port, t.host, () => {});
+      sock.send(buf, t.port, t.host, (err) => {
+        if (retry && (err as NodeJS.ErrnoException | null)?.code === "ECONNREFUSED") send(t, false);
+      });
     } catch {
       // socket closing
     }
-  }
+  };
+  for (const t of targets) send(t, true);
 }
 
 /** 16 random bytes as hex, the `n` of a mesh probe. */
@@ -201,7 +205,17 @@ export function probeBrokers(opts: { port: number; addr: string; timeoutMs: numb
         // directed sends still work
       }
       const probe = Buffer.from(JSON.stringify({ [DISCOVERY_KEY]: DISCOVERY_PROBE_VALUE, ...(opts.nonce ? { n: opts.nonce } : {}) }));
-      for (const t of sendTargets(opts)) sock.send(probe, t.port, t.host, () => {});
+      // bun reports a refused earlier send as the error of the next send and drops that packet: resend once.
+      const send = (t: UdpTarget, retry: boolean): void => {
+        try {
+          sock.send(probe, t.port, t.host, (err) => {
+            if (retry && (err as NodeJS.ErrnoException | null)?.code === "ECONNREFUSED") send(t, false);
+          });
+        } catch {
+          // socket closing
+        }
+      };
+      for (const t of sendTargets(opts)) send(t, true);
     });
   });
 }

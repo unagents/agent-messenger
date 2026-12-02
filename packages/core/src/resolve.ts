@@ -235,9 +235,17 @@ export function discoverBrokers(cfg: ClientConfig, timeoutMs = cfg.discoveryTime
         // some platforms refuse; directed sends still work
       }
       const probe = Buffer.from(JSON.stringify({ [DISCOVERY_KEY]: DISCOVERY_PROBE_VALUE }));
-      for (const t of probeTargets(cfg)) {
-        sock.send(probe, t.port, t.host, () => {});
-      }
+      // bun reports a refused earlier send as the error of the next send and drops that packet: resend once.
+      const send = (t: { host: string; port: number }, retry: boolean): void => {
+        try {
+          sock.send(probe, t.port, t.host, (err) => {
+            if (retry && (err as NodeJS.ErrnoException | null)?.code === "ECONNREFUSED") send(t, false);
+          });
+        } catch {
+          // socket closing
+        }
+      };
+      for (const t of probeTargets(cfg)) send(t, true);
     });
   });
 }
