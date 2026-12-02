@@ -1,171 +1,110 @@
 import { describe, expect, it } from 'vitest'
 import { createHooks } from 'hookable'
-import type { InboundMessage, MessengerClient } from '@unagents/messenger-client'
-import { createInbox } from '../../core/src/inbox'
-import { listenerCount, startMessenger, watchListeners } from '../src/runtime/server/lib/lifecycle'
+import type { InboundMessage } from '@unagents/messenger-core'
+import { hookRelay } from '../src/runtime/server/lib/lifecycle'
+import type { HookCaller } from '../src/runtime/server/lib/lifecycle'
 
-// SQ-1 (decided by w-cap/user): hook vs pull follows the listener set per delivery.
-// The inbox here is the real `createInbox` of the client library; only the broker is faked.
+// The `messenger:message` hook as an `on` handler (design 5.16 / 6.2), on a real hookable 5 instance via its public
+// `callHookWith` only. With a listener the hook takes the message (next() not called = acked by core); without one the
+// default action runs (next(): kept for check_messages).
 
 type Hooks = { 'messenger:message': (m: InboundMessage) => void | Promise<void> }
 
-interface Stored {
-  id: number
-  delivered: boolean
-  acked: boolean
-}
+const msg = (id: number) => ({ id, from_id: 'x', text: `m${id}` }) as unknown as InboundMessage
 
 function setup() {
   const hooks = createHooks<Hooks>()
-  const msgs = new Map<number, Stored & Record<string, unknown>>()
-  const broker = {
-    post: (async (path: string, body: { message_ids?: number[] }) => {
-      if (path === '/poll-messages') {
-        const out = [...msgs.values()].filter((m) => !m.delivered && !m.acked)
-        for (const m of out) m.delivered = true
-        return { messages: out.map(raw) }
-      }
-      if (path === '/get-buffered-messages') {
-        return { messages: [...msgs.values()].filter((m) => m.delivered && !m.acked).map(raw) }
-      }
-      if (path === '/acknowledge-messages') {
-        for (const id of body.message_ids ?? []) {
-          const m = msgs.get(id)
-          if (m) m.acked = true
-        }
-        return { ok: true }
-      }
-      if (path === '/list-peers') return []
-      throw new Error(`unexpected ${path}`)
-    }) as never,
-  }
-  const raw = (m: Stored & Record<string, unknown>) => {
-    const { delivered: _d, acked: _a, ...rest } = m
-    return rest
-  }
-  const peer = { id: 'p', name: 'me', summary: '', hostname: 'h', cwd: '/', gitRoot: null, tty: null }
-  const inbox = createInbox({ broker, peer, log: () => {} })
-  const client = {
-    peer,
-    async connect() {},
-    async close() {},
-    onMessage: inbox.onMessage,
-    checkMessages: inbox.checkMessages,
-  } as unknown as MessengerClient
-  const entry = startMessenger({
-    options: {},
-    create: () => client,
-    forward: (m) => hooks.callHook('messenger:message', m),
-    hasListeners: () => listenerCount(hooks, 'messenger:message') > 0,
-    watchListeners: (cb) => watchListeners(hooks, cb),
-    log: () => {},
-    retryMs: 5,
-    global: {},
+  let backlogs = 0
+  const relay = hookRelay(hooks as unknown as HookCaller, () => {
+    backlogs++
   })
-  const send = (id: number, text = 't'): void => {
-    msgs.set(id, { id, delivered: false, acked: false, from_id: 'x', from_name: 'x', to_id: 'p', text, mode: 'pull' })
+  let nexts = 0
+  const next = async () => {
+    nexts++
   }
-  const acked = () => [...msgs.values()].filter((m) => m.acked).map((m) => m.id)
-  return { hooks, inbox, client, entry, send, acked }
+  return { hooks, relay, next, nexts: () => nexts, backlogs: () => backlogs }
 }
 
-describe('receive mode follows the listener set (SQ-1, real Inbox)', () => {
-  it('no listener: a polled message is not acknowledged and stays pullable', async () => {
+describe('messenger:message relay (hook vs default action per delivery)', () => {
+  it('no listener: calls next() (default action keeps the message)', async () => {
     const s = setup()
-    await s.entry.ready
-    s.send(1)
-    await s.inbox.poll(false)
-    expect(s.acked()).toEqual([])
-    expect((await s.client.checkMessages()).map((m) => m.id)).toEqual([1])
-    expect(s.acked()).toEqual([1])
-    await s.entry.stop()
+    await s.relay(msg(1), s.next)
+    expect(s.nexts()).toBe(1)
   })
 
-  it('a listener attached after connect gets the next message through the hook (and the unread backlog)', async () => {
+  it('a listener gets the message and next() is not called', async () => {
     const s = setup()
-    await s.entry.ready
-    s.send(1)
-    await s.inbox.poll(false) // pull mode: buffered only
-    expect(s.acked()).toEqual([])
-    const seen: number[] = []
+    const got: unknown[] = []
     s.hooks.hook('messenger:message', (m) => {
-      seen.push(m.id)
-    }) // attached late (a plugin that ran after ours)
-    s.send(2)
-    await s.inbox.poll(false)
-    expect(seen).toEqual([1, 2]) // the backlog flows to the hook together with the new message
-    expect(s.acked()).toEqual([1, 2])
-    expect(await s.client.checkMessages()).toEqual([])
-    await s.entry.stop()
+      got.push(m)
+    })
+    await s.relay(msg(1), s.next)
+    expect(got).toEqual([msg(1)])
+    expect(s.nexts()).toBe(0)
   })
 
-  it('removing the last listener returns to pull mode', async () => {
+  it('a listener added later is used from the next delivery', async () => {
     const s = setup()
-    await s.entry.ready
+    await s.relay(msg(1), s.next)
+    const got: unknown[] = []
+    s.hooks.hook('messenger:message', (m) => {
+      got.push(m)
+    })
+    await s.relay(msg(2), s.next)
+    expect(got).toEqual([msg(2)])
+    expect(s.nexts()).toBe(1)
+    // the kept backlog (msg 1) is handed again after the hook took msg 2 (redeliverKept), once
+    expect(s.backlogs()).toBe(1)
+    await s.relay(msg(3), s.next)
+    expect(s.backlogs()).toBe(1)
+  })
+
+  it('removing the last listener returns to the default action', async () => {
+    const s = setup()
     const off = s.hooks.hook('messenger:message', () => {})
     off()
-    s.send(3)
-    await s.inbox.poll(false)
-    expect(s.acked()).toEqual([])
-    expect((await s.client.checkMessages()).map((m) => m.id)).toEqual([3])
-    await s.entry.stop()
+    await s.relay(msg(1), s.next)
+    expect(s.nexts()).toBe(1)
   })
 
-  it('a listener that throws keeps the message unacknowledged and it is retried on the next poll', async () => {
+  it('listeners run serially; a throwing listener rejects (core keeps the message for redelivery)', async () => {
     const s = setup()
-    await s.entry.ready
-    let fail = true
-    const seen: number[] = []
-    s.hooks.hook('messenger:message', (m) => {
-      if (fail) {
-        fail = false
-        throw new Error('nope')
-      }
-      seen.push(m.id)
+    const calls: string[] = []
+    s.hooks.hook('messenger:message', async () => {
+      await new Promise((r) => setTimeout(r, 5))
+      calls.push('1')
     })
-    s.send(4)
-    await s.inbox.poll(false)
-    expect(s.acked()).toEqual([])
-    await s.inbox.poll(false)
-    expect(seen).toEqual([4])
-    expect(s.acked()).toEqual([4])
-    await s.entry.stop()
+    s.hooks.hook('messenger:message', () => {
+      calls.push('2')
+      throw new Error('boom')
+    })
+    s.hooks.hook('messenger:message', () => {
+      calls.push('3')
+    })
+    await expect(s.relay(msg(1), s.next)).rejects.toThrow('boom')
+    expect(calls).toEqual(['1', '2'])
+    expect(s.nexts()).toBe(0)
   })
 
-  it('per delivery: a listener removed behind our back does not consume the message', async () => {
+  it('removeAllHooks is seen at the next delivery (no private table read)', async () => {
     const s = setup()
     s.hooks.hook('messenger:message', () => {})
-    await s.entry.ready
-    // bypass watchListeners: empty the table directly (like removeAllHooks would)
-    const table = (s.hooks as unknown as { _hooks: Record<string, unknown[] | undefined> })._hooks
-    delete table['messenger:message']
-    s.send(5)
-    await s.inbox.poll(false)
-    expect(s.acked()).toEqual([])
-    expect((await s.client.checkMessages()).map((m) => m.id)).toEqual([5])
-    await s.entry.stop()
+    s.hooks.removeAllHooks()
+    await s.relay(msg(1), s.next)
+    expect(s.nexts()).toBe(1)
   })
 
-  it('listeners added before connect finish are picked up at connect', async () => {
+  it('beforeEach / afterEach observers of hookable still see the call', async () => {
     const s = setup()
-    const seen: number[] = []
-    s.hooks.hook('messenger:message', (m) => {
-      seen.push(m.id)
+    const seen: string[] = []
+    s.hooks.beforeEach((e) => {
+      seen.push(`before ${e.name}`)
     })
-    await s.entry.ready
-    s.send(6)
-    await s.inbox.poll(false)
-    expect(seen).toEqual([6])
-    await s.entry.stop()
-  })
-
-  it('no handler is registered after stop even if a listener appears', async () => {
-    const s = setup()
-    await s.entry.ready
-    await s.entry.stop()
+    s.hooks.afterEach((e) => {
+      seen.push(`after ${e.name}`)
+    })
     s.hooks.hook('messenger:message', () => {})
-    s.send(7)
-    await s.inbox.poll(false)
-    expect(s.acked()).toEqual([])
+    await s.relay(msg(1), s.next)
+    expect(seen).toEqual(['before messenger:message', 'after messenger:message'])
   })
 })

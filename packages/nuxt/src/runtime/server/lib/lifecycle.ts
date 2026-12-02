@@ -1,18 +1,16 @@
-import { createMessengerClient } from '@unagents/messenger-client'
-import type { InboundMessage, MessengerClient, MessengerClientOptions } from '@unagents/messenger-client'
+import { AgentMessenger, BROKER_UNREACHABLE, CodedError, createBrokerClient, loadConfig, normalizeBrokerUrl } from '@unagents/messenger-core'
+import type { AgentMessengerOptions, InboundMessage, MessageEventName } from '@unagents/messenger-core'
 
 const STORE_KEY = Symbol.for('@unagents/messenger-nuxt')
-export const CONNECT_RETRY_MS = 5000
-export const READY_TIMEOUT_MS = 10000
+
+/** The four message events the `messenger:message` hook receives (design 5.16, nuxt module). */
+export const HOOK_EVENTS: readonly MessageEventName[] = ['message', 'push', 'ping', 'peer_down']
 
 export interface MessengerEntry {
-  readonly client: MessengerClient
-  /** Resolves after the first successful connect (or after stop). Never rejects. */
+  readonly messenger: AgentMessenger
+  /** The result of the one `connect()` (design 6.2): resolves when connected, rejects with its coded error. */
   readonly ready: Promise<void>
-  readonly connected: () => boolean
-  /** Re-evaluate the receive mode (hook / pull) now. Called on every listener change. */
-  refresh(): void
-  /** Idempotent. */
+  /** Idempotent: removes the hook handlers and calls `close()`. */
   stop(): Promise<void>
 }
 
@@ -25,117 +23,142 @@ export function getStore(g: object = globalThis): MessengerStore {
   return (holder[STORE_KEY] ??= {})
 }
 
+/** The public part of a hookable 5 instance the relay uses (`callHookWith` is public API; no private table). */
+export interface HookCaller {
+  callHookWith: (caller: (hooks: ((...a: unknown[]) => unknown)[], args: unknown[]) => unknown, name: 'messenger:message', ...args: unknown[]) => unknown
+}
+
+/** What a failed start does (design 6.2 table): `exit` = log and exit 1 (Nitro listens itself), `reject` = only `ready()` rejects. */
+export type StartupFailure = 'exit' | 'reject'
+
+/** `node-listener` hands listening to the app (it waits for `ready()`); every other preset listens right after the plugins. */
+export function failureModeOf(preset: string | undefined): StartupFailure {
+  return preset === 'node-listener' ? 'reject' : 'exit'
+}
+
 export interface StartDeps {
-  options: MessengerClientOptions
-  /** Defaults to `createMessengerClient` (replaced in tests). */
-  create?: (o: MessengerClientOptions) => MessengerClient
-  /** Relay to the `messenger:message` hook. */
-  forward: (m: InboundMessage) => Promise<void>
-  /** Whether the `messenger:message` hook has at least one listener right now. */
-  hasListeners: () => boolean
-  /** Register a callback that fires whenever the listener set of the hook may have changed. */
-  watchListeners?: (onChange: () => void) => void
+  options: AgentMessengerOptions
+  /** Defaults to `new AgentMessenger(o)` (replaced in tests). */
+  create?: (o: AgentMessengerOptions) => AgentMessenger
+  /** The Nitro hooks: the `messenger:message` relay (copy of 0.13.x, built on `on`). */
+  hooks?: HookCaller
+  failure?: StartupFailure
+  exit?: (code: number) => void
+  /** Reachability of a named broker (defaults to the core broker client's `/health`). */
+  health?: (url: string) => Promise<boolean>
+  env?: Record<string, string | undefined>
   log?: (msg: string) => void
-  retryMs?: number
   global?: object
 }
 
-function errMsg(e: unknown): string {
-  return e instanceof Error ? e.message : String(e)
+function errText(e: unknown): string {
+  const code = (e as { code?: unknown } | null)?.code
+  const msg = e instanceof Error ? e.message : String(e)
+  return typeof code === 'string' ? `${code}: ${msg}` : msg
+}
+
+/**
+ * The `messenger:message` relay as an `on` handler (design 5.16 / 6.2): while the hook has a listener the message goes to
+ * it (no `next()`: acked when the listeners resolve; a throwing listener leaves it for redelivery). Without a listener it
+ * calls `next()`, the default action (kept for `check_messages`), so nothing is consumed that nobody listens to.
+ */
+function serial(list: ((...a: unknown[]) => unknown)[], args: unknown[]): Promise<void> {
+  return list.reduce<Promise<void>>((p, h) => p.then(async () => {
+    await h(...args)
+  }), Promise.resolve())
+}
+
+export function hookRelay(hooks: HookCaller, onBacklog?: () => void) {
+  // a message the default action kept while nobody listened: handed to the hook after the next one it takes
+  let backlog = false
+  return async (event: InboundMessage, next: () => Promise<void>): Promise<unknown> => {
+    let took = false
+    const r = await hooks.callHookWith((list, args) => {
+      if (list.length === 0) {
+        backlog = true
+        return next()
+      }
+      took = true
+      return serial(list, args)
+    }, 'messenger:message', event)
+    if (took && backlog && onBacklog) {
+      backlog = false
+      onBacklog()
+    }
+    return r
+  }
+}
+
+/**
+ * Named brokers (`messenger.brokers`) without `AGENT_MESSENGER_HOST`: pin the first reachable one before connect, and fail
+ * with BROKER_UNREACHABLE when none answers, instead of going on to discovery and the local 127.0.0.1 broker.
+ */
+async function pinNamedBroker(m: AgentMessenger, deps: StartDeps): Promise<void> {
+  const brokers = deps.options.brokers
+  if (!brokers || brokers.length === 0) return
+  const cfg = loadConfig(deps.env ?? process.env)
+  if (cfg.host) return
+  const client = createBrokerClient(cfg.token)
+  const health = deps.health ?? (async (url: string) => (await client.health(url, 1500)) !== null)
+  const urls = brokers.map((b) => normalizeBrokerUrl(b, cfg.port))
+  for (const url of urls) {
+    if (await health(url)) {
+      await m.set_broker({ url })
+      return
+    }
+  }
+  throw new CodedError(`None of the configured brokers is reachable: ${urls.join(', ')}`, BROKER_UNREACHABLE)
 }
 
 export function startMessenger(deps: StartDeps): MessengerEntry {
   const log = deps.log ?? ((m: string) => console.log(`[messenger-nuxt] ${m}`))
-  const retryMs = deps.retryMs ?? CONNECT_RETRY_MS
-  const create = deps.create ?? createMessengerClient
+  const create = deps.create ?? ((o: AgentMessengerOptions) => new AgentMessenger(o))
+  const failure = deps.failure ?? 'reject'
+  const exit = deps.exit ?? ((code: number) => process.exit(code))
   const store = getStore(deps.global)
   const prev = store.current
 
-  const client = create(deps.options)
-  let stopped = false
-  let isConnected = false
-  let unsub: (() => void) | undefined
-  let wake: (() => void) | undefined
+  const messenger = create(deps.options)
+  const offs: (() => void)[] = []
+  if (deps.hooks) {
+    // redeliverKept runs after this delivery (one dispatch at a time in core); kept again = still unread
+    const relay = hookRelay(deps.hooks, () => {
+      setTimeout(() => {
+        if (!stopPromise) messenger.redeliverKept().catch((e: unknown) => log(`redeliver failed: ${errText(e)}`))
+      }, 0)
+    })
+    for (const n of HOOK_EVENTS) offs.push(messenger.on(n, relay))
+  }
   let stopPromise: Promise<void> | undefined
 
-  const sleep = (ms: number): Promise<void> =>
-    new Promise<void>((resolve) => {
-      const t = setTimeout(done, ms)
-      function done(): void {
-        clearTimeout(t)
-        wake = undefined
-        resolve()
-      }
-      wake = done
-    })
-
-  // SQ-1 (decided by w-cap/user): the mode follows the listener set at every delivery, not only at first connect.
-  // A client handler is registered exactly while the hook has a listener (the library consumes every message
-  // once any handler exists); without one nothing is consumed and the app pulls via checkMessages().
-  // The relay re-checks the listener set on every delivery, so a change that bypassed `watchListeners`
-  // (removeAllHooks, a saved `hook` reference, ...) still cannot consume a message nobody listens to:
-  // it throws before the hook is called (no ack, message stays buffered) and drops the handler.
-  const guardedForward = async (m: InboundMessage): Promise<void> => {
-    if (!selectReceiveMode(deps.hasListeners)) {
-      refresh()
-      throw new Error('no messenger:message listener (left for pull)')
-    }
-    await deps.forward(m)
-  }
-  const refresh = (): void => {
-    if (stopped || !isConnected) return
-    const hook = selectReceiveMode(deps.hasListeners)
-    if (hook && !unsub) {
-      unsub = client.onMessage(guardedForward)
-    }
-    else if (!hook && unsub) {
-      unsub()
-      unsub = undefined
-    }
-  }
-  deps.watchListeners?.(refresh)
-
   const run = async (): Promise<void> => {
-    try {
-      // The broker evicts a peer with the same pid+hostname on register, so never register two at once.
-      if (prev) await prev.stop()
-      while (!stopped) {
-        try {
-          await client.connect()
-          break
-        }
-        catch (e) {
-          if (stopped) return
-          log(`connect failed: ${errMsg(e)} - retry in ${Math.round(retryMs / 1000)} s`)
-          await sleep(retryMs)
-        }
-      }
-      if (stopped) return
-      isConnected = true
-      refresh()
-      log(`connected as ${client.peer.id ?? '?'} (mode: ${unsub ? 'hook' : 'pull'})`)
-    }
-    catch (e) {
-      log(`startup error: ${errMsg(e)}`)
-    }
+    // The broker evicts a peer with the same pid+hostname on register, so never register two at once (HMR).
+    if (prev) await prev.stop()
+    await pinNamedBroker(messenger, deps)
+    await messenger.connect()
+    log(`connected as ${messenger.peer.id ?? '?'}`)
   }
+
+  const ready = run().catch((e: unknown) => {
+    if (stopPromise) throw e
+    log(`connect failed: ${errText(e)}`)
+    if (failure === 'exit') exit(1)
+    throw e
+  })
+  // The entry keeps the rejection for ready(); no unhandled rejection from the plugin itself.
+  ready.catch(() => {})
 
   const entry: MessengerEntry = {
-    client,
-    ready: run(),
-    connected: () => isConnected && !stopped,
-    refresh,
+    messenger,
+    ready,
     stop(): Promise<void> {
       stopPromise ??= (async () => {
-        stopped = true
-        wake?.()
-        unsub?.()
-        unsub = undefined
+        for (const off of offs.splice(0)) off()
         try {
-          await client.close()
+          await messenger.close()
         }
         catch (e) {
-          log(`close failed: ${errMsg(e)}`)
+          log(`close failed: ${errText(e)}`)
         }
         if (store.current === entry) store.current = undefined
       })()
@@ -144,70 +167,4 @@ export function startMessenger(deps: StartDeps): MessengerEntry {
   }
   store.current = entry
   return entry
-}
-
-/**
- * SQ-1 / D3 switch (isolated here on purpose): true = hook mode, false = pull mode.
- * Evaluated on every listener change. To change the policy, edit only this function.
- */
-export function selectReceiveMode(hasListeners: () => boolean): boolean {
-  return hasListeners()
-}
-
-let warnedNoHooksMap = false
-
-/**
- * Number of listeners of a hookable hook. `_hooks` is private in hookable 5.
- * Unknown => 0 (pull mode: nothing is consumed), with one warning.
- */
-export function listenerCount(hooks: unknown, name: string): number {
-  const map = (hooks as { _hooks?: Record<string, unknown[] | undefined> })._hooks
-  if (!map) {
-    if (!warnedNoHooksMap) {
-      warnedNoHooksMap = true
-      console.warn('[messenger-nuxt] cannot read the hook listener table; staying in pull mode (use checkMessages())')
-    }
-    return 0
-  }
-  return map[name]?.length ?? 0
-}
-
-/**
- * Call `onChange` after every `hook()` / `removeHook()` (and the unsubscribe function `hook()` returns) of a
- * hookable 5 instance, so listeners attached by plugins that run after ours are noticed.
- */
-export function watchListeners(hooks: unknown, onChange: () => void): void {
-  const h = hooks as {
-    hook: (...a: unknown[]) => () => void
-    removeHook: (...a: unknown[]) => void
-  }
-  const hook = h.hook.bind(h)
-  const removeHook = h.removeHook.bind(h)
-  h.hook = (...a: unknown[]) => {
-    const off = hook(...a)
-    onChange()
-    return () => {
-      off()
-      onChange()
-    }
-  }
-  h.removeHook = (...a: unknown[]) => {
-    removeHook(...a)
-    onChange()
-  }
-}
-
-export async function waitReady(entry: MessengerEntry, timeoutMs: number = READY_TIMEOUT_MS): Promise<void> {
-  if (entry.connected()) return
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const timeout = new Promise<'timeout'>((resolve) => {
-    timer = setTimeout(() => resolve('timeout'), timeoutMs)
-  })
-  try {
-    const r = await Promise.race([entry.ready.then(() => 'ready' as const), timeout])
-    if (r === 'timeout' || !entry.connected()) throw new Error('Not connected to broker yet')
-  }
-  finally {
-    clearTimeout(timer)
-  }
 }
