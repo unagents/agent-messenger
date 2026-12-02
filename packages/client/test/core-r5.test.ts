@@ -134,7 +134,7 @@ describe("形108 (1): a failed start stops the re-resolve it began, before its /
 });
 
 describe("形108 (1): a re-resolve queued behind setName keeps the start's signal", () => {
-  it("asked for in the hello wait, waiting behind a NAME_PENDING setName: no /register after the failed start", async () => {
+  it("asked for in the hello wait, waiting behind a NAME_PENDING setName: no /register or /set-name after the failed start (形111)", async () => {
     const srv = await eventsServer("hold");
     let n = 0;
     let pending = true;
@@ -162,14 +162,18 @@ describe("形108 (1): a re-resolve queued behind setName keeps the start's signa
       srv.answerOld(); // the start fails (BROKER_TOO_OLD) while the re-resolve waits
       await expect(p).rejects.toMatchObject({ code: "BROKER_TOO_OLD" });
       expect(routes(b)).toContain("/unregister:id1"); // undoStart
-      pending = false; // setName ends: the queued re-resolve gets its turn
-      await s;
+      // 形111: the failed start stops setName's NAME_PENDING wait too, with the start's code
+      await expect(s).rejects.toMatchObject({ code: "BROKER_TOO_OLD" });
+      const setNames = routes(b).filter((r) => r.startsWith("/set-name")).length;
+      pending = false; // a retry now would be answered ok: none may go out
       // the re-resolve was asked for and waited its turn: it left without registering, so the call finds no id
       await expect(u).rejects.toThrow("Not registered");
       await tick(200);
       expect(n).toBe(1);
       expect(routes(b).filter((r) => r.startsWith("/register"))).toEqual(["/register:"]);
+      expect(routes(b).filter((r) => r.startsWith("/set-name")).length).toBe(setNames);
       expect(c.peer.id).toBe(null);
+      expect(c.peer.name).not.toBe("x");
     } finally {
       pending = false;
       await c.close();

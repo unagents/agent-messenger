@@ -271,6 +271,8 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
   let startSig: AbortSignal | null = null;
   /** aborts startSig when the start fails for any reason (形105 (1)) */
   let startFail: AbortController | null = null;
+  /** settles with the error of the start in progress when it fails: a setName it stopped ends with that code (形111) */
+  let startFailed: Promise<unknown> | null = null;
 
   // --- Link health + re-resolve ---
   //
@@ -603,6 +605,9 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     // a start that fails for any reason (not only its signal) stops the re-resolve it began too (形105 (1))
     const sf = new AbortController();
     startFail = sf;
+    let noteFail: (e: unknown) => void = () => {};
+    const sfErr = new Promise<unknown>((r) => (noteFail = r));
+    startFailed = sfErr;
     const ss0 = AbortSignal.any([cs.signal, sf.signal]);
     startSig = ss0;
     setLink("starting");
@@ -613,6 +618,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       const ss = stream.state();
       setLink(ss === "old_broker" ? "old_broker" : ss === "backoff" ? "reconnecting" : "connected", ss === "old_broker" || ss === "backoff" ? linkErr(stream.error()) : null);
     } catch (e) {
+      noteFail(e);
       sf.abort();
       // a failed start leaves the link idle (connect may be called again), with the error
       if (!closed) setLink("idle", e instanceof CodedError ? e : new CodedError(errorMessage(e), "UNKNOWN"));
@@ -621,6 +627,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       cs.dispose();
       if (startSig === ss0) startSig = null;
       if (startFail === sf) startFail = null;
+      if (startFailed === sfErr) startFailed = null;
     }
   }
 
@@ -968,7 +975,20 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     {
       if (closed) throw new Error("client closed");
       const id = requireRegistered();
-      const r = await postWithNameRetry(() => broker.post("/set-name", { id, name }), log, undefined, closeAbort.signal);
+      // a setName during the start stops with a failed start too, with the start's code (形111)
+      const sfSig = startFail?.signal ?? null;
+      const sfErr = startFailed;
+      const sig = sfSig ? AbortSignal.any([closeAbort.signal, sfSig]) : closeAbort.signal;
+      let r: Awaited<ReturnType<typeof broker.post>>;
+      try {
+        r = await postWithNameRetry(() => broker.post("/set-name", { id, name }), log, undefined, sig);
+      } catch (e) {
+        if (sfSig?.aborted && !closeAbort.signal.aborted && sfErr) {
+          const se = await sfErr;
+          throw se instanceof CodedError ? new CodedError(se.message, se.code) : new CodedError(errorMessage(se), "UNKNOWN");
+        }
+        throw e;
+      }
       if (!r.ok) throw new CodedError(`Failed: ${brokerErrorText(r)}`, ("code" in r && r.code) || "SET_NAME_FAILED");
       // taking over the name's holder: the broker answers with that registration's id, used from now on
       if ("id" in r && typeof r.id === "string" && r.id !== peer.id) {
