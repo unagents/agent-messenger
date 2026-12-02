@@ -5,7 +5,7 @@ import type { MessageMeta, PeerScope, StreamError, StreamHandlers, StreamState, 
 import { createBrokerClient } from "./broker.js";
 import type { BrokerInfo } from "./broker-info.js";
 import type { BrokerClient } from "./broker.js";
-import { DEFAULT_HTTP_PORT, FALLBACK_ENV, KEEPALIVE_TIMEOUT_MS, PUSH_BODY_TOO_LONG, pushBodyError, RESOLVE_RETRY_MS } from "./constants.js";
+import { DEFAULT_HTTP_PORT, FALLBACK_ENV, KEEPALIVE_TIMEOUT_MS, NOT_CONNECTED, PUSH_BODY_TOO_LONG, pushBodyError, RESOLVE_RETRY_MS } from "./constants.js";
 import { isLocalHost, loadConfig } from "./config.js";
 import type { ClientConfig, Env } from "./config.js";
 import { createEventStream } from "./event-stream.js";
@@ -44,7 +44,7 @@ export const PROTOCOL_LOAD_FAILED = "PROTOCOL_LOAD_FAILED";
 /** connect() after close() (design 形95) */
 export const CLOSED = "CLOSED";
 /** A send / read method of AgentMessenger called before connect (design 5.2, 5.10). */
-export const NOT_CONNECTED = "NOT_CONNECTED";
+export { NOT_CONNECTED };
 
 /**
  * Library API: connect one peer to the broker (resolution, heartbeat, re-resolution) and
@@ -195,7 +195,8 @@ async function ensureBroker(
   resolved: ResolvedBroker,
   log: Logger,
   autoStart: boolean,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  named = false
 ) {
   if (await broker.health()) {
     log("Broker already running");
@@ -209,6 +210,10 @@ async function ensureBroker(
   }
   if (!autoStart) {
     throw new CodedError(`Local broker at ${broker.getUrl()} is not reachable (autoStartBroker is off)`, BROKER_UNREACHABLE);
+  }
+  // a local broker named by set_broker before connect is never started, like options.brokers (design 形123 (5)(9))
+  if (named) {
+    throw new CodedError(`Named broker at ${broker.getUrl()} is not reachable (a named broker is not started locally)`, BROKER_UNREACHABLE);
   }
   // a stopped connect never starts the local broker (design 形98 (1))
   if (signal?.aborted) throw abortedError();
@@ -266,6 +271,8 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
   let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   /** `set_broker(url)` pin: first in the resolution order until `set_broker()` or the grace period after a failure ends it. */
   let pin: string | null = null;
+  /** The pin came from set_broker before connect: it names the broker and is never dropped by a failure (design 形123 (3)). */
+  let pinNamed = false;
   /** how the current broker was found */
   let current: ResolvedBroker | null = null;
   /** the link state (design 5.2); every change goes to options.onState */
@@ -386,7 +393,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       current = r;
       // close() stops it too, also after the start is over (the start's signal no longer follows close() then)
       const stop = sig === null ? closeAbort.signal : AbortSignal.any([sig, closeAbort.signal]);
-      await ensureBroker(cfg, env, broker, r, log, autoStart, stop);
+      await ensureBroker(cfg, env, broker, r, log, autoStart, stop, r.kind === "set_broker" && pinNamed);
       if (closed) return; // close() won the race: never re-register after it
       if (stale()) return;
       // register into a copy: the id is taken over only while this resolution is still current (形108 (2))
@@ -524,11 +531,12 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       return;
     }
     if (!graceOver || now - lastResolveAttempt < RESOLVE_RETRY_MS) return;
-    if (pin !== null) {
+    if (pin !== null && !pinNamed) {
       // the grace period was spent retrying the pinned broker: give the pin up, resolve from the top (it does not come back by itself)
       log(`Pinned broker ${pin} unreachable for ${cfg.graceMs} ms — pin dropped, resolving again`);
       pin = null;
     }
+    // a pin from set_broker before connect stays: reresolve keeps the same URL and retries it (design 形123 (3))
     await reresolve("connection failure");
   }
 
@@ -661,11 +669,17 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
 
   async function startSteps(sig: AbortSignal): Promise<void> {
     // a pin noted before connect (AgentMessenger set_broker) becomes the session pin, like set_broker after connect
-    if (pin === null && options.startup?.pin) pin = options.startup.pin;
+    // "host:port" is normalized to http://host:port like set_broker after connect (design 形123 (6))
+    // every connect takes the pin again from the value noted before it: a set_broker after a failed connect counts
+    // (design 形123 (8))
+    if (options.startup) {
+      pin = options.startup.pin ? normalizeBrokerUrl(options.startup.pin, DEFAULT_HTTP_PORT) : null;
+      pinNamed = pin !== null;
+    }
     const g = ++resolveGen;
     const resolved = await abortable(resolveBroker(cfg, broker, log, options.brokers, pin, () => g === resolveGen && !sig.aborted), sig);
     current = resolved;
-    await abortable(ensureBroker(cfg, env, broker, resolved, log, autoStart, sig), sig);
+    await abortable(ensureBroker(cfg, env, broker, resolved, log, autoStart, sig, resolved.kind === "set_broker" && pinNamed), sig);
     if (options.startup?.checkFeatures) {
       const h = await abortable(broker.health(), sig);
       if (!h) throw new CodedError(`Broker at ${broker.getUrl()} is not reachable`, BROKER_UNREACHABLE);
@@ -859,7 +873,14 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       // no URL: drop the pin and resolve again (env, saved, discovery, local)
       // a new generation: a re-resolve still running does not set its URL over this one (形100 (2))
       const g = ++resolveGen;
-      const r = await resolveBroker(cfg, broker, log, options.brokers, null, () => g === resolveGen);
+      let r: ResolvedBroker;
+      try {
+        r = await resolveBroker(cfg, broker, log, options.brokers, null, () => g === resolveGen);
+      } catch (e) {
+        if ((e as { code?: string }).code !== "BROKER_UNREACHABLE") throw e;
+        // same wording as the other set_broker errors (`...; still connected to <prev>`)
+        throw brokerError("BROKER_UNREACHABLE", `${errorMessage(e).replace(/^BROKER_UNREACHABLE: /, "")}; still connected to ${prev || "(none)"}`);
+      }
       broker.setUrl(prev);
       target = r.url;
       resolvedAuto = r;
@@ -898,6 +919,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     }
 
     pin = urlArg === undefined ? null : target;
+    pinNamed = false; // set_broker after connect: the pin is given up after the grace period as before
     if (resolvedAuto) {
       current = resolvedAuto;
     } else {

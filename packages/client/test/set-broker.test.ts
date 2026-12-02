@@ -12,7 +12,7 @@ import type { BrokerClient } from "../../core/src/broker.js";
 import { loadConfig } from "../../core/src/config.js";
 import { createMessengerClient } from "../../core/src/messenger.js";
 import type { MessengerClient } from "../../core/src/messenger.js";
-import { readSavedBroker } from "../../core/src/saved-broker.js";
+import { readSavedBroker, writeSavedBroker } from "../../core/src/saved-broker.js";
 import { listenFree } from "./helpers.js";
 
 interface Stored {
@@ -113,7 +113,7 @@ afterEach(async () => {
 const A = () => new FakeBroker("http://10.0.0.1:7901", "A", true);
 const B = () => new FakeBroker("http://10.0.0.2:7901", "B", true);
 
-async function start(brokers: FakeBroker[], env: Record<string, string> = {}, opts: { brokers?: string[] } = {}) {
+async function start(brokers: FakeBroker[], env: Record<string, string> = {}, opts: { brokers?: string[]; startup?: { pin?: string | null }; autoStartBroker?: boolean } = {}, saved?: string) {
   const dir = mkdtempSync(join(tmpdir(), "am-setbroker-"));
   dirs.push(dir);
   const logs: string[] = [];
@@ -124,6 +124,7 @@ async function start(brokers: FakeBroker[], env: Record<string, string> = {}, op
     AGENT_MESSENGER_GRACE_MS: "300",
     ...env,
   });
+  if (saved) writeSavedBroker(cfg, saved);
   const client = createMessengerClient({ config: cfg, log: (m) => logs.push(m), name: "alice", summary: "working", brokerClient: netClient(brokers), ...opts });
   clients.push(client);
   await client.connect();
@@ -287,11 +288,15 @@ describe("pin and failure", () => {
  * A FakeBroker with a real `/events` (like the real broker: hello, then a `message` event for every
  * message not yet delivered, and one for every message queued while connected). Listens on port 0.
  */
-async function withEvents(id: string): Promise<{ fb: FakeBroker; stop: () => Promise<void> }> {
+async function withEvents(id: string): Promise<{ fb: FakeBroker; stop: () => Promise<void>; cut: () => void }> {
   const streams = new Map<string, Set<ServerResponse>>();
   const line = (m: { id: number }) => `{"type":"message","message_id":${m.id},"mode":"pull","from_id":"other","from_name":"other"}\n`;
   const server = createHttpServer((req, res) => {
     const u = new URL(req.url ?? "/", "http://x");
+    if (!fb.up) {
+      req.socket.destroy(); // down: like a refused connection
+      return;
+    }
     if (u.pathname !== "/events") {
       res.statusCode = 404;
       res.end("{}");
@@ -320,6 +325,9 @@ async function withEvents(id: string): Promise<{ fb: FakeBroker; stop: () => Pro
   };
   return {
     fb,
+    cut: () => {
+      for (const set of streams.values()) for (const r of set) r.destroy();
+    },
     stop: async () => {
       server.closeAllConnections();
       await new Promise((r) => server.close(r));
@@ -353,4 +361,94 @@ describe("unread notices after a switch", () => {
     await new Promise((r) => setTimeout(r, 1300));
     expect(notices.at(-1)).toEqual({ latest: "arrived on B", count: 2 });
   }, 10000);
+});
+
+// design 形123 (2)(3)(6): a broker named in code or before connect is not given up for another one
+describe("named broker (形123)", () => {
+  it("(2) options.brokers is tried before the saved choice (client.json names another live broker)", async () => {
+    const [a, b] = [A(), B()];
+    const { client } = await start([a, b], {}, { brokers: [a.url] }, b.url);
+    expect(await client.getBroker()).toMatchObject({ url: a.url, source: "saved", saved: b.url });
+    expect(b.calls).not.toContain("/register");
+  });
+
+  it("(2) options.brokers all unreachable: BROKER_UNREACHABLE, the saved broker is not taken", async () => {
+    const [a, b] = [A(), B()];
+    a.up = false;
+    await expect(start([a, b], {}, { brokers: [a.url] }, b.url)).rejects.toMatchObject({ code: "BROKER_UNREACHABLE" });
+    expect(b.calls).toEqual([]);
+  });
+
+  it("(2) without options.brokers the saved choice is used as before", async () => {
+    const [a, b] = [A(), B()];
+    const { client } = await start([a, b], {}, {}, b.url);
+    expect((await client.getBroker()).url).toBe(b.url);
+  });
+
+  it("(3)(6) a pin from before connect ('host:port') stays past the grace period and reconnects to the same broker", async () => {
+    const a = A();
+    const eb = await withEvents("B");
+    stops.push(eb.stop);
+    const b = eb.fb;
+    const { client, logs } = await start([a, b], { AGENT_MESSENGER_HOST: "10.0.0.1", AGENT_MESSENGER_HEARTBEAT_MS: "100" }, { startup: { pin: b.url.replace("http://", "") } });
+    expect(await client.getBroker()).toMatchObject({ url: b.url, pinned: true, source: "set_broker" });
+    const registers = () => b.calls.filter((c) => c === "/register").length;
+    const before = registers();
+    b.up = false;
+    eb.cut();
+    await new Promise((r) => setTimeout(r, 1500)); // grace 300 ms, several re-resolves
+    expect(await client.getBroker()).toMatchObject({ url: b.url, pinned: true });
+    expect(a.calls).not.toContain("/register");
+    expect(logs.some((l) => l.includes("pin dropped"))).toBe(false);
+    expect(logs.some((l) => /re-?resolv/i.test(l))).toBe(true); // the grace period ended and the pinned URL was retried
+    b.peers.clear(); // came back empty: the client registers again on the same broker
+    b.up = true;
+    const end = Date.now() + 8000;
+    while (Date.now() < end && registers() === before) await new Promise((r) => setTimeout(r, 100));
+    expect(registers()).toBeGreaterThan(before);
+    expect(await client.getBroker()).toMatchObject({ url: b.url, pinned: true });
+    expect(a.calls).not.toContain("/register");
+  }, 15000);
+
+  it("(9) a 127.0.0.1 pin from before connect with autoStartBroker: true: the retry after the grace period starts no local broker", async () => {
+    const eb = await withEvents("B");
+    stops.push(eb.stop);
+    const b = eb.fb;
+    const mdir = mkdtempSync(join(tmpdir(), "am-setbroker-marker-"));
+    dirs.push(mdir);
+    const marker = join(mdir, "started");
+    const { client, logs } = await start([b], { AGENT_MESSENGER_HEARTBEAT_MS: "100", AGENT_MESSENGER_BROKER_CMD: `touch ${marker}` }, { startup: { pin: b.url }, autoStartBroker: true });
+    expect(await client.getBroker()).toMatchObject({ url: b.url, pinned: true, source: "set_broker" });
+    b.up = false;
+    eb.cut();
+    await new Promise((r) => setTimeout(r, 1500)); // grace 300 ms, several re-resolves
+    expect(logs.some((l) => /re-?resolv/i.test(l))).toBe(true);
+    expect(logs.some((l) => l.includes("Starting local broker"))).toBe(false);
+    expect(existsSync(marker)).toBe(false);
+    expect(await client.getBroker()).toMatchObject({ url: b.url, pinned: true });
+  }, 15000);
+
+  it("(3) set_broker() without a URL after connect still drops the pin and resolves again", async () => {
+    const a = A();
+    const eb = await withEvents("B");
+    stops.push(eb.stop);
+    const { client } = await start([a, eb.fb], { AGENT_MESSENGER_HOST: "10.0.0.1" }, { startup: { pin: eb.fb.url } });
+    expect(await client.setBroker()).toMatchObject({ url: a.url, pinned: false, source: "env" });
+  });
+
+  it("(6) set_broker('host:port') after connect is normalized to http://host:port", async () => {
+    const [a, b] = [A(), B()];
+    const { client } = await start([a, b], { AGENT_MESSENGER_HOST: "10.0.0.1" });
+    expect(await client.setBroker("10.0.0.2:7901")).toMatchObject({ url: b.url, pinned: true });
+  });
+
+  it("set_broker() whose resolution is unreachable: the message says where the session still is", async () => {
+    const [a, b] = [A(), B()];
+    const { client } = await start([a, b], {}, { brokers: [a.url, b.url] });
+    await client.setBroker(b.url);
+    a.up = false;
+    b.up = false;
+    await expect(client.setBroker()).rejects.toThrow(/^BROKER_UNREACHABLE: .*; still connected to http:\/\/10\.0\.0\.2:7901$/);
+    expect((await client.getBroker()).url).toBe(b.url);
+  });
 });

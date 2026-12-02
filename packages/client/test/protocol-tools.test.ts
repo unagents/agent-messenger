@@ -83,7 +83,7 @@ describe("set_protocol", () => {
 
   it("requires registration", async () => {
     const { registry, calls } = setup({}, { registered: false });
-    expect(await registry.call("set_protocol", { repo: "x" })).toEqual(err("Not registered with broker yet"));
+    expect(await registry.call("set_protocol", { repo: "x" })).toEqual(err("NOT_CONNECTED: not registered with the broker yet"));
     expect(calls).toHaveLength(0);
   });
 
@@ -188,7 +188,7 @@ describe("unset_protocol", () => {
 
   it("requires registration", async () => {
     const { registry } = setup({}, { registered: false });
-    expect(await registry.call("unset_protocol", {})).toEqual(err("Not registered with broker yet"));
+    expect(await registry.call("unset_protocol", {})).toEqual(err("NOT_CONNECTED: not registered with the broker yet"));
   });
 });
 

@@ -1,4 +1,5 @@
 import { createProtocolState } from "../protocols.js";
+import { NOT_CONNECTED } from "../constants.js";
 import { VERSION } from "../version.js";
 import { TOOL_DEFS } from "./defs.js";
 import { validateArgs } from "./validate.js";
@@ -38,7 +39,8 @@ export function createToolRegistry(
     list: () => toolDescriptors(defs),
     async call(name, args, opts) {
       const def = defs.find((d) => d.name === name);
-      if (!ctx.peer.id && (def === undefined || def.requiresRegistration)) return text("Not registered with broker yet", true);
+      // not registered: the same code as the methods before connect (NOT_CONNECTED; design 形122 (5))
+      if (!ctx.peer.id && (def === undefined || def.requiresRegistration)) return text(`${NOT_CONNECTED}: not registered with the broker yet`, true);
       if (def === undefined) return text(`Unknown tool: ${name}`, true);
       const invalid = validateArgs(def.inputSchema, args ?? {});
       if (invalid !== null) return text(invalid, true);

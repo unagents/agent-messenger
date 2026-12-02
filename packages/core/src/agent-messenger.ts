@@ -11,6 +11,8 @@ import type { ProtocolDetail, ProtocolInfo, ProtocolPeer } from "./protocols.js"
 import type { LoadedDefinition } from "./load.js";
 import { normalizeVersion } from "./semver.js";
 import type { Logger } from "./resolve.js";
+import { normalizeBrokerUrl } from "./resolve.js";
+import { DEFAULT_HTTP_PORT } from "./constants.js";
 import { ALREADY_ATTACHED, attachTo, type AttachOptions, type McpServerLike } from "./attach.js";
 import { createToolSet, type ToolSet } from "./tools/toolset.js";
 import { INSTRUCTIONS } from "./tools/defs.js";
@@ -447,9 +449,10 @@ export class AgentMessenger {
     const url = optionalOf(arg, "url");
     const persist = typeof arg === "object" && arg !== null && arg.persist === true;
     if ((await this.#route()) === "send") return this.#c.setBroker(url, { persist });
-    this.#startup.pin = url ?? null;
+    // "host:port" → http://host:port, as after connect (design 形123 (6)); a bad value fails here with INVALID_BROKER_URL
+    this.#startup.pin = url === undefined ? null : normalizeBrokerUrl(url, DEFAULT_HTTP_PORT);
     this.#startup.persist = persist; // saved once connect is over (形96 (2)); the last call wins
-    return { url: url ?? null };
+    return { url: this.#startup.pin };
   }
 
   /** The other methods before connect: NOT_CONNECTED, nothing sent (design 5.2); after close: CLOSED; old broker: BROKER_TOO_OLD. */

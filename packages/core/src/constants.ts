@@ -116,3 +116,6 @@ export function pushBodyError(mode: string | undefined, text: string | undefined
   if (n <= PUSH_BODY_MAX_CHARS) return undefined;
   return `${PUSH_BODY_TOO_LONG}: push body is ${n} characters, over the limit of ${PUSH_BODY_MAX_CHARS}. Send it with delivery "pull", or shorten it to ${PUSH_BODY_MAX_CHARS} characters or less.`;
 }
+
+/** The code before connect / before the registration (methods and tools; design 5.2, 形122 (5)). Re-exported by messenger.ts. */
+export const NOT_CONNECTED = "NOT_CONNECTED";
