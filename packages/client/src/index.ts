@@ -65,4 +65,4 @@ export type { Notifier, Inbox } from "@unagents/messenger-core/tools";
 export type { PeerState } from "@unagents/messenger-core";
 export { BROKER_TOO_OLD_MESSAGE } from "@unagents/messenger-core";
 export type { StreamError, StreamEvent, StreamHandlers, StreamState } from "@unagents/messenger-protocol";
-export type { MessageMeta, Peer, PeerScope, ProtocolDecl, ProtocolDefinition } from "@unagents/messenger-protocol";
+export type { MessageMeta, MessageMode, Peer, PeerScope, ProtocolDecl, ProtocolDefinition } from "@unagents/messenger-protocol";

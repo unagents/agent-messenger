@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { hostname as osHostname } from "node:os";
+import { NAME_PENDING, NAME_PENDING_RETRY_MS } from "@unagents/messenger-protocol";
 import type { ProtocolDecl } from "@unagents/messenger-protocol";
 import type { BrokerClient } from "./broker.js";
 import type { Logger } from "./resolve.js";
@@ -47,13 +48,48 @@ export function detectTty(): string | null {
   return null;
 }
 
+/** An error with the broker's `code` (e.g. `NAME_TAKEN`). */
+export class CodedError extends Error {
+  constructor(
+    message: string,
+    readonly code: string
+  ) {
+    super(message);
+    this.name = "CodedError";
+  }
+}
+
+export type Sleep = (ms: number) => Promise<void>;
+const defaultSleep: Sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** Text of a broker error: the broker's `error` already starts with its `code` (no doubling). */
+export function brokerErrorText(r: { error: string; code?: string }): string {
+  return r.code && !r.error.startsWith(`${r.code}:`) ? `${r.code}: ${r.error}` : r.error;
+}
+
+/**
+ * `NAME_PENDING` (design 00 chapter 7): wait `retry_after_ms` (else NAME_PENDING_RETRY_MS) and send the same request
+ * again. The broker answers on the retry with the id (new, or the taken-over holder's) or `NAME_TAKEN`.
+ */
+export async function postWithNameRetry<R extends object>(send: () => Promise<R>, log: Logger, sleep: Sleep = defaultSleep): Promise<R> {
+  for (;;) {
+    const r = await send();
+    const p = r as { code?: unknown; retry_after_ms?: unknown };
+    if (p.code !== NAME_PENDING) return r;
+    const ms = typeof p.retry_after_ms === "number" && p.retry_after_ms > 0 ? p.retry_after_ms : NAME_PENDING_RETRY_MS;
+    log(`Name is held by another peer: retrying in ${ms} ms`);
+    await sleep(ms);
+  }
+}
+
 export async function registerPeer(
   broker: Pick<BrokerClient, "post">,
   peer: PeerState,
   log: Logger,
-  protocols?: ProtocolDecl[]
+  protocols?: ProtocolDecl[],
+  sleep?: Sleep
 ): Promise<void> {
-  const reg = await broker.post("/register", {
+  const body = {
     pid: process.pid,
     hostname: peer.hostname,
     cwd: peer.cwd,
@@ -62,8 +98,9 @@ export async function registerPeer(
     summary: peer.summary,
     name: peer.name,
     ...(protocols === undefined ? {} : { protocols }),
-  });
-  if (!("id" in reg)) throw new Error(`register failed: ${reg.code}: ${reg.error}`);
+  };
+  const reg = await postWithNameRetry(() => broker.post("/register", body), log, sleep);
+  if (!("id" in reg)) throw new CodedError(`register failed: ${brokerErrorText(reg)}`, reg.code ?? "REGISTER_FAILED");
   peer.id = reg.id;
   log(`Registered as peer ${peer.id}`);
 }

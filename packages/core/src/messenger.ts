@@ -10,7 +10,7 @@ import type { ClientConfig, Env } from "./config.js";
 import { createEventStream } from "./event-stream.js";
 import { createInbox } from "./inbox.js";
 import type { InboundMessage, MessageHandler, Notifier } from "./inbox.js";
-import { createPeerState, detectGitRoot, detectTty, registerPeer } from "./peer.js";
+import { brokerErrorText, CodedError, createPeerState, detectGitRoot, detectTty, postWithNameRetry, registerPeer } from "./peer.js";
 import type { PeerState } from "./peer.js";
 import {
   createProtocolState,
@@ -591,8 +591,13 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     setBroker,
     async setName(name) {
       const id = requireRegistered();
-      const r = await broker.post("/set-name", { id, name });
-      if (!r.ok) throw new Error(`Failed: ${r.error}`);
+      const r = await postWithNameRetry(() => broker.post("/set-name", { id, name }), log);
+      if (!r.ok) throw new CodedError(`Failed: ${brokerErrorText(r)}`, ("code" in r && r.code) || "SET_NAME_FAILED");
+      // taking over the name's holder: the broker answers with that registration's id, used from now on
+      if ("id" in r && typeof r.id === "string" && r.id !== peer.id) {
+        log(`Name "${name}" taken over: peer id ${peer.id} -> ${r.id}`);
+        peer.id = r.id;
+      }
       peer.name = name;
     },
     async setSummary(summary) {
