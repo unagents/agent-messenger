@@ -275,6 +275,8 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
   let startSig: AbortSignal | null = null;
   /** aborts startSig when the start fails for any reason (形105 (1)) */
   let startFail: AbortController | null = null;
+  /** settles with the error of the start in progress when it fails: a setName it stopped ends with that code (形111) */
+  let startFailed: Promise<unknown> | null = null;
 
   // --- Link health + re-resolve ---
   //
@@ -352,8 +354,8 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     log(`Broker ${broker.getUrl()} reachable again`);
   }
 
-  async function doReresolve(reason: string) {
-    const sig = startSig;
+  /** `sig`: the start's signal when the re-resolve was asked for (a queued one keeps it; 形108 (1)) */
+  async function doReresolve(reason: string, sig: AbortSignal | null) {
     resolving = true;
     lastResolveAttempt = Date.now();
     try {
@@ -371,15 +373,23 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       await ensureBroker(cfg, env, broker, r, log, autoStart, stop);
       if (closed) return; // close() won the race: never re-register after it
       if (stale()) return;
-      await registerPeer(broker, peer, log, wireDecls(protocols), undefined, stop);
-      if (sig !== null && sig.aborted) {
-        // the start stopped while /register was answered: take the new registration back (undoStart knows the old id)
-        if (peer.id && peer.id !== prevId) await broker.post("/unregister", { id: peer.id }).catch(() => {});
-        peer.id = null;
+      // register into a copy: the id is taken over only while this resolution is still current (形108 (2))
+      const reg = { ...peer, id: null as string | null };
+      // "Registered as peer" only for a registration taken over below (a taken-back one is not the session's)
+      const regLog = (m: string) => {
+        if (!m.startsWith("Registered as peer ")) log(m);
+      };
+      await registerPeer(broker, reg, regLog, wireDecls(protocols), undefined, stop);
+      if (closed || stale()) {
+        // stopped (a failed / stopped start, close(), or a newer resolution) while /register was answered: take this
+        // registration back. The id the session holds now (the start's own, which undoStart takes back, or a newer
+        // resolution's) is left alone (形108 (2)(3))
+        if (reg.id && reg.id !== peer.id) await broker.post("/unregister", { id: reg.id }).catch(() => {});
         return;
       }
+      peer.id = reg.id;
       regGen = regGen + 1;
-      if (closed) return; // closed during the NAME_PENDING wait: no definitions resent (close() unregisters)
+      log(`Registered as peer ${peer.id}`);
       // a re-registered peer starts without bodies at the broker: send every definition again (design 5.5)
       await resendDefinitions(protocolEnv, log);
       log(`broker=${broker.getUrl()} (${r.isLocal ? "local" : "remote"}, via ${r.source})${prev === broker.getUrl() ? "" : ` — was ${prev}`}`);
@@ -426,13 +436,14 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
    */
   async function reresolve(reason: string, seen: number = regGen, replacedCheck = false) {
     if (resolving || closed || failed) return;
+    const sig = startSig; // asked for inside the start: it stops with the start, also while it waits in turn
     const p = serial(() => {
-      if (closed || failed) return Promise.resolve();
+      if (closed || failed || (sig !== null && sig.aborted)) return Promise.resolve();
       if (seen !== regGen || (replacedCheck && !streamReplaced)) {
         log(`Re-resolve skipped (${reason}): already registered again`);
         return Promise.resolve();
       }
-      return doReresolve(reason);
+      return doReresolve(reason, sig);
     });
     inflightReresolve = p;
     try {
@@ -598,6 +609,9 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     // a start that fails for any reason (not only its signal) stops the re-resolve it began too (形105 (1))
     const sf = new AbortController();
     startFail = sf;
+    let noteFail: (e: unknown) => void = () => {};
+    const sfErr = new Promise<unknown>((r) => (noteFail = r));
+    startFailed = sfErr;
     const ss0 = AbortSignal.any([cs.signal, sf.signal]);
     startSig = ss0;
     setLink("starting");
@@ -608,6 +622,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       const ss = stream.state();
       setLink(ss === "old_broker" ? "old_broker" : ss === "backoff" ? "reconnecting" : "connected", ss === "old_broker" || ss === "backoff" ? linkErr(stream.error()) : null);
     } catch (e) {
+      noteFail(e);
       sf.abort();
       // a failed start leaves the link idle (connect may be called again), with the error
       if (!closed) setLink("idle", e instanceof CodedError ? e : new CodedError(errorMessage(e), "UNKNOWN"));
@@ -616,6 +631,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       cs.dispose();
       if (startSig === ss0) startSig = null;
       if (startFail === sf) startFail = null;
+      if (startFailed === sfErr) startFailed = null;
     }
   }
 
@@ -965,7 +981,26 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     {
       if (closed) throw new Error("client closed");
       const id = requireRegistered();
-      const r = await postWithNameRetry(() => broker.post("/set-name", { id, name }), log, undefined, closeAbort.signal);
+      // a setName during the start stops with a failed start too, with the start's code (形111)
+      const sfSig = startFail?.signal ?? null;
+      const sfErr = startFailed;
+      const sig = sfSig ? AbortSignal.any([closeAbort.signal, sfSig]) : closeAbort.signal;
+      const startFailure = async (): Promise<never> => {
+        const se = await sfErr;
+        throw se instanceof CodedError ? new CodedError(se.message, se.code) : new CodedError(errorMessage(se), "UNKNOWN");
+      };
+      const r = await postWithNameRetry(() => broker.post("/set-name", { id, name }), log, undefined, sig).catch((e) => {
+        if (sfSig?.aborted && !closeAbort.signal.aborted && sfErr) return startFailure();
+        throw e;
+      });
+      // the start failed while a /set-name was on the way: its answer is not used (形111)
+      if (sfSig?.aborted && !closed && sfErr) {
+        if (r.ok && "id" in r && typeof r.id === "string" && r.id !== id) {
+          // the takeover went through: the inherited id must not stay registered
+          await broker.post("/unregister", { id: r.id }).catch(() => {});
+        }
+        return startFailure();
+      }
       if (!r.ok) throw new CodedError(`Failed: ${brokerErrorText(r)}`, ("code" in r && r.code) || "SET_NAME_FAILED");
       // taking over the name's holder: the broker answers with that registration's id, used from now on
       if ("id" in r && typeof r.id === "string" && r.id !== peer.id) {
