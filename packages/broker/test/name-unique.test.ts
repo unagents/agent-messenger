@@ -116,6 +116,49 @@ describe("name uniqueness, broker side (design 00 chapter 7)", () => {
     expect(peers[0]).toMatchObject({ id: a.id, name: "x", pid: 2, cwd: "/b" });
   });
 
+  test("set-name takeover: the requester's unacked messages and watches move to the inherited id, no peer_down for its old id, its old stream closes", () => {
+    vi.useFakeTimers();
+    mkdirSync(ROOT, { recursive: true });
+    const dir = mkdtempSync(join(ROOT, "name-"));
+    dirs.push(dir);
+    const state = new BrokerState(join(dir, "broker.json"));
+    const removed: string[] = [];
+    const h = new BrokerHandlers(state, { id: "me", onPeerRemoved: (id) => removed.push(id) });
+    const a = h.register({ pid: 1, hostname: "h", cwd: "/a", name: "x" }) as any;
+    const b = h.register({ pid: 2, hostname: "h", cwd: "/b", name: "b" }) as any;
+    const w = h.register({ pid: 3, hostname: "h", cwd: "/w", name: "w" }) as any;
+    const v = h.register({ pid: 4, hostname: "h", cwd: "/v", name: "v" }) as any;
+    h.watch({ id: w.id, target: b.id }); // watches the requester
+    h.watch({ id: v.id, target: a.id }); // watches the previous holder
+    h.watch({ id: b.id, target: v.id }); // the requester watches
+    const queued = h.sendMessage({ from_id: w.id, from_name: "w", to: b.id, text: "queued" }) as any;
+    const delivered = h.sendMessage({ from_id: w.id, from_name: "w", to: b.id, text: "unacked" }) as any;
+    h.pollMessages({ id: b.id }); // the second one counts as delivered now, both unacked
+    const acked = h.sendMessage({ from_id: w.id, from_name: "w", to: b.id, text: "acked" }) as any;
+    h.pollMessages({ id: b.id });
+    h.acknowledgeMessages({ id: b.id, message_ids: [acked.message_id] });
+    expect(h.setName({ id: b.id, name: "x" })).toMatchObject({ code: NAME_PENDING });
+    vi.advanceTimersByTime(NAME_PENDING_RETRY_MS);
+    expect(h.setName({ id: b.id, name: "x" })).toEqual({ ok: true, id: a.id });
+    expect(removed).toEqual([b.id]);
+    // unacked messages now wait for the inherited id, to be told again on its stream
+    const moved = state.messages.filter((m) => m.to_id === a.id);
+    expect(moved.map((m) => m.id).sort()).toEqual([queued.message_id, delivered.message_id].sort());
+    expect(moved.every((m) => m.delivered === 0)).toBe(true);
+    expect(state.messages.some((m) => m.to_id === b.id && m.acknowledged === 0)).toBe(false);
+    // no peer_down to anyone
+    expect(state.messages.some((m) => m.mode === "peer_down")).toBe(false);
+    // watches: on the requester -> on the inherited id; on the previous holder stay; the requester's own -> inherited id
+    expect(state.watches).toEqual(
+      expect.arrayContaining([
+        { watcher_id: w.id, target_id: a.id },
+        { watcher_id: v.id, target_id: a.id },
+        { watcher_id: a.id, target_id: v.id },
+      ])
+    );
+    expect(state.watches).toHaveLength(3);
+  });
+
   test("set-name: the holder's heartbeat gives NAME_TAKEN; setting one's own name does not wait", () => {
     vi.useFakeTimers();
     const h = make();

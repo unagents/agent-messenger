@@ -54,6 +54,7 @@ export async function startBroker(options: BrokerOptions & { keepaliveMs?: numbe
     meshPeerTtlMs: cfg.meshPeerTtlMs,
     onRemoteMessage: () => mesh?.kick(),
     onQueued: (m) => events.notify(m),
+    onPeerRemoved: (id) => events.drop(id),
   });
   events.attach(handlers);
   handlers.cleanStalePeers();

@@ -222,6 +222,17 @@ describe("/events", () => {
     expect(JSON.parse(msgs[0].text) as PeerDownNotice).toMatchObject({ reason: "unregistered", target_id: a });
   });
 
+  test("removed peer: its stream closes (no bye, no disconnect flag); the id is gone", async () => {
+    const { b, post, join } = await boot();
+    const a = await join("alpha", 1);
+    const s = (await open(b.port, a)).stream!;
+    await s.next((e) => e.type === "hello");
+    await post("/unregister", { id: a });
+    await s.closed;
+    expect(s.events.filter((e) => e.type === "bye")).toEqual([]);
+    expect((await open(b.port, a)).status).toBe(404);
+  });
+
   test("shutdown: bye(shutdown) and the socket closes", async () => {
     const { b, join } = await boot();
     const a = await join("alpha", 1);
