@@ -119,7 +119,7 @@ void m.attach(new Server({ name: "u", version: "0" }, { capabilities: {}, instru
 // tsc with declaration emit: the user's exported values whose types are inferred from the package name every type
 // through a public entry (no TS2742; form 114 (8))
 const USER_DECL_TS = `
-import { AgentMessenger, createMessengerClient } from "@unagents/messenger-core";
+import { AgentMessenger, createMessengerClient, loadProtocol } from "@unagents/messenger-core";
 export const messenger = new AgentMessenger({ name: "decl", autoStartBroker: false });
 export const client = createMessengerClient({});
 export const watch = () => client.watchPeer("x");
@@ -128,6 +128,8 @@ export const watchPeer = () => messenger.watch_peer({ to: "x" });
 export const unwatchPeer = () => messenger.unwatch_peer({ to: "x" });
 export const tools = messenger.tools;
 export const state = () => messenger.state();
+export const loaded = () => messenger.protocols();
+export const load = () => loadProtocol({ path: "." });
 `;
 
 const APP = `
