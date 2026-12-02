@@ -363,7 +363,20 @@ export class BrokerHandlers {
   private claimName(name: string | undefined, requester: string, selfId?: string): { conflict: NameConflict } | { takeover: Peer } | null {
     if (!name) return null;
     const now = Date.now();
-    const mark = this.nameMarks.get(name);
+    let mark = this.nameMarks.get(name);
+    // 形86: a mark lives while its request may retry (twice retry_after_ms); an older one is dropped here (no timer)
+    if (mark && now - mark.at > 2 * NAME_PENDING_RETRY_MS) {
+      this.nameMarks.delete(name);
+      mark = undefined;
+    }
+    // 形85: a direct holder past the heartbeat timeout is not a live peer: drop it like the sweep, then go on as a new name
+    const cutoff = BrokerHandlers.cutoff();
+    for (const p of [...this.state.peers.values()]) {
+      if (p.name === name && p.id !== selfId && !p.origin && !this.isAlive(p, cutoff)) {
+        this.removePeer(p.id, "timeout");
+        this.state.scheduleSave();
+      }
+    }
     if (mark && mark.requester === requester) {
       const holder = this.state.peers.get(mark.holderId);
       if (mark.dropped) {
@@ -379,7 +392,6 @@ export class BrokerHandlers {
       this.nameMarks.delete(name);
       return { takeover: holder };
     }
-    const cutoff = BrokerHandlers.cutoff();
     const holder = [...this.state.peers.values()].find((p) => p.name === name && p.id !== selfId && this.isAlive(p, cutoff));
     if (!holder) {
       this.nameMarks.delete(name);

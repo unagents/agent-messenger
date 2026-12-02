@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { NAME_PENDING, NAME_PENDING_RETRY_MS, NAME_TAKEN } from "@unagents/messenger-protocol";
+import { HEARTBEAT_TIMEOUT_MS, NAME_PENDING, NAME_PENDING_RETRY_MS, NAME_TAKEN } from "@unagents/messenger-protocol";
 import { BrokerHandlers } from "../src/handlers.js";
 import { BrokerState } from "../src/state.js";
 
@@ -272,5 +272,37 @@ describe("name uniqueness, broker side (design 00 chapter 7)", () => {
     expect(state.watches).toEqual([{ watcher_id: v.id, target_id: a.id }]);
     h.unregister({ id: w.id } as any);
     expect(state.messages.some((m) => m.mode === "peer_down")).toBe(false);
+  });
+
+  test("形85: a holder past the heartbeat timeout is dropped like the sweep; the request gets a new id", () => {
+    vi.useFakeTimers();
+    const { state, h } = withState();
+    const a = h.register({ pid: 1, hostname: "h", cwd: "/a", name: "x" }) as any;
+    const v = h.register({ pid: 4, hostname: "h", cwd: "/v", name: "v" }) as any;
+    h.watch({ id: v.id, target: a.id });
+    vi.advanceTimersByTime(HEARTBEAT_TIMEOUT_MS + 1000);
+    h.heartbeat({ id: v.id });
+    const r = h.register({ pid: 2, hostname: "h", cwd: "/b", name: "x" }) as any;
+    expect(r.id).toBeDefined();
+    expect(r.id).not.toBe(a.id);
+    expect(state.peers.has(a.id)).toBe(false);
+    expect([...state.peers.values()].filter((p) => p.name === "x")).toHaveLength(1);
+    expect(state.messages.filter((m) => m.mode === "peer_down" && m.to_id === v.id)).toHaveLength(1);
+  });
+
+  test("形86: a mark older than twice retry_after_ms is dropped on the next check; retry_after_ms stays positive", () => {
+    vi.useFakeTimers();
+    const { h } = withState();
+    h.register({ pid: 1, hostname: "h", cwd: "/a", name: "x" });
+    expect(h.register({ pid: 2, hostname: "h", cwd: "/b", name: "x" })).toMatchObject({ code: NAME_PENDING });
+    vi.advanceTimersByTime(NAME_PENDING_RETRY_MS + 1);
+    // another request while the first request's mark (past its wait, not retried) is still there: positive wait
+    const r1 = h.register({ pid: 3, hostname: "h", cwd: "/c", name: "x" }) as any;
+    expect(r1.code).toBe(NAME_PENDING);
+    expect(r1.retry_after_ms).toBeGreaterThan(0);
+    vi.advanceTimersByTime(NAME_PENDING_RETRY_MS);
+    // the first request never retried: past twice the wait its mark is gone, the next request gets a fresh full wait
+    const r2 = h.register({ pid: 3, hostname: "h", cwd: "/c", name: "x" }) as any;
+    expect(r2).toMatchObject({ code: NAME_PENDING, retry_after_ms: NAME_PENDING_RETRY_MS });
   });
 });
