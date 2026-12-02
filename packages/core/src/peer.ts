@@ -35,7 +35,7 @@ export function registrationPid(instanceId: number, pid: number = process.pid): 
   if (!Number.isInteger(instanceId) || instanceId < 1 || instanceId > MAX_INSTANCE_ID) {
     throw new RangeError(`instanceId must be an integer from 1 to ${MAX_INSTANCE_ID}: ${String(instanceId)}`);
   }
-  return pid + instanceId / 1_000_000;
+  return Number((pid + instanceId / 1_000_000).toFixed(6)); // no float noise in the pid shown (1.003691, not 1.0036909999999999)
 }
 
 export function createPeerState(init: {

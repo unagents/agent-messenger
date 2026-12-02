@@ -8,6 +8,9 @@ describe("form 120 (1) instanceId", () => {
     expect(registrationPid(MAX_INSTANCE_ID, 1234)).toBe(1234.999999);
     expect(Math.trunc(registrationPid(1))).toBe(process.pid);
     expect(Number.isInteger(registrationPid(1))).toBe(false);
+    // no float noise for small pids and large ids (review)
+    expect(String(registrationPid(3691, 1))).toBe("1.003691");
+    expect(String(registrationPid(251576, 1234))).toBe("1234.251576");
   });
   it("refuses what is not an integer from 1 to 999999", () => {
     for (const v of [0, -1, 1.5, MAX_INSTANCE_ID + 1, Number.NaN]) expect(() => registrationPid(v)).toThrow(RangeError);
