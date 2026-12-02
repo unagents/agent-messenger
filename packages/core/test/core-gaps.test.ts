@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { AgentMessenger, BROKER_START_FAILED, createMessengerClient, loadConfig } from "../src/index.js";
+import { formatBrokerInfo } from "../src/broker-info.js";
 import { createInbox } from "../src/inbox.js";
 import type { InboundMessage } from "../src/inbox.js";
 import { createPeerState } from "../src/peer.js";
@@ -50,11 +51,15 @@ async function setup(over: Parameters<typeof fakeBroker>[2] = {}, opts: { heartb
 
 describe("6.5 principle: what core sends while nothing is called (form 110 (1))", () => {
   it("only /heartbeat, /events, keep-up routes and /acknowledge-messages; no /send-message; a failing handler leaves the heartbeat clock alone", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
     let served = false;
+    const hbAt: number[] = [];
     const { b, srv, m } = await setup(
-      { "/poll-messages": () => (served ? { messages: [] } : ((served = true), { messages: [msg(1)] })) },
-      { heartbeatIntervalMs: 1000 }
+      {
+        "/poll-messages": () => (served ? { messages: [] } : ((served = true), { messages: [msg(1)] })),
+        "/heartbeat": () => (hbAt.push(Date.now()), { ok: true }),
+      },
+      { heartbeatIntervalMs: 700 } // not a divisor of the retry times (1, 2, 4 s): a timer reset by a failure would show
     );
     let calls = 0;
     m.on("message", () => {
@@ -65,14 +70,11 @@ describe("6.5 principle: what core sends while nothing is called (form 110 (1))"
     await m.set_protocol({ repo: protocolRepo("demo-proto") }); // noted: declared by connect (keep-up route /set-protocol)
     await m.connect();
     await until(() => calls >= 1);
-    const hb = () => b.routes().filter((r) => r === "/heartbeat").length;
-    // 8 heartbeat periods: the handler fails at 0, 1 s, 3 s and succeeds at 7 s; one heartbeat per period all along
-    for (let i = 1; i <= 8; i++) {
-      const before = hb();
-      await vi.advanceTimersByTimeAsync(1000);
-      expect(hb(), `period ${i}`).toBe(before + 1);
-    }
+    // the handler fails at 0, 1 s, 3 s and succeeds at 7 s; the heartbeat keeps one tick every 700 ms all along
+    for (let i = 1; i <= 12; i++) await vi.advanceTimersByTimeAsync(700);
     expect(calls).toBe(4);
+    expect(hbAt).toHaveLength(12);
+    expect(hbAt.slice(1).map((t, i) => t - hbAt[i])).toEqual(Array(11).fill(700));
     const routes = b.routes();
     expect(routes.filter((r) => r === "/send-message")).toHaveLength(0);
     expect(b.bodies("/acknowledge-messages")).toEqual([{ id: "me", message_ids: [1] }]);
@@ -84,6 +86,9 @@ describe("6.5 principle: what core sends while nothing is called (form 110 (1))"
     const named = ["/heartbeat", "/register", "/set-protocol", "/acknowledge-messages"];
     const reads = ["/poll-messages", "/get-buffered-messages", "/list-peers"];
     expect([...new Set(routes)].filter((r) => !named.includes(r) && !reads.includes(r))).toEqual([]);
+    // the reads come from the one hello only (not from the heartbeat or the retries)
+    expect(routes.filter((r) => r === "/poll-messages")).toHaveLength(1);
+    expect(routes.filter((r) => r === "/get-buffered-messages")).toHaveLength(1);
   });
 });
 
@@ -155,7 +160,18 @@ describe("6.5 set_name during close() (form 110 (1))", () => {
 
 describe("6.5 the order of close() (form 110 (1))", () => {
   it("/unset-protocol → /unregister → /events closed", async () => {
-    const { b, log, m } = await setup({ "/unset-protocol": { ok: true, removed: 1 } });
+    let openAtUnregister: boolean | null = null;
+    let openAtUnset: boolean | null = null;
+    const isOpen = () => !log.some((e) => e.kind === "events-close");
+    const settle = () => new Promise((r) => setTimeout(r, 50)); // real time: a close of /events would reach the server
+    const log: LogEntry[] = [];
+    const srv = await eventsServer(log);
+    const b = fakeBroker(srv.url, log, {
+      "/unset-protocol": async () => (await settle(), (openAtUnset = isOpen()), { ok: true, removed: 1 }),
+      "/unregister": async () => (await settle(), (openAtUnregister = isOpen()), { ok: true }),
+    });
+    const m = new AgentMessenger({ env: cfgEnv, log: noLog, brokerClient: b as never, streamTiming: { keepaliveTimeoutMs: 600_000 } });
+    cleanups.push(() => srv.close());
     await m.set_protocol({ repo: protocolRepo("close-proto") });
     await m.connect();
     await m.close();
@@ -165,6 +181,8 @@ describe("6.5 the order of close() (form 110 (1))", () => {
     );
     expect(order).toEqual(["/unset-protocol", "/unregister", "events-close"]);
     expect(b.bodies("/unset-protocol")).toEqual([{ id: "me" }]);
+    expect(openAtUnset).toBe(true);
+    expect(openAtUnregister).toBe(true);
   });
 });
 
@@ -213,12 +231,24 @@ describe("6.5 get_protocol and the 5 set_* after connect: the data matches the t
     const { b, m } = await setup({ "/set-name": { ok: true } });
     await m.connect();
     expect(await m.set_name({ name: "alice" })).toEqual({ name: "alice" });
-    expect(await toolText(m, "set_name", { name: "alice" })).toContain("alice");
+    expect(await toolText(m, "set_name", { name: "alice" })).toBe('Name set: "alice"');
     sameRequests(b, "/set-name");
     expect(m.peer.name).toBe("alice");
     expect(await m.set_summary({ summary: "doing x" })).toEqual({ summary: "doing x" });
-    expect(await toolText(m, "set_summary", { summary: "doing x" })).toContain("doing x");
+    expect(await toolText(m, "set_summary", { summary: "doing x" })).toBe('Summary updated: "doing x"');
     sameRequests(b, "/set-summary");
+  });
+
+  // KNOWN GAP (reported, not fixed here): design 6.5 says the tool only calls the method, but the set_name tool posts
+  // /set-name itself (tools/defs.ts) while the method goes through the NAME_PENDING wait (messenger.ts doSetName).
+  // it.fails: this passes while the gap is there and starts failing once the tool calls the method.
+  it.fails("set_name under NAME_PENDING once: the tool gives the method's result", async () => {
+    let n = 0;
+    const answer = () => (++n % 2 === 1 ? { ok: false, code: "NAME_PENDING", error: "name pending", retry_after_ms: 10 } : { ok: true });
+    const { m } = await setup({ "/set-name": answer });
+    await m.connect();
+    expect(await m.set_name({ name: "carol" })).toEqual({ name: "carol" });
+    expect(await toolText(m, "set_name", { name: "carol" })).toBe('Name set: "carol"');
   });
 
   it("set_protocol, get_protocol, unset_protocol", async () => {
@@ -229,20 +259,29 @@ describe("6.5 get_protocol and the 5 set_* after connect: the data matches the t
     await m.connect();
     const info = await m.set_protocol({ repo });
     expect(info).toMatchObject({ name: "gp-proto", version: "1.0.0" });
-    const sp = await toolText(m, "set_protocol", { repo });
-    expect(sp).toContain((info as { name: string }).name);
-    expect(sp).toContain((info as { version: string }).version);
+    const pi = info as { name: string; version: string; hash: string; source: string };
+    expect(await toolText(m, "set_protocol", { repo })).toBe(`Protocol set: ${pi.name}@${pi.version} (sha256 ${pi.hash.slice(0, 8)}…, from ${pi.source})`);
     sameRequests(b, "/set-protocol");
     const gp = await m.get_protocol({ name: "gp-proto" });
     const gpText = await toolText(m, "get_protocol", { name: "gp-proto" });
     expect(gp).toMatchObject({ name: "gp-proto", version: "1.0.0", hash: "h", doc: "the doc", manifest });
-    expect(gpText).toContain(gp.name);
-    expect(gpText).toContain(gp.version);
-    expect(gpText).toContain(gp.doc as string);
+    expect(gp.servers).toEqual([{ id: "b1", name: "bob" }]);
+    expect(gpText).toBe(
+      [
+        `${gp.name}@${gp.version} (sha256 ${gp.hash.slice(0, 8)}…, servers: ${gp.servers})`,
+        "Description: demo",
+        "",
+        "protocol.json:",
+        JSON.stringify(gp.manifest, null, 2),
+        "",
+        "PROTOCOL.md:",
+        gp.doc,
+      ].join("\n")
+    );
     sameRequests(b, "/get-protocol");
     expect(await m.unset_protocol({ name: "gp-proto" })).toEqual({ removed: 1 });
     await m.set_protocol({ repo }); // declare again so the tool has the same thing to take back
-    expect(await toolText(m, "unset_protocol", { name: "gp-proto" })).toContain("gp-proto");
+    expect(await toolText(m, "unset_protocol", { name: "gp-proto" })).toBe("Protocol unset: gp-proto");
     sameRequests(b, "/unset-protocol");
   });
 
@@ -251,7 +290,7 @@ describe("6.5 get_protocol and the 5 set_* after connect: the data matches the t
     await m.connect();
     const info = await m.set_broker({ url: b.getUrl() });
     expect(info).toMatchObject({ pinned: true });
-    const text = await toolText(m, "set_broker", { url: b.getUrl() });
-    expect(text).toContain(new URL(b.getUrl()).host);
+    expect(await toolText(m, "set_broker", { url: b.getUrl() })).toBe(formatBrokerInfo(info as never));
+    expect(await m.get_broker()).toEqual(info);
   });
 });

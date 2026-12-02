@@ -94,9 +94,9 @@ describe("core src import boundary (form 110 (1))", () => {
     expect(specifiers(`import type { A } from "x1";\nexport * from 'x2';\nimport "x3";\nawait import("x4");\nrequire("x5");`)).toEqual(["x1", "x2", "x3", "x4", "x5"]);
   });
 
-  it("the built dist keeps no import of @unagents/messenger-protocol (inlined, form 104 (1)); needs `npm run build` first", () => {
+  it("the built dist (.mjs and .d.ts / .d.mts) keeps no import of @unagents/messenger-protocol (inlined, form 104 (1)); needs `npm run build` first", () => {
     expect(existsSync(distRoot), "packages/core/dist is missing: run npm run build before the tests").toBe(true);
-    const js = files(distRoot, /\.mjs$/);
+    const js = files(distRoot, /\.(mjs|d\.m?ts)$/);
     expect(js.length).toBeGreaterThan(0);
     const bad: string[] = [];
     for (const f of js) {
