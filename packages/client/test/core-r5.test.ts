@@ -85,6 +85,12 @@ const client = (b: ReturnType<typeof fakeBroker>, keepaliveTimeoutMs: number) =>
     streamTiming: { keepaliveTimeoutMs, reconnectMinMs: 60_000, reconnectMaxMs: 60_000 },
   });
 
+/**
+ * The hello wait (keepalive timeout) of a start that ends in STREAM_LOST. The steps before it (registered, the
+ * re-resolve at its gate / its /register sent) must come first: a wide margin keeps a loaded host from failing early.
+ */
+const HELLO_MS = 2000;
+
 const routes = (b: ReturnType<typeof fakeBroker>) => b.calls.map((c) => `${c.route}:${(c.body as { id?: string }).id ?? ""}`);
 
 describe("形108 (1): a failed start stops the re-resolve it began, before its /register", () => {
@@ -98,7 +104,7 @@ describe("形108 (1): a failed start stops the re-resolve it began, before its /
         if (route === "/unset-protocol") return { ok: false, error: "unknown peer" };
         return { ok: true };
       });
-      const c = client(b, code === "STREAM_LOST" ? 300 : 5000);
+      const c = client(b, code === "STREAM_LOST" ? HELLO_MS : 5000);
       try {
         const p = c.connect();
         p.catch(() => {});
@@ -183,7 +189,7 @@ describe("形108 (2): a /register answered after the resolution went stale is ta
       if (n >= 4) return new Promise((r) => later.push(r)); // later re-resolves wait: peer.id moves only by the late answer
       return { id: n === 1 ? "a" : "c" };
     });
-    const c = client(b, 300);
+    const c = client(b, HELLO_MS);
     try {
       const p = c.connect();
       p.catch(() => {});
@@ -216,7 +222,7 @@ describe("形108 (3): undoStart, then the re-resolve's /register: no id is left 
       if (++n === 1) return { id: "a" };
       return new Promise((r) => (answerLate = r));
     });
-    const c = client(b, 300);
+    const c = client(b, HELLO_MS);
     try {
       const p = c.connect();
       p.catch(() => {});
@@ -243,7 +249,7 @@ describe("形108 (3): undoStart, then the re-resolve's /register: no id is left 
       if (++n === 1) return { id: "a" };
       return new Promise((r) => (answerLate = r));
     });
-    const c = client(b, 300);
+    const c = client(b, HELLO_MS);
     try {
       const p = c.connect();
       p.catch(() => {});
