@@ -2,7 +2,7 @@
  * Protocol repo resolution (design 6.1, 6.2) and definition checks (3, 5.4, 7.2) against a fake `fetch` and
  * local directories. Nothing here touches the network or a broker.
  */
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -15,22 +15,17 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 type Reply = { status: number; body: unknown } | Error;
 
-/**
- * Routes by exact URL; an unknown URL is a failure of the test, except a probe for `.protocol/protocol.json`
- * (the index), which answers 404 unless routed (a repo without the index). Index URLs are kept in `probes`, not `calls`.
- */
+/** Routes by exact URL; an unknown URL is a failure of the test. */
 function fakeFetch(routes: Record<string, Reply>) {
   const calls: string[] = [];
-  const probes: string[] = [];
   const fetcher: Fetcher = async (url) => {
-    const isIndex = url.includes("/.protocol/protocol.json");
-    (isIndex ? probes : calls).push(url);
-    const r = routes[url] ?? (isIndex ? { status: 404, body: "" } : undefined);
+    calls.push(url);
+    const r = routes[url];
     if (r === undefined) throw new Error(`unexpected URL ${url}`);
     if (r instanceof Error) throw r;
     return { status: r.status, text: typeof r.body === "string" ? r.body : JSON.stringify(r.body) };
   };
-  return { fetcher, calls, probes };
+  return { fetcher, calls };
 }
 
 const manifest = (over: Record<string, unknown> = {}) => ({
@@ -420,180 +415,5 @@ describe("local path", () => {
     expect((await fail(loadProtocol(bad, undefined, "/", never))).code).toBe("INVALID_DEFINITION");
     const noVer = repo("nover", { "protocol.json": JSON.stringify(manifest({ version: undefined })) });
     expect((await fail(loadProtocol(noVer, undefined, "/", never))).code).toBe("INVALID_DEFINITION");
-  });
-});
-
-describe(".protocol/protocol.json (index: name -> dir of the definition)", () => {
-  const sha = "abcdef0123456789abcdef0123456789abcdef01";
-  const IDX = ".protocol/protocol.json";
-  const index = (...entries: { name: string; path: string }[]) => ({ protocols: entries });
-  /** GitHub repo with the index at the default branch `main` (head `sha`). Tags exist but must not be read. */
-  const ghIndexed = (idx: unknown, files: Record<string, Reply>): Record<string, Reply> => ({
-    [`${RAW}/HEAD/${IDX}`]: { status: 200, body: idx },
-    [GH]: { status: 200, body: { default_branch: "main" } },
-    [`${GH}/commits/main`]: { status: 200, body: { sha } },
-    [`${RAW}/${sha}/${IDX}`]: { status: 200, body: idx },
-    ...files,
-  });
-
-  it("remote: the index maps the name to a dir; default branch head; version from protocol.json; no tags read", async () => {
-    const m = manifest({ name: "bantou", version: "0.3.0" });
-    const routes = ghIndexed(index({ name: "bantou", path: "protocols/bantou" }), {
-      [`${RAW}/${sha}/protocols/bantou/protocol.json`]: { status: 200, body: m },
-      [`${RAW}/${sha}/protocols/bantou/PROTOCOL.md`]: { status: 200, body: "doc" },
-    });
-    const { fetcher, calls } = fakeFetch(routes);
-    const r = await loadProtocol("o/r", undefined, "/w", fetcher);
-    expect([r.name, r.version, r.definition.ref, r.definition.doc]).toEqual(["bantou", "0.3.0", sha, "doc"]);
-    expect(r.hash).toBe(protocolHash(m, "doc"));
-    expect(calls.some((u) => u.includes("/tags"))).toBe(false);
-  });
-
-  it("remote: a given version is the git ref to read, and tags are not matched against protocol.json", async () => {
-    const m = manifest({ name: "bantou", version: "9.9.9" });
-    const routes: Record<string, Reply> = {
-      [`${RAW}/v1.0.0/${IDX}`]: { status: 200, body: index({ name: "bantou", path: "./p/" }) },
-      [`${RAW}/v1.0.0/p/protocol.json`]: { status: 200, body: m },
-      [`${RAW}/v1.0.0/p/PROTOCOL.md`]: { status: 404, body: "" },
-    };
-    const { fetcher, calls } = fakeFetch(routes);
-    const r = await loadProtocol("o/r", "v1.0.0", "/w", fetcher);
-    expect([r.version, r.definition.ref]).toEqual(["9.9.9", "v1.0.0"]);
-    expect(calls).toEqual([`${RAW}/v1.0.0/p/protocol.json`, `${RAW}/v1.0.0/p/PROTOCOL.md`]);
-  });
-
-  it("remote: several protocols, each with its own version; the name picks one; no name is a load failure", async () => {
-    const idx = index({ name: "alpha", path: "defs/alpha" }, { name: "beta", path: "defs/beta" });
-    const routes = ghIndexed(idx, {
-      [`${RAW}/${sha}/defs/alpha/protocol.json`]: { status: 200, body: manifest({ name: "alpha", version: "1.0.0" }) },
-      [`${RAW}/${sha}/defs/alpha/PROTOCOL.md`]: { status: 200, body: "a" },
-      [`${RAW}/${sha}/defs/beta/protocol.json`]: { status: 200, body: manifest({ name: "beta", version: "2.5.0" }) },
-      [`${RAW}/${sha}/defs/beta/PROTOCOL.md`]: { status: 200, body: "b" },
-    });
-    const a = await loadProtocol("o/r", undefined, "/w", fakeFetch(routes).fetcher, "alpha");
-    const b = await loadProtocol("o/r", undefined, "/w", fakeFetch(routes).fetcher, "beta");
-    expect([a.name, a.version, b.name, b.version]).toEqual(["alpha", "1.0.0", "beta", "2.5.0"]);
-    expect((await fail(loadProtocol("o/r", undefined, "/w", fakeFetch(routes).fetcher))).code).toBe("INVALID_DEFINITION");
-    expect((await fail(loadProtocol("o/r", undefined, "/w", fakeFetch(routes).fetcher, "gamma"))).code).toBe("INVALID_DEFINITION");
-  });
-
-  it("remote: a name in the index that differs from protocol.json's name is a load failure", async () => {
-    const routes = ghIndexed(index({ name: "bantou", path: "p" }), {
-      [`${RAW}/${sha}/p/protocol.json`]: { status: 200, body: manifest({ name: "other" }) },
-      [`${RAW}/${sha}/p/PROTOCOL.md`]: { status: 200, body: "" },
-    });
-    const e = await fail(loadProtocol("o/r", undefined, "/w", fakeFetch(routes).fetcher));
-    expect(e.code).toBe("INVALID_DEFINITION");
-    expect(e.message).toContain('"other"');
-  });
-
-  it("remote: a path leaving the repo (.., absolute) or a malformed index is a load failure, nothing else read", async () => {
-    for (const path of ["../x", "a/../../x", "/etc", "a\\b", "C:/x"]) {
-      const { fetcher, calls } = fakeFetch(ghIndexed(index({ name: "bantou", path }), {}));
-      const e = await fail(loadProtocol("o/r", undefined, "/w", fetcher));
-      expect(e.code, path).toBe("INVALID_DEFINITION");
-      expect(calls.some((u) => u.includes("protocol.json")), path).toBe(false);
-    }
-    for (const idx of [{}, { protocols: {} }, { protocols: [{ name: "x" }] }, "not json"]) {
-      const e = await fail(loadProtocol("o/r", undefined, "/w", fakeFetch(ghIndexed(idx, {})).fetcher));
-      expect(e.code).toBe("INVALID_DEFINITION");
-    }
-  });
-
-  it("gitea: the index is read with the raw API (default branch, then the head sha)", async () => {
-    const API = "https://git.example.com/api/v1";
-    const rawG = (ref: string, file: string) => `${API}/repos/o/r/raw/${file}?ref=${ref}`;
-    const routes: Record<string, Reply> = {
-      [`${API}/repos/o/r/raw/${IDX}`]: { status: 200, body: index({ name: "bantou", path: "protocols/bantou" }) },
-      [`${API}/repos/o/r`]: { status: 200, body: { default_branch: "main" } },
-      [`${API}/repos/o/r/commits/main`]: { status: 200, body: { sha } },
-      [rawG(sha, IDX)]: { status: 200, body: index({ name: "bantou", path: "protocols/bantou" }) },
-      [rawG(sha, "protocols/bantou/protocol.json")]: { status: 200, body: manifest({ name: "bantou", version: "0.1.0" }) },
-      [rawG(sha, "protocols/bantou/PROTOCOL.md")]: { status: 200, body: "g" },
-    };
-    const r = await loadProtocol("gitea:https://git.example.com/o/r", undefined, "/w", fakeFetch(routes).fetcher);
-    expect([r.name, r.version, r.definition.ref, r.definition.source]).toEqual(["bantou", "0.1.0", sha, "gitea:https://git.example.com/o/r"]);
-  });
-
-  it("a repo without the index is read as before (root protocol.json, tags)", async () => {
-    const routes: Record<string, Reply> = {
-      [tagsUrl()]: { status: 200, body: [tag("v1.2.0")] },
-      [`${RAW}/v1.2.0/protocol.json`]: { status: 200, body: manifest() },
-      [`${RAW}/v1.2.0/PROTOCOL.md`]: { status: 200, body: "" },
-    };
-    const { fetcher, probes } = fakeFetch(routes);
-    const r = await loadProtocol("o/r", undefined, "/w", fetcher);
-    expect([r.version, r.definition.ref]).toEqual(["1.2.0", "v1.2.0"]);
-    expect(probes).toEqual([`${RAW}/HEAD/${IDX}`]);
-  });
-
-  it("gitea without the index: the probe (raw without ref) is a 404, then tags as before; duplicate names fail", async () => {
-    const API = "https://git.example.com/api/v1";
-    const rawG = (ref: string, file: string) => `${API}/repos/o/r/raw/${file}?ref=${ref}`;
-    const routes: Record<string, Reply> = {
-      [`${API}/repos/o/r/raw/${IDX}`]: { status: 404, body: "" },
-      [`${API}/repos/o/r/tags?limit=50&page=1`]: { status: 200, body: [tag("v1.0.0")] },
-      [`${API}/repos/o/r/tags?limit=50&page=2`]: { status: 200, body: [] },
-      [rawG("v1.0.0", "protocol.json")]: { status: 200, body: manifest({ version: "1.0.0" }) },
-      [rawG("v1.0.0", "PROTOCOL.md")]: { status: 200, body: "" },
-    };
-    const { fetcher, probes } = fakeFetch(routes);
-    const r = await loadProtocol("gitea:https://git.example.com/o/r", undefined, "/w", fetcher);
-    expect([r.version, r.definition.ref]).toEqual(["1.0.0", "v1.0.0"]);
-    expect(probes).toEqual([`${API}/repos/o/r/raw/${IDX}`]);
-    const dup = ghIndexed(index({ name: "x", path: "a" }, { name: "x", path: "b" }), {});
-    expect((await fail(loadProtocol("o/r", undefined, "/w", fakeFetch(dup).fetcher, "x"))).code).toBe("INVALID_DEFINITION");
-  });
-
-  it("an index path of \".\" (or empty) is the repo root", async () => {
-    const routes = ghIndexed(index({ name: "review-request", path: "." }), {
-      [`${RAW}/${sha}/protocol.json`]: { status: 200, body: manifest() },
-      [`${RAW}/${sha}/PROTOCOL.md`]: { status: 200, body: "" },
-    });
-    const r = await loadProtocol("o/r", undefined, "/w", fakeFetch(routes).fetcher);
-    expect([r.name, r.version, r.definition.ref]).toEqual(["review-request", "1.2.0", sha]);
-  });
-
-  describe("local path", () => {
-    const never: Fetcher = async () => {
-      throw new Error("local paths must not fetch");
-    };
-    function tree(name: string, files: Record<string, string>): string {
-      const d = join(dir, "idx", name);
-      for (const [f, c] of Object.entries(files)) {
-        mkdirSync(join(d, f, ".."), { recursive: true });
-        writeFileSync(join(d, f), c);
-      }
-      return d;
-    }
-
-    it("with the index: the name picks the dir; several protocols; name mismatch; path out of the dir", async () => {
-      const d = tree("multi", {
-        [IDX]: JSON.stringify(index({ name: "alpha", path: "defs/alpha" }, { name: "beta", path: "defs/beta" })),
-        "defs/alpha/protocol.json": JSON.stringify(manifest({ name: "alpha", version: "1.0.0" })),
-        "defs/alpha/PROTOCOL.md": "A",
-        "defs/beta/protocol.json": JSON.stringify(manifest({ name: "beta", version: "2.0.0" })),
-      });
-      const a = await loadProtocol(d, undefined, "/", never, "alpha");
-      expect([a.name, a.version, a.definition.doc, a.definition.ref]).toEqual(["alpha", "1.0.0", "A", "local"]);
-      expect((await loadProtocol(d, undefined, "/", never, "beta")).version).toBe("2.0.0");
-      expect((await fail(loadProtocol(d, undefined, "/", never))).code).toBe("INVALID_DEFINITION");
-
-      const mism = tree("mism", { [IDX]: JSON.stringify(index({ name: "x", path: "p" })), "p/protocol.json": JSON.stringify(manifest({ name: "y" })) });
-      expect((await fail(loadProtocol(mism, undefined, "/", never))).code).toBe("INVALID_DEFINITION");
-
-      tree("outside-target", { "protocol.json": JSON.stringify(manifest({ name: "x" })) });
-      const out = tree("out", { [IDX]: JSON.stringify(index({ name: "x", path: "../outside-target" })) });
-      expect((await fail(loadProtocol(out, undefined, "/", never))).code).toBe("INVALID_DEFINITION");
-
-      const viaLink = tree("link", { [IDX]: JSON.stringify(index({ name: "x", path: "l" })) });
-      symlinkSync(join(dir, "idx", "outside-target"), join(viaLink, "l"));
-      expect((await fail(loadProtocol(viaLink, undefined, "/", never))).code).toBe("INVALID_DEFINITION");
-    });
-
-    it("without the index: the dir itself is read as before", async () => {
-      const d = tree("plain", { "protocol.json": JSON.stringify(manifest({ version: "4.0.0" })) });
-      expect((await loadProtocol(d, undefined, "/", never)).version).toBe("4.0.0");
-    });
   });
 });
