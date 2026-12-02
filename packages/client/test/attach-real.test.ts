@@ -114,8 +114,11 @@ afterAll(async () => {
 describe("attach through AgentMessenger (real inbox, real broker)", () => {
   it("a push that came before the confirm goes out once after it, and is acknowledged (form 109 (2)(3))", async () => {
     const s = await setup("ar-push");
+    const seen: number[] = [];
+    s.m.on("push", (e, next) => (seen.push(e.id), next()));
     await send("ar-push", "early push", "push");
-    await sleep(800);
+    expect(await until(() => seen.length === 1, 3000)).toBe(true); // came before the confirm (kept)
+    await sleep(300);
     expect(s.kinds().filter((k) => k === "message")).toEqual([]);
     await s.confirm();
     expect(await until(() => s.kinds().includes("message"), 3000)).toBe(true);
@@ -130,14 +133,20 @@ describe("attach through AgentMessenger (real inbox, real broker)", () => {
   it("a next() called late in a handler is awaited before the ack (form 109 (5))", async () => {
     const s = await setup("ar-late");
     const seen: number[] = [];
-    // inner: calls next() after it returned; outer: still running then, so the late step is awaited
+    // innermost of the program's: slow; middle: returns at once and calls next() late; outer: done before that step ends.
+    // Without the wait the ack comes at ~200 ms and the default action's "keep" (~400 ms) is lost
+    s.m.on("push", async (_e, next) => {
+      await sleep(300);
+      await next();
+    });
     s.m.on("push", (_e, next) => void setTimeout(() => void next(), 100));
     s.m.on("push", async (e, next) => {
       seen.push(e.id);
       await next();
-      await sleep(300);
+      await sleep(200);
     });
     await send("ar-late", "late next", "push");
+    expect(await until(() => seen.length === 1, 3000)).toBe(true);
     await sleep(800);
     // before the confirm the default action keeps it: had the ack not waited for the late next(), it would be gone
     await s.confirm();
@@ -149,8 +158,11 @@ describe("attach through AgentMessenger (real inbox, real broker)", () => {
 
   it("N pull messages before the confirm: one unread notice after it, not repeated on a second redelivery (form 112 (2), 109 (3))", async () => {
     const s = await setup("ar-pull");
+    const seen = new Set<number>();
+    s.m.on("message", (e, next) => (seen.add(e.id), next()));
     for (const t of ["p1", "p2", "p3"]) await send("ar-pull", t, "pull");
-    await sleep(800);
+    expect(await until(() => seen.size === 3, 3000)).toBe(true); // all came before the confirm
+    await sleep(300);
     expect(s.kinds().filter((k) => k === "unread")).toEqual([]);
     await s.confirm();
     expect(await until(() => s.kinds().includes("unread"), 3000)).toBe(true);
@@ -206,7 +218,7 @@ describe("the link error on tools/call is not doubled (748e887)", () => {
     st.old = true;
     for (const r of st.open) r.destroy();
     expect(await until(() => s.m.state().state === "old_broker", 5000)).toBe(true);
-    const r = await s.client.callTool({ name: "whoami", arguments: {} });
+    const r = await s.client.callTool({ name: "list_peers", arguments: {} });
     const text = (r.content as { text: string }[])[0].text;
     expect(r.isError).toBe(true);
     expect(text.startsWith("BROKER_TOO_OLD: ")).toBe(true);
