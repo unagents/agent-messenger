@@ -13,6 +13,8 @@
  *   3. bun (npm-installed into the work dir, or $CORE_CHECK_BUN) imports it and `bun build --compile` takes it in.
  *   4. The published broker @unagents/messenger-broker@0.13.1 (from npm): two AgentMessenger of the tarball
  *      connect, register by name, see each other and send / receive a message.
+ *      Also one process with two AgentMessenger (instanceId 1 and 2; design form 120 (1)): both stay in list_peers
+ *      and each receives the other's message by name (node and the bun binary).
  *   5. The published broker 0.12.4: AgentMessenger.connect fails with BROKER_TOO_OLD (design 8.3).
  *   6. Discovery past an old broker (design form 120 (3)): the published brokers 0.10.0 and 0.13.1 both answer
  *      discovery on their own UDP port; the app's explicit discovery targets (AGENT_MESSENGER_DISCOVERY_TARGETS) are
@@ -167,6 +169,45 @@ if (mode === "disco") {
     rc = 1;
   } finally {
     await d.close().catch(() => {});
+  }
+  process.exit(rc);
+}
+if (mode === "multi") {
+  // form 120 (1): two AgentMessenger in one process (instanceId 1, 2) both stay registered and talk by name
+  const a = new AgentMessenger({ name: name + "-1", instanceId: 1, log: () => {} });
+  const b = new AgentMessenger({ name: name + "-2", instanceId: 2, log: () => {} });
+  let rc = 0;
+  try {
+    await a.connect();
+    await b.connect();
+    const seen = async (m, other) => {
+      let peers = [];
+      for (let i = 0; i < 50 && !peers.some((p) => p.name === other); i++) {
+        peers = await m.listPeers("all");
+        if (!peers.some((p) => p.name === other)) await sleep(200);
+      }
+      return peers.some((p) => p.name === other);
+    };
+    const recv = async (m) => {
+      let got = [];
+      for (let i = 0; i < 50 && got.length === 0; i++) {
+        got = await m.checkMessages();
+        if (got.length === 0) await sleep(200);
+      }
+      return got.map((x) => x.text);
+    };
+    await a.send(name + "-2", "to 2");
+    await b.send(name + "-1", "to 1");
+    const got1 = await recv(a);
+    const got2 = await recv(b);
+    const both = (await seen(a, name + "-2")) && (await seen(b, name + "-1"));
+    console.log("MULTI " + JSON.stringify({ both, got1, got2 }));
+  } catch (e) {
+    console.log("ERROR " + (e && e.code ? e.code + " " : "") + (e && e.message ? e.message : String(e)));
+    rc = 1;
+  } finally {
+    await a.close().catch(() => {});
+    await b.close().catch(() => {});
   }
   process.exit(rc);
 }
@@ -420,6 +461,15 @@ async function main() {
         check(`0.13.1 / ${label}: connect + register (${rn}, ${sn})`, /^CONNECTED /m.test(got.out) && /^CONNECTED /m.test(send.out), `${tail(got)} / ${tail(send)}`);
         check(`0.13.1 / ${label}: list_peers shows ${rn}`, new RegExp(`^PEERS (.*,)?${rn}(,|$)`, "m").test(send.out), send.out.match(/^PEERS .*/m)?.[0] ?? tail(send));
         check(`0.13.1 / ${label}: send by name and receive`, send.code === 0 && got.code === 0 && /^GOT .*hello from the core tarball/m.test(got.out), got.out.match(/^GOT .*/m)?.[0] ?? tail(got));
+        const mn = `${label === "node" ? "n" : "b"}-multi`;
+        const multi = await runApp(cmd, [...pre, "multi", mn], appEnv);
+        const mr = /^MULTI (.*)$/m.exec(multi.out);
+        const mj = mr ? JSON.parse(mr[1]) : null;
+        check(
+          `0.13.1 / ${label}: one process, two AgentMessenger (instanceId 1, 2): both in list_peers, send / receive by name`,
+          multi.code === 0 && mj?.both === true && JSON.stringify(mj.got1) === '["to 1"]' && JSON.stringify(mj.got2) === '["to 2"]',
+          mr ? mr[0] : tail(multi),
+        );
       }
     } finally {
       const c = await b13.stop();
