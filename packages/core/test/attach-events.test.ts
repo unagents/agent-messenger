@@ -100,8 +100,7 @@ describe("attach on the events (form 109)", () => {
     await a.confirm();
     expect(a.kinds().filter((k) => k === "message")).toEqual(["message"]);
     expect(a.acked).toContain(1);
-    // a second redelivery (or the same id again) does not notice it twice
-    await a.deliver(msg(1, "push", "early"));
+    // a second redelivery does not notice it again (acknowledged, not kept)
     await a.target.redeliverKept();
     expect(a.kinds().filter((k) => k === "message").length).toBe(1);
   });

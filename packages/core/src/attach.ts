@@ -30,6 +30,8 @@ export interface AttachOptions {
 
 type MessageEventName = "message" | "push" | "ping" | "peer_down";
 type DefaultAction = (event: InboundMessage) => "keep" | "ack" | Promise<"keep" | "ack">;
+/** ids attach remembers as noticed (unread pull messages not taken yet); the inbox buffer is 200 */
+const NOTICED_LIMIT = 1000;
 const MESSAGE_EVENTS: MessageEventName[] = ["message", "push", "ping", "peer_down"];
 
 /** What attach needs from the messenger (AgentMessenger gives it). */
@@ -83,31 +85,49 @@ export function attachTo(target: AttachTarget, server: McpServerLike, opts: Atta
       if (noticed.has(e.id)) return;
       noticed.add(e.id);
       if ((await send()) === false) noticed.delete(e.id);
+      prune();
+    };
+    // bounded (the set lives as long as the process): the oldest go first
+    const prune = () => {
+      for (const old of noticed) {
+        if (noticed.size <= NOTICED_LIMIT) break;
+        noticed.delete(old);
+        unread.delete(old);
+      }
+    };
+    /** acknowledged ones are not handed out again (the inbox's done ids): drop them, so a later broker's same id is new */
+    const acked = (e: InboundMessage): "ack" => {
+      noticed.delete(e.id);
+      return "ack";
     };
     const actions: Record<MessageEventName, DefaultAction> = {
       // unread; check_messages takes it. Before the confirm: kept, noticed after it (form 109 (2))
       message: async (e): Promise<"keep" | "ack"> => {
         if (!g.isConfirmed() || detached) return "keep";
-        if (!noticed.has(e.id)) unread.add(e.id);
-        await once(e, () => g.notifier.unread(e, unread.size));
+        if (noticed.has(e.id)) return "keep";
+        unread.add(e.id);
+        const ok = await g.notifier.unread(e, unread.size);
+        if (!ok) unread.delete(e.id);
+        else noticed.add(e.id);
+        prune();
         return "keep";
       },
       // the text on the channel; acknowledged once written
       push: async (e): Promise<"keep" | "ack"> => {
-        if (noticed.has(e.id)) return "ack";
+        if (noticed.has(e.id)) return acked(e);
         if (!g.isConfirmed() || detached) return "keep";
         await once(e, () => g.notifier.push(e));
-        return noticed.has(e.id) ? "ack" : "keep";
+        return noticed.has(e.id) ? acked(e) : "keep";
       },
       ping: async (e): Promise<"keep" | "ack"> => {
-        if (!g.isConfirmed() || detached) return noticed.has(e.id) ? "ack" : "keep";
+        if (!g.isConfirmed() || detached) return noticed.has(e.id) ? acked(e) : "keep";
         await once(e, () => g.notifier.ping(e));
-        return "ack";
+        return acked(e);
       },
       peer_down: async (e): Promise<"keep" | "ack"> => {
-        if (!g.isConfirmed() || detached) return noticed.has(e.id) ? "ack" : "keep";
+        if (!g.isConfirmed() || detached) return noticed.has(e.id) ? acked(e) : "keep";
         await once(e, () => (g.notifier.peerDown ? g.notifier.peerDown(e) : g.notifier.unread(e, 1)));
-        return "ack";
+        return acked(e);
       },
     };
     for (const name of MESSAGE_EVENTS) {
