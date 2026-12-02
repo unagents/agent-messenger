@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { toClientOptions } from '../src/runtime/server/lib/options'
+import { toClientOptions, toMessengerOptions } from '../src/runtime/server/lib/options'
 
 describe('toClientOptions', () => {
   it('maps a full config', () => {
@@ -53,5 +53,28 @@ describe('toClientOptions', () => {
   it('tolerates undefined / null config', () => {
     expect(toClientOptions(undefined).autoStartBroker).toBe(false)
     expect(toClientOptions(null).brokers).toBeUndefined()
+  })
+})
+
+describe('toMessengerOptions: protocols (= set_protocol before connect, design 6.2 / UC3 reading 7)', () => {
+  it('maps { protocol, version, name, ref } to core protocols (repo key)', () => {
+    expect(toMessengerOptions({ protocols: [{ protocol: 'repo/bantou', version: '3.0.0', name: 'b', ref: 'main' }] }).protocols).toEqual([
+      { repo: 'repo/bantou', version: '3.0.0', name: 'b', ref: 'main' },
+    ])
+  })
+
+  it('accepts repo as the older key and plain strings', () => {
+    expect(toMessengerOptions({ protocols: [{ repo: 'a' }, 'b'] }).protocols).toEqual([{ repo: 'a' }, { repo: 'b' }])
+  })
+
+  it('reads a JSON string (NUXT_MESSENGER_PROTOCOLS) and a comma list', () => {
+    expect(toMessengerOptions({ protocols: '[{"protocol":"a","version":"1.0.0"}]' }).protocols).toEqual([{ repo: 'a', version: '1.0.0' }])
+    expect(toMessengerOptions({ protocols: 'a, b' }).protocols).toEqual([{ repo: 'a' }, { repo: 'b' }])
+  })
+
+  it('drops entries without protocol and leaves protocols out when empty', () => {
+    expect(toMessengerOptions({ protocols: [{ version: '1' }, null, 3] }).protocols).toBeUndefined()
+    expect('protocols' in toMessengerOptions({ protocols: [] })).toBe(false)
+    expect('protocols' in toMessengerOptions({})).toBe(false)
   })
 })

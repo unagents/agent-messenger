@@ -1,7 +1,7 @@
 import type { z } from 'zod'
-import type { MessengerClient } from '@unagents/messenger-client'
-import { toolDescriptors } from '@unagents/messenger-client/tools'
-import type { ToolResult } from '@unagents/messenger-client/tools'
+import type { ToolSet } from '@unagents/messenger-core'
+import { toolDescriptors } from '@unagents/messenger-core/tools'
+import type { ToolResult } from '@unagents/messenger-core/tools'
 import { jsonSchemaToZodShape } from './zod-shape'
 
 export interface McpToolDefinitionInput {
@@ -13,22 +13,35 @@ export interface McpToolDefinitionInput {
   handler: (args: Record<string, unknown>) => Promise<ToolResult>
 }
 
+export type ToolSource = Pick<ToolSet, 'list' | 'call'>
+
 /**
- * Map the shared tool definitions to the shape `defineMcpTool` of @nuxtjs/mcp-toolkit takes.
- * `getClient` is evaluated on every call so a reloaded worker uses its current client.
- * Unregistered guard, unknown tool and the `Error (<name>): ...` wrapping come from the registry.
+ * Map the tools of the `AgentMessenger` (its ToolSet, design 5.8 / 6.2) to the shape `defineMcpTool` of
+ * @nuxtjs/mcp-toolkit takes. The list comes from `getTools()` when the messenger exists (else the default set);
+ * `getTools` is evaluated on every call so a reloaded worker uses its current messenger.
+ * Unregistered guard, unknown tool and the `Error (<name>): ...` wrapping come from the ToolSet.
+ * `ready` (optional) is awaited before a call: the plugin's connect result (design 6.2).
  */
-export function toMcpToolDefinitions(getClient: () => MessengerClient | undefined): McpToolDefinitionInput[] {
-  return toolDescriptors().map((d) => ({
+export function toMcpToolDefinitions(getTools: () => ToolSource | undefined, ready?: () => Promise<void> | undefined): McpToolDefinitionInput[] {
+  const list = getTools()?.list() ?? toolDescriptors()
+  return list.map((d) => ({
     name: d.name,
     title: d.annotations.title,
     description: d.description,
     annotations: { title: d.annotations.title },
     inputSchema: jsonSchemaToZodShape(d.inputSchema),
     handler: async (args) => {
-      const c = getClient()
-      if (!c) return { content: [{ type: 'text', text: 'Not registered with broker yet' }], isError: true }
-      return c.registry.call(d.name, args ?? {})
+      const t = getTools()
+      if (!t) return { content: [{ type: 'text', text: 'Not registered with broker yet' }], isError: true }
+      try {
+        await ready?.()
+      }
+      catch (e) {
+        const code = (e as { code?: unknown }).code
+        const msg = e instanceof Error ? e.message : String(e)
+        return { content: [{ type: 'text', text: `Error (${d.name}): ${typeof code === 'string' ? `${code}: ` : ''}${msg}` }], isError: true }
+      }
+      return t.call(d.name, args ?? {})
     },
   }))
 }

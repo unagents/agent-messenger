@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { TOOL_DEFS, createToolRegistry, toolDescriptors } from '@unagents/messenger-client/tools'
-import type { MessengerClient } from '@unagents/messenger-client'
+import { TOOL_DEFS, createToolRegistry, toolDescriptors } from '@unagents/messenger-core/tools'
+import type { ToolSource } from '../src/runtime/server/lib/mcp-defs'
 import { toMcpToolDefinitions } from '../src/runtime/server/lib/mcp-defs'
 
 interface Post {
@@ -8,7 +8,7 @@ interface Post {
   body: unknown
 }
 
-function fakeClient(peerId: string | null = 'x'): { client: MessengerClient, posts: Post[] } {
+function fakeClient(peerId: string | null = 'x'): { client: ToolSource, posts: Post[] } {
   const posts: Post[] = []
   const broker = {
     post: (async (path: string, body: unknown) => {
@@ -20,7 +20,7 @@ function fakeClient(peerId: string | null = 'x'): { client: MessengerClient, pos
   const peer = { id: peerId, name: 'me', summary: '', hostname: 'h', cwd: '/', gitRoot: null, tty: null }
   const inbox = { poll: async () => {}, checkMessages: async () => [], onMessage: () => () => {}, stop: () => {} }
   const registry = createToolRegistry({ broker, peer, inbox })
-  return { client: { registry } as unknown as MessengerClient, posts }
+  return { client: registry as ToolSource, posts }
 }
 
 describe('toMcpToolDefinitions', () => {
@@ -62,7 +62,7 @@ describe('toMcpToolDefinitions', () => {
     expect(send.inputSchema.meta.safeParse({ protocol: 'p' }).success).toBe(false)
   })
 
-  it('delegates to registry.call', async () => {
+  it('delegates to the ToolSet call', async () => {
     const { client, posts } = fakeClient()
     const defs = toMcpToolDefinitions(() => client)
     const send = defs.find((d) => d.name === 'send_message')!
@@ -82,7 +82,7 @@ describe('toMcpToolDefinitions', () => {
     expect(posts).toHaveLength(0)
   })
 
-  it('answers "Not registered with broker yet" without a client', async () => {
+  it('answers "Not registered with broker yet" without a messenger', async () => {
     const defs = toMcpToolDefinitions(() => undefined)
     for (const d of defs) {
       const r = await d.handler({})
@@ -91,11 +91,21 @@ describe('toMcpToolDefinitions', () => {
     }
   })
 
-  it('evaluates getClient on every call', async () => {
-    let current: MessengerClient | undefined
+  it('evaluates getTools on every call', async () => {
+    let current: ToolSource | undefined
     const send = toMcpToolDefinitions(() => current).find((d) => d.name === 'check_messages')!
     expect((await send.handler({})).isError).toBe(true)
     current = fakeClient().client
     expect((await send.handler({})).isError).toBeUndefined()
+  })
+
+  it('waits for ready and answers its coded error without calling the tools', async () => {
+    const { client, posts } = fakeClient()
+    const err = Object.assign(new Error('Broker at http://x is not reachable'), { code: 'BROKER_UNREACHABLE' })
+    const send = toMcpToolDefinitions(() => client, () => Promise.reject(err)).find((d) => d.name === 'send_message')!
+    const r = await send.handler({ to: 'y', message: 'hi' })
+    expect(r.isError).toBe(true)
+    expect(r.content[0].text).toBe('Error (send_message): BROKER_UNREACHABLE: Broker at http://x is not reachable')
+    expect(posts).toHaveLength(0)
   })
 })
