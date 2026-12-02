@@ -10,7 +10,8 @@ import type {
   ProtocolRouteMap,
 } from "@unagents/messenger-protocol";
 import type { BrokerClient } from "./broker.js";
-import { PROTOCOL_META_MAX_LENGTH } from "./constants.js";
+import { NOT_CONNECTED, PROTOCOL_META_MAX_LENGTH } from "./constants.js";
+import { CodedError } from "./peer.js";
 import type { PeerState } from "./peer.js";
 import { protocolError, errorMessage } from "./protocol-error.js";
 import { defaultFetcher, loadProtocol } from "./repo.js";
@@ -93,7 +94,7 @@ export interface PeerProtocolFilter {
 const SEEN_MAX = 100;
 
 function requireId(env: ProtocolEnv): string {
-  if (!env.peer.id) throw new Error("Not registered with broker yet");
+  if (!env.peer.id) throw new CodedError(`${NOT_CONNECTED}: not registered with the broker yet`, NOT_CONNECTED);
   return env.peer.id;
 }
 

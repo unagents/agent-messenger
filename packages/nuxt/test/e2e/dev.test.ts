@@ -75,7 +75,8 @@ describe('nuxi dev with an unreachable named broker', () => {
   })
 
   it('logs BROKER_UNREACHABLE with the named URL and connects nowhere else', () => {
-    expect(out).toMatch(/connect failed: BROKER_UNREACHABLE: /)
+    expect(out).toMatch(/connect failed: BROKER_UNREACHABLE: none of the named brokers \(options\.brokers\) is reachable: /)
+    expect(out).not.toContain('BROKER_UNREACHABLE: BROKER_UNREACHABLE:')
     expect(out).toContain(deadUrl)
     expect(out).not.toContain('connected as')
   })

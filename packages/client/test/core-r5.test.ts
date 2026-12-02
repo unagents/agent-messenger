@@ -168,7 +168,7 @@ describe("形108 (1): a re-resolve queued behind setName keeps the start's signa
       const setNames = routes(b).filter((r) => r.startsWith("/set-name")).length;
       pending = false; // a retry now would be answered ok: none may go out
       // the re-resolve was asked for and waited its turn: it left without registering, so the call finds no id
-      await expect(u).rejects.toThrow("Not registered");
+      await expect(u).rejects.toMatchObject({ code: "NOT_CONNECTED", message: "NOT_CONNECTED: not registered with the broker yet" });
       await tick(200);
       expect(n).toBe(1);
       expect(routes(b).filter((r) => r.startsWith("/register"))).toEqual(["/register:"]);

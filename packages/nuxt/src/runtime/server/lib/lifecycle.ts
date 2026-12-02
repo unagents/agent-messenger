@@ -1,4 +1,4 @@
-import { AgentMessenger, BROKER_UNREACHABLE, CLOSED, CodedError, NOT_CONNECTED, createBrokerClient, loadConfig, normalizeBrokerUrl } from '@unagents/messenger-core'
+import { AgentMessenger, CLOSED, CodedError, NOT_CONNECTED } from '@unagents/messenger-core'
 import type { AgentMessengerOptions, InboundMessage, MessageEventName } from '@unagents/messenger-core'
 
 const STORE_KEY = Symbol.for('@unagents/messenger-nuxt')
@@ -63,9 +63,6 @@ export interface StartDeps {
   hooks?: HookCaller
   failure?: StartupFailure
   exit?: (code: number) => void
-  /** Reachability of a named broker (defaults to the core broker client's `/health`). */
-  health?: (url: string) => Promise<boolean>
-  env?: Record<string, string | undefined>
   log?: (msg: string) => void
   global?: object
 }
@@ -73,7 +70,8 @@ export interface StartDeps {
 function errText(e: unknown): string {
   const code = (e as { code?: unknown } | null)?.code
   const msg = e instanceof Error ? e.message : String(e)
-  return typeof code === 'string' ? `${code}: ${msg}` : msg
+  // core's coded messages may already start with `CODE: ` (e.g. BROKER_UNREACHABLE of the named brokers): no second prefix
+  return typeof code === 'string' && !msg.startsWith(`${code}: `) ? `${code}: ${msg}` : msg
 }
 
 /**
@@ -108,27 +106,6 @@ export function hookRelay(hooks: HookCaller, onBacklog?: () => void) {
   }
 }
 
-/**
- * Named brokers (`messenger.brokers`) without `AGENT_MESSENGER_HOST`: pin the first reachable one before connect, and fail
- * with BROKER_UNREACHABLE when none answers, instead of going on to discovery and the local 127.0.0.1 broker.
- */
-async function pinNamedBroker(m: AgentMessenger, deps: StartDeps): Promise<void> {
-  const brokers = deps.options.brokers
-  if (!brokers || brokers.length === 0) return
-  const cfg = loadConfig(deps.env ?? process.env)
-  if (cfg.host) return
-  const client = createBrokerClient(cfg.token)
-  const health = deps.health ?? (async (url: string) => (await client.health(url, 1500)) !== null)
-  const urls = brokers.map((b) => normalizeBrokerUrl(b, cfg.port))
-  for (const url of urls) {
-    if (await health(url)) {
-      await m.set_broker({ url })
-      return
-    }
-  }
-  throw new CodedError(`None of the configured brokers is reachable: ${urls.join(', ')}`, BROKER_UNREACHABLE)
-}
-
 export function startMessenger(deps: StartDeps): MessengerEntry {
   const log = deps.log ?? ((m: string) => console.log(`[messenger-nuxt] ${m}`))
   const create = deps.create ?? ((o: AgentMessengerOptions) => new AgentMessenger(o))
@@ -153,7 +130,7 @@ export function startMessenger(deps: StartDeps): MessengerEntry {
   const run = async (): Promise<void> => {
     // The broker evicts a peer with the same pid+hostname on register, so never register two at once (HMR).
     if (prev) await prev.stop()
-    await pinNamedBroker(messenger, deps)
+    // named brokers (`messenger.brokers`): core picks the broker and fails with BROKER_UNREACHABLE (design 形122 (2), 形123)
     await messenger.connect()
     log(`connected as ${messenger.peer.id ?? '?'}`)
   }

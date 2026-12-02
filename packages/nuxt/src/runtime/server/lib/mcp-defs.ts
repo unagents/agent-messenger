@@ -36,7 +36,7 @@ export function toMcpToolDefinitions(getTools: () => ToolSource | undefined, rea
     handler: async (args) => {
       const t = getTools()
       if (!t) {
-        const text = isClosed?.() ? `${CLOSED}: messenger closed` : `${NOT_CONNECTED}: messenger not started (call connect() first)`
+        const text = isClosed?.() ? `${CLOSED}: messenger closed` : `${NOT_CONNECTED}: not registered with the broker yet`
         return { content: [{ type: 'text', text }], isError: true }
       }
       try {

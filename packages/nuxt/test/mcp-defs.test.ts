@@ -87,7 +87,7 @@ describe('toMcpToolDefinitions', () => {
     for (const d of defs) {
       const r = await d.handler({})
       expect(r.isError).toBe(true)
-      expect(r.content[0].text).toBe('NOT_CONNECTED: messenger not started (call connect() first)')
+      expect(r.content[0].text).toBe('NOT_CONNECTED: not registered with the broker yet')
     }
   })
 

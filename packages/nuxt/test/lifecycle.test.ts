@@ -48,7 +48,6 @@ const base = () => ({
   options: {},
   log: () => {},
   global: {},
-  env: {},
 })
 
 describe('startMessenger (design 6.2: one connect, no retry loop)', () => {
@@ -161,37 +160,26 @@ describe('startMessenger (design 6.2: one connect, no retry loop)', () => {
   })
 })
 
-describe('named brokers (no silent fallback to 127.0.0.1)', () => {
-  it('none reachable: BROKER_UNREACHABLE and connect is not called', async () => {
+describe('named brokers (core picks the broker, 形122 (2) / 形123)', () => {
+  it('passes brokers to core as they are and does not pin before connect', async () => {
     const f = fake('a')
-    const e = startMessenger({ ...base(), options: { brokers: ['10.0.0.1:7999', 'http://10.0.0.2:7998'] }, create: () => f.messenger, health: async () => false })
-    await expect(e.ready).rejects.toMatchObject({ code: BROKER_UNREACHABLE })
-    expect(f.connects()).toBe(0)
-  })
-
-  it('pins the first reachable one before connect', async () => {
-    const f = fake('a')
-    const seen: string[] = []
-    const e = startMessenger({
-      ...base(),
-      options: { brokers: ['10.0.0.1:7999', '10.0.0.2:7998'] },
-      create: () => f.messenger,
-      health: async (u) => {
-        seen.push(u)
-        return u.includes('10.0.0.2')
-      },
-    })
+    let got: unknown
+    const e = startMessenger({ ...base(), options: { brokers: ['10.0.0.1:7999', '10.0.0.2:7998'] }, create: (o) => {
+      got = o.brokers
+      return f.messenger
+    } })
     await e.ready
-    expect(seen).toEqual(['http://10.0.0.1:7999', 'http://10.0.0.2:7998'])
-    expect(f.events).toEqual(['a:pin http://10.0.0.2:7998', 'a:connect'])
-    await e.stop()
-  })
-
-  it('AGENT_MESSENGER_HOST wins: no pin, core resolves', async () => {
-    const f = fake('a')
-    const e = startMessenger({ ...base(), env: { AGENT_MESSENGER_HOST: '10.0.0.9' }, options: { brokers: ['10.0.0.1'] }, create: () => f.messenger, health: async () => false })
-    await e.ready
+    expect(got).toEqual(['10.0.0.1:7999', '10.0.0.2:7998'])
     expect(f.events).toEqual(['a:connect'])
     await e.stop()
+  })
+
+  it('core BROKER_UNREACHABLE already prefixed: logged with one code prefix', async () => {
+    const logs: string[] = []
+    const msg = `${BROKER_UNREACHABLE}: none of the named brokers (options.brokers) is reachable: http://10.0.0.1:7999`
+    const f = fake('a', { fail: new CodedError(msg, BROKER_UNREACHABLE) })
+    const e = startMessenger({ ...base(), options: { brokers: ['10.0.0.1:7999'] }, create: () => f.messenger, log: (m) => logs.push(m) })
+    await expect(e.ready).rejects.toMatchObject({ code: BROKER_UNREACHABLE })
+    expect(logs).toEqual([`connect failed: ${msg}`])
   })
 })

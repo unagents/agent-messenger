@@ -822,7 +822,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
   }
 
   function requireRegistered(): string {
-    if (!peer.id) throw new Error("Not registered with broker yet");
+    if (!peer.id) throw new CodedError(`${NOT_CONNECTED}: not registered with the broker yet`, NOT_CONNECTED);
     return peer.id;
   }
 
