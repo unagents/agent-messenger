@@ -1,5 +1,5 @@
 import type { z } from 'zod'
-import { NOT_CONNECTED } from '@unagents/messenger-core'
+import { CLOSED, NOT_CONNECTED } from '@unagents/messenger-core'
 import type { ToolSet } from '@unagents/messenger-core'
 import { toolDescriptors } from '@unagents/messenger-core/tools'
 import type { ToolResult } from '@unagents/messenger-core/tools'
@@ -21,10 +21,11 @@ export type ToolSource = Pick<ToolSet, 'list' | 'call'>
  * @nuxtjs/mcp-toolkit takes. The list comes from `getTools()` when the messenger exists (else the default set);
  * `getTools` is evaluated on every call so a reloaded worker uses its current messenger.
  * Unregistered guard, unknown tool and the `Error (<name>): ...` wrapping come from the ToolSet. Without a messenger (not
- * started, prerender, or closed) the answer is the core code `NOT_CONNECTED: ...` (design 6.2 / 形122 (5)).
+ * started, prerender) the answer is the core code `NOT_CONNECTED: ...`, after close `CLOSED: ...` (design 6.2 / 形122 (5)).
  * `ready` (optional) is awaited before a call: the plugin's connect result (design 6.2).
+ * `isClosed` (optional) tells a closed messenger from one never started.
  */
-export function toMcpToolDefinitions(getTools: () => ToolSource | undefined, ready?: () => Promise<void> | undefined): McpToolDefinitionInput[] {
+export function toMcpToolDefinitions(getTools: () => ToolSource | undefined, ready?: () => Promise<void> | undefined, isClosed?: () => boolean): McpToolDefinitionInput[] {
   const list = getTools()?.list() ?? toolDescriptors()
   return list.map((d) => ({
     name: d.name,
@@ -34,7 +35,10 @@ export function toMcpToolDefinitions(getTools: () => ToolSource | undefined, rea
     inputSchema: jsonSchemaToZodShape(d.inputSchema),
     handler: async (args) => {
       const t = getTools()
-      if (!t) return { content: [{ type: 'text', text: `${NOT_CONNECTED}: messenger not started (call connect() first)` }], isError: true }
+      if (!t) {
+        const text = isClosed?.() ? `${CLOSED}: messenger closed` : `${NOT_CONNECTED}: messenger not started (call connect() first)`
+        return { content: [{ type: 'text', text }], isError: true }
+      }
       try {
         await ready?.()
       }
