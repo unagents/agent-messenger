@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { mkdirSync, openSync } from "node:fs";
 import { NAME_TAKEN } from "@unagents/messenger-protocol";
-import type { MessageMeta, PeerScope, StreamError, StreamHandlers, StreamState } from "@unagents/messenger-protocol";
+import type { MessageMeta, PeerScope, StreamError, StreamHandlers, StreamState, UnwatchResponse, WatchResponse } from "@unagents/messenger-protocol";
 import { createBrokerClient } from "./broker.js";
 import type { BrokerInfo } from "./broker-info.js";
 import type { BrokerClient } from "./broker.js";
@@ -10,6 +10,7 @@ import { isLocalHost, loadConfig } from "./config.js";
 import type { ClientConfig, Env } from "./config.js";
 import { createEventStream } from "./event-stream.js";
 import { createInbox } from "./inbox.js";
+import { postUnwatch, postWatch } from "./peer-watch.js";
 import type { InboundMessage, MessageHandler, Notifier } from "./inbox.js";
 import { ABORTED, brokerErrorText, CodedError, createPeerState, detectGitRoot, detectTty, postWithNameRetry, registerPeer } from "./peer.js";
 import type { PeerState } from "./peer.js";
@@ -40,6 +41,8 @@ export const BROKER_TOO_OLD = "BROKER_TOO_OLD";
 export const PROTOCOL_LOAD_FAILED = "PROTOCOL_LOAD_FAILED";
 /** connect() after close() (design 形95) */
 export const CLOSED = "CLOSED";
+/** A send / read method of AgentMessenger called before connect (design 5.2, 5.10). */
+export const NOT_CONNECTED = "NOT_CONNECTED";
 
 /**
  * Library API: connect one peer to the broker (resolution, heartbeat, re-resolution) and
@@ -127,6 +130,11 @@ export interface MessengerClient {
   streamError(): Error | null;
   /** @internal AgentMessenger.state(): the link state and its error (design 5.2). */
   linkState(): LinkStateEvent;
+  /** @internal AgentMessenger.watch_peer / unwatch_peer: the broker's answer as is (a missing route throws). */
+  watchPeer(to: string): Promise<WatchResponse>;
+  unwatchPeer(to: string): Promise<UnwatchResponse>;
+  /** @internal AgentMessenger.redeliverKept: hand the messages left unread by the events to them again (form 106). */
+  redeliverKept(): Promise<void>;
 }
 
 /** The link as the host sees it (design 5.2). `failed`: the automatic re-registration lost the name (形72). */
@@ -263,6 +271,8 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
   let resolveGen = 0;
   /** the signal of the connect in progress (null when none): a re-resolve during the start stops with it (形100 (3)) */
   let startSig: AbortSignal | null = null;
+  /** aborts startSig when the start fails for any reason (形105 (1)) */
+  let startFail: AbortController | null = null;
 
   // --- Link health + re-resolve ---
   //
@@ -375,7 +385,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       // a new broker, a new id (the stream still holds the old one) or a stream closed by bye(replaced): reconnect
       if (prev !== broker.getUrl() || prevId !== peer.id || streamReplaced) streamRestartPending = true;
     } catch (e) {
-      if (sig !== null && sig.aborted && e instanceof CodedError && e.code === ABORTED) return; // 形100 (3)
+      if (sig !== null && sig.aborted) return; // a stopped start's re-resolve: any error, not a failure (形100 (3)・形105 (2))
       if (e instanceof CodedError && e.code === NAME_TAKEN && !closed) {
         // the name is someone else's now: stop here, no retry (agent-messenger does not act on its own)
         failWith(e);
@@ -571,6 +581,8 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
 
   /** Undo a start that failed after the registration: take back the declarations and the registration (best effort). */
   async function undoStart(): Promise<void> {
+    // the start has failed: stop its re-resolve before the undo, so a late /register cannot slip past it (形105 (1))
+    startFail?.abort();
     if (!peer.id) return;
     if (protocols.declared.length > 0) await unsetProtocolDef(protocolEnv).catch(() => {});
     await broker.post("/unregister", { id: peer.id }).catch(() => {});
@@ -581,7 +593,11 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     // the caller's signal (and close()) stop every step of the start at once with ABORTED (design 形94); the
     // listeners go when connect is over
     const cs = connectSignal(signal);
-    startSig = cs.signal;
+    // a start that fails for any reason (not only its signal) stops the re-resolve it began too (形105 (1))
+    const sf = new AbortController();
+    startFail = sf;
+    const ss0 = AbortSignal.any([cs.signal, sf.signal]);
+    startSig = ss0;
     setLink("starting");
     try {
       await startSteps(cs.signal);
@@ -590,12 +606,14 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       const ss = stream.state();
       setLink(ss === "old_broker" ? "old_broker" : ss === "backoff" ? "reconnecting" : "connected", ss === "old_broker" || ss === "backoff" ? linkErr(stream.error()) : null);
     } catch (e) {
+      sf.abort();
       // a failed start leaves the link idle (connect may be called again), with the error
       if (!closed) setLink("idle", e instanceof CodedError ? e : new CodedError(errorMessage(e), "UNKNOWN"));
       throw e;
     } finally {
       cs.dispose();
-      if (startSig === cs.signal) startSig = null;
+      if (startSig === ss0) startSig = null;
+      if (startFail === sf) startFail = null;
     }
   }
 
@@ -926,8 +944,11 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       return inbox.checkMessages();
     },
     onMessage: inbox.onMessage,
+    redeliverKept: () => inbox.redeliverKept(),
     streamState: () => ({ state: stream.state(), error: stream.error() }),
     linkState: () => ({ ...link }),
+    watchPeer: (to) => postWatch(broker, { id: requireRegistered(), target: to }),
+    unwatchPeer: (to) => postUnwatch(broker, { id: requireRegistered(), target: to }),
     streamError() {
       const e = stream.error();
       if (stream.state() !== "old_broker" || !e) return null;

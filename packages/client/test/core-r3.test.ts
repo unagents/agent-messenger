@@ -388,3 +388,85 @@ describe("形100: a re-resolve during the start stops with connect's signal", ()
     }
   });
 });
+
+describe("形105: a start that fails for any reason stops the re-resolve it began", () => {
+  async function unknownPeerServer() {
+    const server = createServer((s) => {
+      s.on("error", () => {});
+      s.once("data", () => {
+        const body = '{"error":"unknown peer"}';
+        s.end(`HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n${body}`);
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, close: () => new Promise<void>((r) => server.close(() => r())) };
+  }
+
+  it("(1)(2) no hello (STREAM_LOST, no signal): an error in the re-resolve is not a failure", async () => {
+    const srv = await unknownPeerServer();
+    let n = 0;
+    let answerReg: (v: unknown) => void = () => {};
+    let failReg: (e: unknown) => void = () => {};
+    const b = fakeBroker((route) => {
+      if (route !== "/register") return { ok: true };
+      if (++n === 1) return { id: "a" };
+      return new Promise((r, j) => {
+        answerReg = r;
+        failReg = j;
+      });
+    });
+    b.setUrl = () => {};
+    b.getUrl = () => srv.url;
+    const logs: string[] = [];
+    const m = new AgentMessenger({
+      env: cfgEnv,
+      log: (s: string) => logs.push(s),
+      brokerClient: b as never,
+      streamTiming: { keepaliveTimeoutMs: 300, reconnectMinMs: 60_000, reconnectMaxMs: 60_000 },
+    });
+    try {
+      const p = m.connect();
+      p.catch(() => {});
+      await until(() => n === 2); // the re-resolve inside the start waits on its /register
+      await expect(p).rejects.toMatchObject({ code: "STREAM_LOST" });
+      failReg(new Error("boom: not ABORTED"));
+      await tick(100);
+      expect(logs.some((l) => l.includes("Re-resolve failed"))).toBe(false);
+      expect(logs.some((l) => l.includes("before re-resolving"))).toBe(false);
+      expect(m.state().state).toBe("idle");
+    } finally {
+      answerReg({ id: "b" });
+      await m.close();
+      await srv.close();
+    }
+  });
+
+  it("(1) no hello (STREAM_LOST): a late /register answer is taken back and the stream does not start", async () => {
+    const srv = await unknownPeerServer();
+    let n = 0;
+    let answerReg: (v: unknown) => void = () => {};
+    const b = fakeBroker((route) => {
+      if (route !== "/register") return { ok: true };
+      if (++n === 1) return { id: "a" };
+      return new Promise((r) => (answerReg = r));
+    });
+    b.setUrl = () => {};
+    b.getUrl = () => srv.url;
+    const m = new AgentMessenger({ env: cfgEnv, log: noLog, brokerClient: b as never, streamTiming: { keepaliveTimeoutMs: 300, reconnectMinMs: 60_000, reconnectMaxMs: 60_000 } });
+    try {
+      const p = m.connect();
+      p.catch(() => {});
+      await until(() => n === 2);
+      await expect(p).rejects.toMatchObject({ code: "STREAM_LOST" });
+      answerReg({ id: "b" });
+      await tick(100);
+      expect(b.calls.some((x) => x.route === "/unregister" && (x.body as { id?: string }).id === "b")).toBe(true);
+      expect(b.calls.filter((x) => x.route === "/register")).toHaveLength(2);
+      expect(m.state().state).toBe("idle");
+    } finally {
+      answerReg({ id: "b" });
+      await m.close();
+      await srv.close();
+    }
+  });
+});

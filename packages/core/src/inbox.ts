@@ -42,6 +42,12 @@ export interface Notifier {
 
 export type MessageHandler = (m: InboundMessage) => void | Promise<void>;
 
+/**
+ * @internal (AgentMessenger's events, design 5.16): a handler that resolves with this leaves the message unread — not
+ * acknowledged, not handed to the handlers again; `checkMessages` takes it like any buffered message.
+ */
+export const KEEP_UNREAD: unique symbol = Symbol("agent-messenger.keep-unread");
+
 export interface Inbox {
   /** Pull undelivered messages from the broker; `push` enables notifier delivery. */
   poll(push: boolean): Promise<void>;
@@ -55,6 +61,11 @@ export interface Inbox {
    * Every step is best effort: an unreachable old broker skips it.
    */
   carryOver(): Promise<void>;
+  /**
+   * @internal (AgentMessenger, for attach; form 106): hand the messages a handler left unread (KEEP_UNREAD) to the
+   * handlers again — attach keeps them before the channel is confirmed and gives them out after it.
+   */
+  redeliverKept(): Promise<void>;
   /** Stop polling and dispatching (the client is closing). Pending work ends at its next step. */
   stop(): void;
 }
@@ -83,6 +94,8 @@ export function createInbox(opts: {
   /** ids already covered by an unread notice (cleared by checkMessages) */
   const notifiedIds = new Set<number>();
   const handlers: MessageHandler[] = [];
+  /** buffered ids a handler left unread (KEEP_UNREAD): dispatch skips them; checkMessages takes them */
+  const kept = new Set<number>();
   /** messages carried over from a previous broker (see `carryOver`); already acknowledged there */
   const carried: InboundMessage[] = [];
   /** an unread notice already covers the carried messages (their ids are from another broker, so they are not in `notifiedIds`) */
@@ -152,6 +165,7 @@ export function createInbox(opts: {
   }
 
   async function acknowledge(messageId: number) {
+    kept.delete(messageId);
     await postAck([messageId]);
     const i = localBuffer.findIndex((b) => b.id === messageId);
     if (i !== -1) localBuffer.splice(i, 1);
@@ -168,7 +182,10 @@ export function createInbox(opts: {
   function pushBuffer(entry: InboundMessage) {
     markProtocol(entry);
     localBuffer.push(entry);
-    if (localBuffer.length > MAX_BUFFER) localBuffer.splice(0, localBuffer.length - MAX_BUFFER);
+    if (localBuffer.length > MAX_BUFFER) {
+      localBuffer.splice(0, localBuffer.length - MAX_BUFFER);
+      for (const id of kept) if (!localBuffer.some((b) => b.id === id)) kept.delete(id);
+    }
   }
 
   /** body=pull: one unread notice when the buffer holds ids not yet covered by a notice. */
@@ -186,6 +203,8 @@ export function createInbox(opts: {
     }
   }
 
+  /** settles when the running dispatch ends (redeliverKept waits for it, so a handler's late "keep" is not lost) */
+  let running: Promise<void> = Promise.resolve();
   /** a dispatch was asked for while one was running: the running one goes round again */
   let dispatchAgain = false;
   /** one retry of a failed handler is booked on this timer (0.12 retried on its 1 s poll) */
@@ -218,6 +237,8 @@ export function createInbox(opts: {
       return;
     }
     dispatching = true;
+    let dispatched = () => {};
+    running = new Promise<void>((r) => (dispatched = r));
     let failed = false;
     try {
       let again = true;
@@ -228,17 +249,22 @@ export function createInbox(opts: {
         for (let i = 0; i < snapshot.length; i++) {
           const entry = snapshot[i];
           if (stopped || handlers.length === 0) break;
-          if (localBuffer.indexOf(entry) === -1) continue;
+          if (localBuffer.indexOf(entry) === -1 || kept.has(entry.id)) continue;
           let ok = true;
+          let keep = false;
           try {
             const hs = handlers.slice();
-            for (let j = 0; j < hs.length; j++) await hs[j](entry);
+            for (let j = 0; j < hs.length; j++) if ((await (hs[j] as (m: InboundMessage) => unknown)(entry)) === KEEP_UNREAD) keep = true;
           } catch (e) {
             log(`Message handler failed for ${entry.id}: ${errorMessage(e)} — will retry`);
             ok = false;
           }
           if (!ok) {
             failed = true;
+            continue;
+          }
+          if (keep) {
+            kept.add(entry.id);
             continue;
           }
           if (stopped) break;
@@ -248,6 +274,7 @@ export function createInbox(opts: {
       }
     } finally {
       dispatching = false;
+      dispatched();
     }
     if (failed) scheduleRetry();
     else retryDelay = RETRY_MIN_MS;
@@ -377,6 +404,7 @@ export function createInbox(opts: {
     carried.length = 0;
     carriedNotified = false;
     localBuffer.length = 0;
+    kept.clear();
     notifiedIds.clear();
     return out;
   }
@@ -399,6 +427,7 @@ export function createInbox(opts: {
     carried.push(...keep);
     carriedNotified = false;
     localBuffer.length = 0;
+    kept.clear();
     notifiedIds.clear();
     doneIds.clear(); // message ids are per broker
     ackPending.length = 0;
@@ -413,10 +442,18 @@ export function createInbox(opts: {
     };
   }
 
+  async function redeliverKept(): Promise<void> {
+    // a running dispatch first: what it keeps meanwhile is handed out again too, and the caller's await covers it
+    while (dispatching) await running;
+    if (kept.size === 0 || handlers.length === 0 || stopped) return;
+    kept.clear();
+    await dispatch();
+  }
+
   function stop() {
     stopped = true;
     clearRetry();
   }
 
-  return { poll, checkMessages, onMessage, carryOver, stop };
+  return { poll, checkMessages, onMessage, carryOver, redeliverKept, stop };
 }
