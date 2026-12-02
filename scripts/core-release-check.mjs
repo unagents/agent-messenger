@@ -30,6 +30,22 @@ const CACHE = process.env.npm_config_cache || join(WORK, "npmcache");
 const PORT = Number(process.env.CORE_CHECK_PORT ?? 29911);
 const CORE_DIR = join(ROOT, "packages", "core");
 
+/** Children spawned here (apps, brokers); killed on SIGINT / SIGTERM. */
+const children = new Set();
+const track = (p) => {
+  children.add(p);
+  p.on("exit", () => children.delete(p));
+  return p;
+};
+for (const sig of ["SIGINT", "SIGTERM"]) {
+  process.once(sig, () => {
+    for (const p of children) p.kill("SIGKILL");
+    if (!process.env.CORE_CHECK_KEEP) rmSync(WORK, { recursive: true, force: true });
+    console.log(`\nCORE RELEASE CHECK INTERRUPTED (${sig}): ${passed} passed, ${failed} failed`);
+    process.exit(sig === "SIGINT" ? 130 : 143);
+  });
+}
+
 let passed = 0;
 let failed = 0;
 const check = (name, ok, detail = "") => {
@@ -140,7 +156,7 @@ async function waitHealth(url, tries = 100) {
 
 function runApp(cmd, args, env, onOut) {
   return new Promise((done) => {
-    const p = spawn(cmd, args, { cwd: join(WORK, "proj"), env, stdio: ["ignore", "pipe", "pipe"] });
+    const p = track(spawn(cmd, args, { cwd: join(WORK, "proj"), env, stdio: ["ignore", "pipe", "pipe"] }));
     let out = "";
     let err = "";
     p.stdout.setEncoding("utf8").on("data", (d) => {
@@ -170,7 +186,7 @@ async function startBroker(version) {
   if (!check(`broker ${version}: port ${PORT} is free before start`, (await waitHealth(`http://127.0.0.1:${PORT}`, 1)) === null)) return null;
   if (!check(`broker ${version}: installed`, existsSync(main), main)) return null;
   const env = baseEnv({ AGENT_MESSENGER_PORT: String(PORT), AGENT_MESSENGER_BIND: "127.0.0.1", AGENT_MESSENGER_DISCOVERY: "off", AGENT_MESSENGER_STATE: join(dir, "broker.json") });
-  const p = spawn(process.execPath, [main], { env, stdio: ["ignore", "ignore", "pipe"] });
+  const p = track(spawn(process.execPath, [main], { env, stdio: ["ignore", "ignore", "pipe"] }));
   let berr = "";
   p.stderr.setEncoding("utf8").on("data", (d) => (berr += d));
   const exited = new Promise((r) => p.on("exit", (c, s) => r(c ?? s)));
@@ -264,8 +280,9 @@ async function main() {
   }
   let bin = "";
   if (bun && existsSync(bun)) {
-    const bv = run(bun, ["--version"], proj).trim();
+    let bv = "?";
     try {
+      bv = run(bun, ["--version"], proj).trim();
       check(`bun ${bv} imports the tarball`, /^SMOKE /m.test(run(bun, ["app.mjs", "smoke"], proj)));
     } catch (e) {
       check(`bun ${bv} imports the tarball`, false, errText(e));
