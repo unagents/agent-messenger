@@ -6,7 +6,9 @@
  *   node scripts/e2e-matrix.mjs [--rows a,b,...] [--list]
  *
  * Everything lives in <repo>/.e2e-matrix/ (git-ignored by .e2e-matrix/.gitignore, created here):
- *   old/  npm install of @unagents/messenger{,-broker,-client,-protocol}@$E2E_OLD_VERSION (default 0.13.1)
+ *   old-<v>/  npm install of @unagents/messenger{,-broker,-client,-protocol}@<v> for each v of $E2E_OLD_VERSION
+ *             (comma list, default "0.13.1,0.12")
+ *   home/ HOME of those npm installs
  *   bun/  npm install of bun (only when `bun` is not on PATH and E2E_BUN is not set)
  *   tmp/  TMPDIR of every run (the e2e temp dirs, npm caches, broker state)
  *   npmcache/  npm cache of the installs above
@@ -23,8 +25,9 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const WORK = join(ROOT, ".e2e-matrix");
-const OLD_VERSION = process.env.E2E_OLD_VERSION ?? "0.13.1";
-const OLD = join(WORK, "old", "node_modules", "@unagents");
+// Comma list; each version gets its own set of mixed rows (master-cap decision 1: 0.13.1 and 0.12.x).
+const OLD_VERSIONS = (process.env.E2E_OLD_VERSION ?? "0.13.1,0.12").split(",").filter(Boolean);
+const HOME_DIR = join(WORK, "home");
 const TMP = join(WORK, "tmp");
 const NPM_CACHE = join(WORK, "npmcache");
 const PORT_BASE = Number(process.env.E2E_MATRIX_PORT_BASE ?? 27901);
@@ -36,11 +39,17 @@ const opt = (name) => {
   return i === -1 ? undefined : args[i + 1];
 };
 
-const old = {
-  broker: join(OLD, "messenger-broker", "dist", "main.mjs"),
-  clientDir: join(OLD, "messenger-client"),
-  cli: join(OLD, "messenger", "dist", "main.mjs"),
+const oldDir = (v) => join(WORK, `old-${v}`);
+const oldPaths = (v) => {
+  const o = join(oldDir(v), "node_modules", "@unagents");
+  return {
+    broker: join(o, "messenger-broker", "dist", "main.mjs"),
+    clientDir: join(o, "messenger-client"),
+    protocolDir: join(o, "messenger-protocol"),
+    cli: join(o, "messenger", "dist", "main.mjs"),
+  };
 };
+const is012 = (v) => /^0\.12(\.|$)/.test(v);
 
 /**
  * Rows. `needs` names what must exist; a row whose needs are missing is reported as skipped (not failed).
@@ -56,34 +65,7 @@ const ROWS = [
       return existsSync(join(ROOT, "packages", `client-${TARGET}`, "bin", "messenger-client")) ? [] : ["--no-native"];
     },
   },
-  {
-    id: "new-client-old-broker",
-    what: `new client (node) ↔ broker ${OLD_VERSION} (direct and both mesh brokers)`,
-    needs: ["old"],
-    env: () => ({ E2E_BROKER_MAIN: old.broker }),
-    flags: ["--no-native"],
-  },
-  {
-    id: "old-client-new-broker",
-    what: `client package ${OLD_VERSION} (node) ↔ new broker, driven by the new cli`,
-    needs: ["old"],
-    env: () => ({ E2E_CLIENT_PKG_DIR: old.clientDir }),
-    flags: ["--no-native"],
-  },
-  {
-    id: "old-cli-new-client",
-    what: `cli ${OLD_VERSION} driving the new client package (node) ↔ new broker`,
-    needs: ["old"],
-    env: () => ({ E2E_CLI: old.cli }),
-    flags: ["--no-native"],
-  },
-  {
-    id: "mesh-old-new",
-    what: `mesh: broker A new, brokers B/C ${OLD_VERSION}; the rest new`,
-    needs: ["old"],
-    env: () => ({ E2E_MESH_BROKER_MAIN_B: old.broker }),
-    flags: ["--no-native"],
-  },
+  ...OLD_VERSIONS.flatMap(oldRows),
   {
     id: "bun",
     what: "cli, client (node mode) and brokers started by bun",
@@ -101,6 +83,69 @@ const ROWS = [
   // darwin-arm64: run this script on the darwin host; the native row id becomes native-darwin-arm64 there.
 ];
 
+/**
+ * Expectations per row (design 8.3). `expect` classifies FAIL lines of a row:
+ *   spec:    failure the design asks for (counted as "spec", not failed)
+ *   pending: expectation of a core stage not on this branch yet (counted as "pending", not failed)
+ * `pendingRow`: the whole row is expected to fail at a stage not implemented yet (every FAIL is pending).
+ * Stage names follow design 8.5.
+ */
+function oldRows(v) {
+  const o = oldPaths(v);
+  const need = [`old:${v}`];
+  return [
+    {
+      id: `new-client-old-broker@${v}`,
+      what: `new client (node) ↔ broker ${v} (direct and both mesh brokers)`,
+      needs: need,
+      env: () => ({ E2E_BROKER_MAIN: o.broker }),
+      flags: ["--no-native"],
+      // 8.3: 0.14 × 0.13 = outside the protocol works, protocol tools BROKER_UNSUPPORTED (core stage 2+), no name refusal.
+      //      0.14 × 0.12 = does not start (BROKER_TOO_OLD, core stage 2+).
+      expect: is012(v)
+        ? { pendingRow: "core stage 2 (design 8.5 step 4): client refuses a 0.12 broker with BROKER_TOO_OLD (today it connects)" }
+        : { pending: [[/BROKER_UNSUPPORTED/, "core stage 3 (design 8.5 step 6): protocol tools answer BROKER_UNSUPPORTED"]] },
+      note: "`agent-messenger broker` (scene 6) and the --broker cli broker still come from this tree (not switched to the old broker)",
+    },
+    {
+      id: `old-client-new-broker@${v}`,
+      what: `client package ${v} (node) ↔ new broker, driven by the new cli`,
+      needs: need,
+      env: () => ({ E2E_CLIENT_PKG_DIR: o.clientDir }),
+      flags: ["--no-native"],
+      expect: {}, // 8.3: works as today
+    },
+    {
+      id: `old-protocol@${v}`,
+      what: `protocol package ${v} for the protocol scene (E2E_PROTOCOL_PKG_DIR) ↔ new client and broker`,
+      needs: need,
+      env: () => ({ E2E_PROTOCOL_PKG_DIR: o.protocolDir }),
+      flags: ["--no-native"],
+      expect: {},
+    },
+    ...(is012(v)
+      ? []
+      : [
+          {
+            id: `old-cli-new-client@${v}`,
+            what: `cli ${v} driving the new client package (node) ↔ new broker`,
+            needs: need,
+            env: () => ({ E2E_CLI: o.cli }),
+            flags: ["--no-native"],
+            expect: {}, // 8.3: cli 0.13 × client package 0.14 works (6.3)
+          },
+        ]),
+    {
+      id: `mesh-old-new@${v}`,
+      what: `mesh: broker A new, brokers B/C ${v}; the rest new`,
+      needs: need,
+      env: () => ({ E2E_MESH_BROKER_MAIN_B: o.broker }),
+      flags: ["--no-native"],
+      expect: {},
+    },
+  ];
+}
+
 function bunBin() {
   if (process.env.E2E_BUN) return process.env.E2E_BUN;
   try {
@@ -114,20 +159,28 @@ function bunBin() {
 function npmInstall(dir, specs) {
   mkdirSync(dir, { recursive: true });
   if (!existsSync(join(dir, "package.json"))) writeFileSync(join(dir, "package.json"), '{"private":true}\n');
-  execFileSync("npm", ["install", "--no-audit", "--no-fund", "--cache", NPM_CACHE, ...specs], { cwd: dir, stdio: "inherit" });
+  mkdirSync(HOME_DIR, { recursive: true });
+  execFileSync("npm", ["install", "--no-audit", "--no-fund", "--cache", NPM_CACHE, ...specs], {
+    cwd: dir,
+    stdio: "inherit",
+    env: { ...process.env, HOME: HOME_DIR, TMPDIR: TMP, npm_config_cache: NPM_CACHE, npm_config_update_notifier: "false" },
+  });
 }
 
 function prepare(need) {
-  if (need === "old") {
-    if (!existsSync(old.broker) || !existsSync(old.cli) || !existsSync(old.clientDir)) {
+  if (need.startsWith("old:")) {
+    const v = need.slice(4);
+    const old = oldPaths(v);
+    const have = () => existsSync(old.broker) && existsSync(old.cli) && existsSync(old.clientDir) && existsSync(old.protocolDir);
+    if (!have()) {
       const pk = ["messenger", "messenger-broker", "messenger-client", "messenger-protocol"];
       try {
-        npmInstall(join(WORK, "old"), pk.map((p) => `@unagents/${p}@${OLD_VERSION}`));
+        npmInstall(oldDir(v), pk.map((p) => `@unagents/${p}@${v}`));
       } catch (e) {
-        return `${OLD_VERSION} install failed: ${e.message}`;
+        return `${v} install failed: ${e.message}`;
       }
     }
-    return existsSync(old.broker) && existsSync(old.cli) && existsSync(old.clientDir) ? "" : `${OLD_VERSION} packages not installed`;
+    return have() ? "" : `${v} packages not installed`;
   }
   if (need === "bun") {
     if (!bunBin()) {
@@ -161,12 +214,33 @@ function runRow(row, i) {
       out += d;
       process.stdout.write(`[${row.id}] ${d.replace(/\n(?=.)/g, `\n[${row.id}] `)}`);
     });
-    p.stderr.setEncoding("utf8").on("data", (d) => (out += d));
+    let err = "";
+    p.stderr.setEncoding("utf8").on("data", (d) => {
+      out += d;
+      err += d;
+    });
     p.on("close", (code) => {
       const m = out.match(/E2E (?:OK|FAILED): (\d+) passed, (\d+) failed/);
-      const skipped = (out.match(/skipped/g) ?? []).length;
+      // skipped scenes: log lines of e2e-mcp.mjs that say "<scene> skipped" (not FAIL details that quote the word)
+      const skipped = out.split("\n").filter((l) => !/^FAIL /.test(l) && /\bskipped\b/.test(l)).length;
       const fails = out.split("\n").filter((l) => /^FAIL /.test(l));
-      done({ id: row.id, code, passed: m ? Number(m[1]) : 0, failed: m ? Number(m[2]) : fails.length || 1, skipped, fails, aborted: !m });
+      const ex = row.expect ?? {};
+      const spec = [];
+      const pending = [];
+      const real = [];
+      for (const f of fails) {
+        if (ex.pendingRow) pending.push(`${f} [${ex.pendingRow}]`);
+        else {
+          const s = (ex.spec ?? []).find(([re]) => re.test(f));
+          const pd = (ex.pending ?? []).find(([re]) => re.test(f));
+          if (s) spec.push(`${f} [${s[1]}]`);
+          else if (pd) pending.push(`${f} [${pd[1]}]`);
+          else real.push(f);
+        }
+      }
+      const aborted = !m;
+      if (aborted && (ex.pendingRow ? !fails.length : true)) (ex.pendingRow ? pending : real).push(`FAIL driver aborted (exit ${code})${ex.pendingRow ? ` [${ex.pendingRow}]` : ""}`);
+      done({ id: row.id, code, passed: m ? Number(m[1]) : 0, failed: real.length, spec, pending, skipped, fails: real, aborted, stderrTail: aborted ? err.trim().split("\n").slice(-15).join("\n") : "", note: row.note });
     });
   });
 }
@@ -180,6 +254,12 @@ async function main() {
   mkdirSync(TMP, { recursive: true });
   writeFileSync(join(WORK, ".gitignore"), "*\n");
   const pick = opt("--rows")?.split(",");
+  const unknown = (pick ?? []).filter((id) => !ROWS.some((r) => r.id === id));
+  if (unknown.length) {
+    console.error(`unknown row(s): ${unknown.join(", ")} (see --list)`);
+    process.exitCode = 2;
+    return;
+  }
   const rows = pick ? ROWS.filter((r) => pick.includes(r.id)) : ROWS;
   const results = [];
   for (const [i, row] of ROWS.entries()) {
@@ -191,12 +271,15 @@ async function main() {
     }
     results.push(await runRow(row, i));
   }
-  console.log("\nrow\tpassed\tfailed\tskipped(log lines)\tnote");
+  console.log("\nrow\tpassed\tfailed\tspec\tpending\tskipped(scenes)\tnote");
   for (const r of results) {
-    if (r.skippedRow) console.log(`${r.id}\t-\t-\t-\tROW SKIPPED: ${r.skippedRow}`);
-    else console.log(`${r.id}\t${r.passed}\t${r.failed}\t${r.skipped}\t${r.aborted ? `aborted (exit ${r.code})` : ""}`);
+    if (r.skippedRow) console.log(`${r.id}\t-\t-\t-\t-\tROW\tROW SKIPPED: ${r.skippedRow}`);
+    else console.log(`${r.id}\t${r.passed}\t${r.failed}\t${r.spec.length}\t${r.pending.length}\t${r.skipped}\t${[r.aborted ? `aborted (exit ${r.code})` : "", r.note ?? ""].filter(Boolean).join("; ")}`);
   }
   for (const r of results) for (const f of r.fails ?? []) console.log(`FAIL [${r.id}] ${f.trim()}`);
+  for (const r of results) for (const f of r.spec ?? []) console.log(`SPEC [${r.id}] ${f.trim()}`);
+  for (const r of results) for (const f of r.pending ?? []) console.log(`PENDING [${r.id}] ${f.trim()}`);
+  for (const r of results) if (r.stderrTail) console.log(`STDERR [${r.id}] (aborted, last lines)\n${r.stderrTail}`);
   process.exitCode = results.some((r) => r.failed) ? 1 : 0;
 }
 
