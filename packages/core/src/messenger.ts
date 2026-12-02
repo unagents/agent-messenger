@@ -33,6 +33,10 @@ import { createToolRegistry } from "./tools/registry.js";
 import type { ToolRegistry } from "./tools/types.js";
 import { VERSION } from "./version.js";
 
+/** connect() step 2 codes (design 5.2) */
+export const BROKER_UNREACHABLE = "BROKER_UNREACHABLE";
+export const BROKER_START_FAILED = "BROKER_START_FAILED";
+
 /**
  * Library API: connect one peer to the broker (resolution, heartbeat, re-resolution) and
  * talk to other peers. No stdio, no process.exit, no session socket (those belong to the
@@ -81,7 +85,8 @@ export interface MessengerClient {
   readonly peer: PeerState;
   /** For tool hosts (MCP SDK, toolkit). Context = { broker, peer, inbox }. */
   readonly registry: ToolRegistry;
-  connect(): Promise<void>;
+  /** `signal` stops a NAME_PENDING wait (ABORTED), like close() does (design 5.2, form 73). */
+  connect(options?: { signal?: AbortSignal }): Promise<void>;
   close(): Promise<void>;
   /** `meta` tags the message with a protocol (both fields required, else INVALID_META). */
   send(to: string, text: string, delivery?: "pull" | "push", meta?: MessageMeta): Promise<SendResult>;
@@ -128,12 +133,13 @@ async function ensureBroker(
     return;
   }
   if (!resolved.isLocal) {
-    throw new Error(
-      `Remote broker at ${broker.getUrl()} is not reachable. Start it on the broker host: agent-messenger broker`
+    throw new CodedError(
+      `Remote broker at ${broker.getUrl()} is not reachable. Start it on the broker host: agent-messenger broker`,
+      BROKER_UNREACHABLE
     );
   }
   if (!autoStart) {
-    throw new Error(`Local broker at ${broker.getUrl()} is not reachable (autoStartBroker is off)`);
+    throw new CodedError(`Local broker at ${broker.getUrl()} is not reachable (autoStartBroker is off)`, BROKER_UNREACHABLE);
   }
   log("Starting local broker daemon...");
   mkdirSync(cfg.stateDir, { recursive: true });
@@ -155,7 +161,7 @@ async function ensureBroker(
       return;
     }
   }
-  throw new Error("Failed to start broker daemon after 6 seconds");
+  throw new CodedError("Failed to start broker daemon after 6 seconds", BROKER_START_FAILED);
 }
 
 export function createMessengerClient(options: MessengerClientOptions = {}): MessengerClient {
@@ -418,7 +424,20 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     }
   }
 
-  async function doConnect(): Promise<void> {
+  /** closeAbort, plus the caller's connect signal when given */
+  function connectSignal(signal?: AbortSignal): AbortSignal {
+    if (!signal) return closeAbort.signal;
+    const ac = new AbortController();
+    const stop = () => ac.abort();
+    if (signal.aborted || closeAbort.signal.aborted) ac.abort();
+    else {
+      signal.addEventListener("abort", stop, { once: true });
+      closeAbort.signal.addEventListener("abort", stop, { once: true });
+    }
+    return ac.signal;
+  }
+
+  async function doConnect(signal?: AbortSignal): Promise<void> {
     const resolved = await resolveBroker(cfg, broker, log, options.brokers, pin);
     current = resolved;
     await ensureBroker(cfg, env, broker, resolved, log, autoStart);
@@ -428,7 +447,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     log(`v${VERSION} host=${peer.hostname} broker=${broker.getUrl()} (${resolved.isLocal ? "local" : "remote"}, via ${resolved.source})`);
     log(`cwd=${peer.cwd} git_root=${peer.gitRoot ?? "(none)"} tty=${peer.tty ?? "(unknown)"} name=${peer.name || "(unset)"}`);
 
-    await registerPeer(broker, peer, log, wireDecls(protocols), undefined, closeAbort.signal);
+    await registerPeer(broker, peer, log, wireDecls(protocols), undefined, connectSignal(signal));
     regGen = regGen + 1;
     if (closed) return; // close() won the race: it unregisters, no timers
 
@@ -438,10 +457,10 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     heartbeatTimer = setInterval(heartbeat, cfg.heartbeatIntervalMs);
   }
 
-  function connect(): Promise<void> {
+  function connect(opts?: { signal?: AbortSignal }): Promise<void> {
     if (closed) return Promise.reject(new Error("client closed"));
     if (connectPromise) return connectPromise;
-    const p = doConnect();
+    const p = doConnect(opts?.signal);
     connectPromise = p;
     p.catch(() => {
       if (connectPromise === p) connectPromise = null;
