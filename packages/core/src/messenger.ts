@@ -348,8 +348,8 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     log(`Broker ${broker.getUrl()} reachable again`);
   }
 
-  async function doReresolve(reason: string) {
-    const sig = startSig;
+  /** `sig`: the start's signal when the re-resolve was asked for (a queued one keeps it; 形108 (1)) */
+  async function doReresolve(reason: string, sig: AbortSignal | null) {
     resolving = true;
     lastResolveAttempt = Date.now();
     try {
@@ -426,13 +426,14 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
    */
   async function reresolve(reason: string, seen: number = regGen, replacedCheck = false) {
     if (resolving || closed || failed) return;
+    const sig = startSig; // asked for inside the start: it stops with the start, also while it waits in turn
     const p = serial(() => {
-      if (closed || failed) return Promise.resolve();
+      if (closed || failed || (sig !== null && sig.aborted)) return Promise.resolve();
       if (seen !== regGen || (replacedCheck && !streamReplaced)) {
         log(`Re-resolve skipped (${reason}): already registered again`);
         return Promise.resolve();
       }
-      return doReresolve(reason);
+      return doReresolve(reason, sig);
     });
     inflightReresolve = p;
     try {
