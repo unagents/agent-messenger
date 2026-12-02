@@ -53,7 +53,9 @@ describe("wait ledger (/watch, /unwatch)", () => {
     const { handlers, join } = bare();
     const a = join("alpha", 1);
     join("twin", 2);
-    join("twin", 3);
+    // 0.14.0: a second live "twin" can no longer register here (name uniqueness); it comes as a mesh replica
+    const now = new Date().toISOString();
+    handlers.meshApplyPeers("other", [{ id: "twin3", name: "twin", pid: 3, hostname: "o", cwd: "/", git_root: null, tty: null, summary: "", registered_at: now, last_seen: now } as any]);
     const missing = handlers.watch({ id: a, target: "nobody" });
     expect(missing).toEqual(handlers.sendMessage({ from_id: a, to: "nobody", text: "x" }));
     expect(missing.ok).toBe(false);

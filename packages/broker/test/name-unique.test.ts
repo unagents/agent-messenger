@@ -1,0 +1,112 @@
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { NAME_PENDING, NAME_PENDING_RETRY_MS, NAME_TAKEN } from "@unagents/messenger-protocol";
+import { BrokerHandlers } from "../src/handlers.js";
+import { BrokerState } from "../src/state.js";
+
+const ROOT = fileURLToPath(new URL("../.test-tmp/", import.meta.url));
+const dirs: string[] = [];
+
+function make() {
+  mkdirSync(ROOT, { recursive: true });
+  const dir = mkdtempSync(join(ROOT, "name-"));
+  dirs.push(dir);
+  return new BrokerHandlers(new BrokerState(join(dir, "broker.json")), { id: "me" });
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+  while (dirs.length) rmSync(dirs.pop()!, { recursive: true, force: true });
+});
+
+describe("name uniqueness, broker side (design 00 chapter 7)", () => {
+  test("constants", () => {
+    expect(NAME_PENDING).toBe("NAME_PENDING");
+    expect(NAME_TAKEN).toBe("NAME_TAKEN");
+    expect(NAME_PENDING_RETRY_MS).toBe(20000);
+  });
+
+  test("register: a live holder gives NAME_PENDING; its heartbeat makes the retry NAME_TAKEN", () => {
+    vi.useFakeTimers();
+    const h = make();
+    const a = h.register({ pid: 1, hostname: "h", cwd: "/a", name: "x" }) as any;
+    const r1 = h.register({ pid: 2, hostname: "h", cwd: "/b", name: "x" }) as any;
+    expect(r1).toMatchObject({ ok: false, code: NAME_PENDING, retry_after_ms: NAME_PENDING_RETRY_MS });
+    expect(r1.id).toBeUndefined();
+    vi.advanceTimersByTime(15000);
+    expect(h.heartbeat({ id: a.id }).ok).toBe(true);
+    vi.advanceTimersByTime(5000);
+    const r2 = h.register({ pid: 2, hostname: "h", cwd: "/b", name: "x" }) as any;
+    expect(r2).toMatchObject({ ok: false, code: NAME_TAKEN });
+    expect(h.listPeers({ scope: "all" } as any).map((p) => p.id)).toEqual([a.id]);
+  });
+
+  test("register: no heartbeat until the retry = the previous id is handed over with the new values", () => {
+    vi.useFakeTimers();
+    const h = make();
+    const a = h.register({ pid: 1, hostname: "h", cwd: "/a", name: "x" }) as any;
+    expect((h.register({ pid: 2, hostname: "h2", cwd: "/b", name: "x" }) as any).code).toBe(NAME_PENDING);
+    vi.advanceTimersByTime(NAME_PENDING_RETRY_MS);
+    const r = h.register({ pid: 2, hostname: "h2", cwd: "/b", name: "x" }) as any;
+    expect(r).toEqual({ id: a.id });
+    const peers = h.listPeers({ scope: "all" } as any);
+    expect(peers).toHaveLength(1);
+    expect(peers[0]).toMatchObject({ id: a.id, name: "x", pid: 2, hostname: "h2", cwd: "/b" });
+  });
+
+  test("a retry sooner than retry_after_ms is still pending", () => {
+    vi.useFakeTimers();
+    const h = make();
+    h.register({ pid: 1, hostname: "h", cwd: "/a", name: "x" });
+    h.register({ pid: 2, hostname: "h", cwd: "/b", name: "x" });
+    vi.advanceTimersByTime(5000);
+    const r = h.register({ pid: 2, hostname: "h", cwd: "/b", name: "x" }) as any;
+    expect(r).toMatchObject({ code: NAME_PENDING, retry_after_ms: NAME_PENDING_RETRY_MS - 5000 });
+  });
+
+  test("a dead holder or a new name does not wait; the same process re-registering does not wait", () => {
+    const h = make();
+    const a = h.register({ pid: 1, hostname: "h", cwd: "/a", name: "x" }) as any;
+    expect((h.register({ pid: 2, hostname: "h", cwd: "/b", name: "y" }) as any).id).toBeTruthy();
+    expect((h.register({ pid: 1, hostname: "h", cwd: "/a", name: "x" }) as any).id).toBeTruthy();
+    expect((h.register({ pid: 3, hostname: "h", cwd: "/c" }) as any).id).toBeTruthy();
+    expect(a.id).toBeTruthy();
+  });
+
+  test("set-name: pending, then take over (the requester's id is replaced by the holder's)", () => {
+    vi.useFakeTimers();
+    const h = make();
+    const a = h.register({ pid: 1, hostname: "h", cwd: "/a", name: "x" }) as any;
+    const b = h.register({ pid: 2, hostname: "h", cwd: "/b", name: "b" }) as any;
+    expect(h.setName({ id: b.id, name: "x" })).toMatchObject({ ok: false, code: NAME_PENDING });
+    vi.advanceTimersByTime(NAME_PENDING_RETRY_MS);
+    expect(h.setName({ id: b.id, name: "x" })).toEqual({ ok: true, id: a.id });
+    const peers = h.listPeers({ scope: "all" } as any);
+    expect(peers).toHaveLength(1);
+    expect(peers[0]).toMatchObject({ id: a.id, name: "x", pid: 2, cwd: "/b" });
+  });
+
+  test("set-name: the holder's heartbeat gives NAME_TAKEN; setting one's own name does not wait", () => {
+    vi.useFakeTimers();
+    const h = make();
+    const a = h.register({ pid: 1, hostname: "h", cwd: "/a", name: "x" }) as any;
+    const b = h.register({ pid: 2, hostname: "h", cwd: "/b", name: "b" }) as any;
+    expect(h.setName({ id: b.id, name: "x" })).toMatchObject({ code: NAME_PENDING });
+    h.heartbeat({ id: a.id });
+    expect(h.setName({ id: b.id, name: "x" })).toMatchObject({ ok: false, code: NAME_TAKEN });
+    expect(h.setName({ id: a.id, name: "x" })).toEqual({ ok: true });
+  });
+
+  test("a mesh replica counts; its origin's sync drops the mark", () => {
+    vi.useFakeTimers();
+    const h = make();
+    const now = new Date().toISOString();
+    const replica = { id: "r1", name: "x", pid: 7, hostname: "o", cwd: "/r", git_root: null, tty: null, summary: "", registered_at: now, last_seen: now };
+    h.meshApplyPeers("other", [replica as any]);
+    expect((h.register({ pid: 2, hostname: "h", cwd: "/b", name: "x" }) as any).code).toBe(NAME_PENDING);
+    h.meshApplyPeers("other", [replica as any]);
+    expect((h.register({ pid: 2, hostname: "h", cwd: "/b", name: "x" }) as any).code).toBe(NAME_TAKEN);
+  });
+});

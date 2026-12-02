@@ -189,9 +189,17 @@ export interface RegisterRequest {
   protocols?: ProtocolDecl[];
 }
 
-export interface RegisterResponse {
-  id: string;
-}
+export type RegisterResponse =
+  | { id: string }
+  | NameConflict;
+
+/**
+ * The name is held by a live peer (0.14.0, design 00 chapter 7). `NAME_PENDING`: wait `retry_after_ms`
+ * and send the same request again. `NAME_TAKEN`: the holder was alive (final).
+ */
+export type NameConflict =
+  | { ok: false; error: string; code: "NAME_PENDING"; retry_after_ms: number }
+  | { ok: false; error: string; code: "NAME_TAKEN" };
 
 // --- POST /heartbeat ---
 
@@ -224,7 +232,8 @@ export interface SetNameRequest {
   name?: string;
 }
 
-export type SetNameResponse = OkResult;
+/** `id` is present only when the retry took over the previous holder's registration (use it from now on). */
+export type SetNameResponse = OkResult | { ok: true; id: string } | NameConflict;
 
 // --- POST /list-peers ---
 
