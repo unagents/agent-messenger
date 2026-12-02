@@ -14,9 +14,15 @@
  *   4. The published broker @unagents/messenger-broker@0.13.1 (from npm): two AgentMessenger of the tarball
  *      connect, register by name, see each other and send / receive a message.
  *   5. The published broker 0.12.4: AgentMessenger.connect fails with BROKER_TOO_OLD (design 8.3).
+ *   6. Discovery past an old broker (design form 120 (3)): the published brokers 0.10.0 and 0.13.1 both answer
+ *      discovery on their own UDP port; the app's explicit discovery targets (AGENT_MESSENGER_DISCOVERY_TARGETS) are
+ *      0.10.0 then 0.13.1, and AgentMessenger of the tarball (node and the bun binary) connects to 0.13.1. Naming
+ *      0.10.0 (AGENT_MESSENGER_HOST + PORT) still fails with BROKER_TOO_OLD.
  *
  * Everything lives in .core-release-check/ (HOME, TMPDIR, npm cache unless $npm_config_cache, tarball, projects, bun,
  * brokers) and is removed at the end unless CORE_CHECK_KEEP=1. Port: CORE_CHECK_PORT (default 29911; far from 79xx).
+ * Step 6 also uses PORT+1 (http of 0.10.0), PORT+2 / PORT+3 (udp discovery of 0.10.0 / 0.13.1) and PORT+4 (the
+ * app's AGENT_MESSENGER_PORT, which nothing listens on; no 79xx and no 7902 is touched).
  */
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -147,6 +153,23 @@ if (mode === "smoke") {
   console.log("SMOKE " + VERSION + " " + typeof AgentMessenger + " " + TOOLS.length);
   process.exit(0);
 }
+if (mode === "disco") {
+  // form 120 (3): discovery (no AGENT_MESSENGER_HOST) skips an old broker; prints the broker it connected to
+  const logs = [];
+  const d = new AgentMessenger({ name, log: (l) => logs.push(String(l)) });
+  let rc = 0;
+  try {
+    await d.connect();
+    const b = await d.get_broker();
+    console.log("DISCO " + JSON.stringify({ url: b.url, version: b.version, source: b.source, skipped: logs.filter((l) => l.includes("skipped old broker")) }));
+  } catch (e) {
+    console.log("ERROR " + (e && e.code ? e.code + " " : "") + (e && e.message ? e.message : String(e)));
+    rc = 1;
+  } finally {
+    await d.close().catch(() => {});
+  }
+  process.exit(rc);
+}
 if (mode === "load") {
   // 決25 の段 (3): read a definition through .protocol/protocol.json without a broker (a local dir of the project)
   const d = await loadProtocol({ path: name });
@@ -216,8 +239,11 @@ function runApp(cmd, args, env, onOut) {
 }
 const tail = (r) => (r.out + r.err).trim().split("\n").slice(-5).join(" | ");
 
-/** Starts the published broker `version` from npm on PORT; returns { stop } or null. */
-async function startBroker(version) {
+/**
+ * Starts the published broker `version` from npm on `port` (default PORT); returns { stop } or null. With `udp`, its
+ * discovery responder answers on 127.0.0.1:`udp` (else discovery is off).
+ */
+async function startBroker(version, port = PORT, udp = 0) {
   const dir = join(WORK, `broker-${version}`);
   try {
     npmInstall(dir, [`@unagents/messenger-broker@${version}`]);
@@ -226,14 +252,15 @@ async function startBroker(version) {
     return null;
   }
   const main = join(dir, "node_modules", "@unagents", "messenger-broker", "dist", "main.mjs");
-  if (!check(`broker ${version}: port ${PORT} is free before start`, (await waitHealth(`http://127.0.0.1:${PORT}`, 1)) === null)) return null;
+  if (!check(`broker ${version}: port ${port} is free before start`, (await waitHealth(`http://127.0.0.1:${port}`, 1)) === null)) return null;
   if (!check(`broker ${version}: installed`, existsSync(main), main)) return null;
-  const env = baseEnv({ AGENT_MESSENGER_PORT: String(PORT), AGENT_MESSENGER_BIND: "127.0.0.1", AGENT_MESSENGER_DISCOVERY: "off", AGENT_MESSENGER_STATE: join(dir, "broker.json") });
+  const disco = udp ? { AGENT_MESSENGER_DISCOVERY_PORT: String(udp), AGENT_MESSENGER_DISCOVERY_ADDR: "127.0.0.1", AGENT_MESSENGER_BROKER_ID: `check-${version}` } : { AGENT_MESSENGER_DISCOVERY: "off" };
+  const env = baseEnv({ AGENT_MESSENGER_PORT: String(port), AGENT_MESSENGER_BIND: "127.0.0.1", AGENT_MESSENGER_STATE: join(dir, "broker.json"), ...disco });
   const p = track(spawn(process.execPath, [main], { env, stdio: ["ignore", "ignore", "pipe"] }));
   let berr = "";
   p.stderr.setEncoding("utf8").on("data", (d) => (berr += d));
   const exited = new Promise((r) => p.on("exit", (c, s) => r(c ?? s)));
-  const h = await waitHealth(`http://127.0.0.1:${PORT}`);
+  const h = await waitHealth(`http://127.0.0.1:${port}`);
   const stop = async () => {
     p.kill("SIGTERM");
     const t = setTimeout(() => p.kill("SIGKILL"), 5000);
@@ -241,7 +268,7 @@ async function startBroker(version) {
     clearTimeout(t);
     return c;
   };
-  if (!check(`broker ${version}: up on 127.0.0.1:${PORT}`, h?.version === version, h ? `v${h.version}` : berr.trim().split("\n").slice(-3).join(" | "))) {
+  if (!check(`broker ${version}: up on 127.0.0.1:${port}${udp ? ` (discovery udp 127.0.0.1:${udp})` : ""}`, h?.version === version, h ? `v${h.version}` : berr.trim().split("\n").slice(-3).join(" | "))) {
     await stop();
     return null;
   }
@@ -409,6 +436,40 @@ async function main() {
     } finally {
       const c = await b12.stop();
       check("broker 0.12.4: SIGTERM → exit 0", c === 0, `exit=${c}`);
+    }
+  }
+
+  // 6. discovery past an old broker: targets 0.10.0 then 0.13.1 (form 120 (3))
+  const oldHttp = PORT + 1;
+  const oldUdp = PORT + 2;
+  const newUdp = PORT + 3;
+  const b10 = await startBroker("0.10.0", oldHttp, oldUdp);
+  const b13d = b10 ? await startBroker("0.13.1", PORT, newUdp) : null;
+  try {
+    if (b10 && b13d) {
+      const discoEnv = baseEnv({ AGENT_MESSENGER_DISCOVERY_TARGETS: `127.0.0.1:${oldUdp},127.0.0.1:${newUdp}`, AGENT_MESSENGER_PORT: String(PORT + 4) });
+      const runners = [["node", process.execPath, ["app.mjs"]]];
+      if (bin) runners.push(["bun binary", bin, []]);
+      for (const [label, cmd, pre] of runners) {
+        const r = await runApp(cmd, [...pre, "disco", `${label === "node" ? "n" : "b"}-disco`], discoEnv);
+        const line = r.out.match(/^DISCO (.*)$/m);
+        const d = line ? JSON.parse(line[1]) : null;
+        check(
+          `discovery 0.10.0 → 0.13.1 / ${label}: connects to 0.13.1 (source discovery)`,
+          r.code === 0 && d?.url === `http://127.0.0.1:${PORT}` && d?.version === "0.13.1" && d?.source === "discovery",
+          line?.[0] ?? tail(r)
+        );
+        // the order of arrival is up to the OS; the skip log shows 0.10.0 was met first and skipped
+        console.log(`INFO discovery / ${label}: ${d?.skipped?.length ? `skipped ${d.skipped.join(" ; ")}` : "0.10.0 was not met first (no skip log)"}`);
+      }
+      const named = await runApp(process.execPath, ["app.mjs", "recv", "named-old"], baseEnv({ AGENT_MESSENGER_HOST: "127.0.0.1", AGENT_MESSENGER_PORT: String(oldHttp), AGENT_MESSENGER_DISCOVERY_TARGETS: `127.0.0.1:${newUdp}` }));
+      check("0.10.0 named (AGENT_MESSENGER_HOST + PORT): connect fails with BROKER_TOO_OLD", named.code === 1 && /^ERROR BROKER_TOO_OLD/m.test(named.out), tail(named));
+    }
+  } finally {
+    for (const [v, b] of [["0.13.1", b13d], ["0.10.0", b10]]) {
+      if (!b) continue;
+      const c = await b.stop();
+      check(`broker ${v} (discovery): SIGTERM → exit 0`, c === 0, `exit=${c}`);
     }
   }
 }
