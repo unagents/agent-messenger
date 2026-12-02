@@ -38,6 +38,8 @@ export const BROKER_UNREACHABLE = "BROKER_UNREACHABLE";
 export const BROKER_START_FAILED = "BROKER_START_FAILED";
 export const BROKER_TOO_OLD = "BROKER_TOO_OLD";
 export const PROTOCOL_LOAD_FAILED = "PROTOCOL_LOAD_FAILED";
+/** connect() after close() (design 形95) */
+export const CLOSED = "CLOSED";
 
 /**
  * Library API: connect one peer to the broker (resolution, heartbeat, re-resolution) and
@@ -125,6 +127,29 @@ export interface MessengerClient {
   streamError(): Error | null;
 }
 
+function abortedError(): CodedError {
+  return new CodedError(`${ABORTED}: connect stopped`, ABORTED);
+}
+
+/** `p`, or ABORTED as soon as `signal` aborts (the work behind `p` is left to finish on its own; design 形94). */
+function abortable<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(abortedError());
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(abortedError());
+    signal.addEventListener("abort", onAbort, { once: true });
+    p.then(
+      (v) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(v);
+      },
+      (e) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(e);
+      }
+    );
+  });
+}
+
 function errorMessage(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
@@ -135,7 +160,8 @@ async function ensureBroker(
   broker: BrokerClient,
   resolved: ResolvedBroker,
   log: Logger,
-  autoStart: boolean
+  autoStart: boolean,
+  signal?: AbortSignal
 ) {
   if (await broker.health()) {
     log("Broker already running");
@@ -164,6 +190,7 @@ async function ensureBroker(
   });
   proc.unref();
   for (let i = 0; i < 30; i++) {
+    if (signal?.aborted) throw abortedError(); // the broker already started stays (fallback rules as before)
     await new Promise<void>((r) => setTimeout(r, 200));
     if (await broker.health()) {
       log("Broker started");
@@ -331,9 +358,21 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     return p;
   }
 
-  async function reresolve(reason: string) {
+  /**
+   * `seen`: the registration generation the failure was seen under. The job runs in turn with setName (形74); when its
+   * turn comes it checks again (形92): a registration that finished meanwhile (setName took a name over) makes it stale,
+   * and so does a bye(replaced) check whose mark setName already cleared.
+   */
+  async function reresolve(reason: string, seen: number = regGen, replacedCheck = false) {
     if (resolving || closed || failed) return;
-    const p = serial(() => (closed || failed ? Promise.resolve() : doReresolve(reason)));
+    const p = serial(() => {
+      if (closed || failed) return Promise.resolve();
+      if (seen !== regGen || (replacedCheck && !streamReplaced)) {
+        log(`Re-resolve skipped (${reason}): already registered again`);
+        return Promise.resolve();
+      }
+      return doReresolve(reason);
+    });
     inflightReresolve = p;
     try {
       await p;
@@ -348,7 +387,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
    * A failure that says the broker forgot us, seen while registration generation `seen` was current. When a
    * re-registration has finished since then, it is already handled: do nothing. When one is running, wait for it.
    */
-  async function reresolveFor(seen: number, reason: string) {
+  async function reresolveFor(seen: number, reason: string, replacedCheck = false) {
     if (seen !== regGen) {
       log(`Re-resolve skipped (${reason}): already registered again`);
       return;
@@ -357,7 +396,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       await inflightReresolve;
       return;
     }
-    await reresolve(reason);
+    await reresolve(reason, seen, replacedCheck);
   }
 
   /** The broker changed (fallback → real, set_broker): connect the stream to the new one. */
@@ -410,8 +449,16 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     const seen = regGen;
     if (streamReplaced) {
       // bye(replaced): the id may now be another process's (name inherited; its heartbeat would still succeed), so
-      // check by registering again: a new id → the stream reconnects with it; NAME_TAKEN → failed (design 形80・形72)
-      await reresolveFor(seen, "events: bye(replaced)");
+      // check by registering again: a new id → the stream reconnects with it; NAME_TAKEN → failed (design 形80・形72).
+      // A broker that does not answer: the usual path of a lost link (grace, then the full resolution; 形93), so no
+      // resolution or local broker start happens before the grace is over
+      if (!(await broker.health())) {
+        noteFailure();
+        await recoverLoop();
+        return;
+      }
+      if (closed || failed) return;
+      await reresolveFor(seen, "events: bye(replaced)", true);
       return;
     }
     try {
@@ -477,13 +524,24 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
   }
 
   async function doConnect(signal?: AbortSignal): Promise<void> {
+    // the caller's signal (and close()) stop every step of the start at once with ABORTED (design 形94); the
+    // listeners go when connect is over
+    const cs = connectSignal(signal);
+    try {
+      await startSteps(cs.signal);
+    } finally {
+      cs.dispose();
+    }
+  }
+
+  async function startSteps(sig: AbortSignal): Promise<void> {
     // a pin noted before connect (AgentMessenger set_broker) becomes the session pin, like set_broker after connect
     if (pin === null && options.startup?.pin) pin = options.startup.pin;
-    const resolved = await resolveBroker(cfg, broker, log, options.brokers, pin);
+    const resolved = await abortable(resolveBroker(cfg, broker, log, options.brokers, pin), sig);
     current = resolved;
-    await ensureBroker(cfg, env, broker, resolved, log, autoStart);
+    await abortable(ensureBroker(cfg, env, broker, resolved, log, autoStart, sig), sig);
     if (options.startup?.checkFeatures) {
-      const h = await broker.health();
+      const h = await abortable(broker.health(), sig);
       if (!h) throw new CodedError(`Broker at ${broker.getUrl()} is not reachable`, BROKER_UNREACHABLE);
       if (!(h.features ?? []).includes("events")) {
         throw new CodedError(`${BROKER_TOO_OLD}: broker at ${broker.getUrl()} does not serve /events (upgrade it)`, BROKER_TOO_OLD);
@@ -495,16 +553,21 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     log(`v${VERSION} host=${peer.hostname} broker=${broker.getUrl()} (${resolved.isLocal ? "local" : "remote"}, via ${resolved.source})`);
     log(`cwd=${peer.cwd} git_root=${peer.gitRoot ?? "(none)"} tty=${peer.tty ?? "(unknown)"} name=${peer.name || "(unset)"}`);
 
-    const cs = connectSignal(signal);
-    try {
-      await registerPeer(broker, peer, log, wireDecls(protocols), undefined, cs.signal);
-    } finally {
-      cs.dispose();
-    }
+    await registerPeer(broker, peer, log, wireDecls(protocols), undefined, sig);
     regGen = regGen + 1;
     if (closed) return; // close() won the race: it unregisters, no timers
+    if (sig.aborted) {
+      await undoStart();
+      throw abortedError();
+    }
     if (options.startup?.protocols?.length) {
-      await loadStartupProtocols(options.startup.protocols);
+      try {
+        await abortable(loadStartupProtocols(options.startup.protocols), sig);
+      } catch (e) {
+        if (closed) return;
+        if (e instanceof CodedError && e.code === ABORTED) await undoStart();
+        throw e;
+      }
       if (closed) return;
     }
 
@@ -515,7 +578,8 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
   }
 
   function connect(opts?: { signal?: AbortSignal }): Promise<void> {
-    if (closed) return Promise.reject(new Error("client closed"));
+    // a closed client stays closed (design 形95), also when close() came before any connect()
+    if (closed) return Promise.reject(new CodedError(`${CLOSED}: client closed`, CLOSED));
     if (connectPromise) return connectPromise;
     const p = doConnect(opts?.signal);
     connectPromise = p;
@@ -556,7 +620,12 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
 
   function close(): Promise<void> {
     if (closePromise) return closePromise;
-    if (!connectPromise) return Promise.resolve();
+    if (!connectPromise) {
+      closed = true; // connect() after this rejects with CLOSED (形95)
+      closeAbort.abort();
+      inbox.stop();
+      return Promise.resolve();
+    }
     closePromise = doClose(connectPromise);
     return closePromise;
   }

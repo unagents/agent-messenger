@@ -1,0 +1,184 @@
+/**
+ * core stage 2, review R3 fixes (design 形92〜形95): a queued re-registration checks the registration generation when
+ * its turn comes, a bye(replaced) check on an unreachable broker takes the usual lost-link path, connect's signal stops
+ * every step with ABORTED, and connect() after close() rejects with CLOSED. A fake broker client (no process, no socket).
+ */
+import { createServer } from "node:net";
+import type { AddressInfo } from "node:net";
+import { describe, expect, it } from "vitest";
+import { AgentMessenger, CLOSED, createMessengerClient, loadConfig } from "../../core/src/index.js";
+
+const noLog = () => {};
+const cfgEnv = { AGENT_MESSENGER_HOST: "127.0.0.1", AGENT_MESSENGER_PORT: "1", AGENT_MESSENGER_DISCOVERY: "off" };
+const tick = (ms: number) => new Promise((r) => setTimeout(r, ms));
+async function until(cond: () => boolean, ms = 5000) {
+  const t0 = Date.now();
+  while (!cond()) {
+    if (Date.now() - t0 > ms) throw new Error("timeout");
+    await tick(10);
+  }
+}
+
+function fakeBroker(answer: (route: string, body: unknown) => unknown, health: () => Promise<unknown> = async () => ({ status: "ok", features: ["events"] })) {
+  const calls: { route: string; body: unknown }[] = [];
+  let url = "";
+  return {
+    calls,
+    setUrl: (u: string) => {
+      url = u;
+    },
+    getUrl: () => url,
+    health,
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    post: (async (route: string, body: unknown) => {
+      calls.push({ route, body });
+      return answer(route, body);
+    }) as any,
+  };
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const client = (b: ReturnType<typeof fakeBroker>, extra: Record<string, number> = {}) =>
+  createMessengerClient({
+    env: cfgEnv,
+    log: noLog,
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    brokerClient: b as any,
+    config: { ...loadConfig(cfgEnv), ...extra },
+    streamTiming: { reconnectMinMs: 60_000, reconnectMaxMs: 60_000 },
+  });
+
+describe("形92: a queued re-registration checks again when its turn comes", () => {
+  it("a heartbeat tick during a set_name takeover sends no /register after it", async () => {
+    let releaseSetName: (v: unknown) => void = () => {};
+    const b = fakeBroker((route, body) => {
+      if (route === "/register") return { id: "a" };
+      // the old id "a" is gone while the takeover runs; the inherited id "b" is known
+      if (route === "/heartbeat") return (body as { id: string }).id === "b" ? { ok: true } : { ok: false, error: "unknown peer" };
+      if (route === "/set-name") return new Promise((r) => (releaseSetName = r));
+      return { ok: true };
+    });
+    const c = client(b, { heartbeatIntervalMs: 20, graceMs: 600_000 });
+    await c.connect();
+    const sn = c.setName("bob");
+    await tick(60); // heartbeat ticks: rejected → re-registration queued behind set_name
+    releaseSetName({ ok: true, id: "b" }); // the takeover finishes with the inherited id
+    await sn;
+    await tick(30);
+    const afterSetName = b.calls.slice(b.calls.findIndex((x) => x.route === "/set-name"));
+    // the stale re-registration is not sent (later heartbeats use the inherited id "b")
+    expect(afterSetName.filter((x) => x.route === "/register")).toHaveLength(0);
+    expect(c.peer.id).toBe("b");
+    await c.close();
+  });
+});
+
+describe("形93: bye(replaced) check on an unreachable broker", () => {
+  it("does not resolve again or register before the grace period is over", async () => {
+    // /events only: hello, then bye(replaced) when the test says
+    let byeNow: () => void = () => {};
+    const server = createServer((s) => {
+      s.on("error", () => {});
+      s.once("data", () => {
+        s.write("HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n");
+        const send = (t: string) => s.write(`${Buffer.byteLength(t).toString(16)}\r\n${t}\r\n`);
+        send('{"type":"hello","broker_id":"f","version":"0","server_time":"2026-12-01T00:00:00Z","keepalive_ms":60000}\n');
+        byeNow = () => send('{"type":"bye","reason":"replaced"}\n');
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    let up = true;
+    const b = fakeBroker(
+      (route) => (route === "/register" ? { id: "a" } : { ok: true }),
+      async () => (up ? { status: "ok", features: ["events"] } : null)
+    );
+    b.setUrl = () => {};
+    b.getUrl = () => url;
+    const states: string[] = [];
+    const logs: string[] = [];
+    const c = createMessengerClient({
+      env: cfgEnv,
+      log: (m) => logs.push(m),
+      brokerClient: b as never,
+      config: { ...loadConfig(cfgEnv), heartbeatIntervalMs: 20, graceMs: 600_000 },
+      streamTiming: { reconnectMinMs: 60_000, reconnectMaxMs: 60_000 },
+      streamHandlers: { onStreamState: (s) => states.push(s) },
+    });
+    try {
+      await c.connect();
+      await until(() => states.includes("streaming"));
+      up = false; // the broker stops answering before the bye arrives
+      byeNow();
+      await until(() => logs.some((m) => m.includes("unreachable — retrying it for")));
+      await tick(100); // more heartbeat ticks after bye(replaced)
+      expect(b.calls.filter((x) => x.route === "/register")).toHaveLength(1); // only the connect's
+      // no resolution (which could start a local broker) during the grace: the usual lost-link path
+      expect(logs.filter((m) => m.startsWith("Re-resolving broker"))).toEqual([]);
+      expect(logs.some((m) => m.includes("unreachable — retrying it for"))).toBe(true);
+    } finally {
+      await c.close();
+      await new Promise<void>((r) => server.close(() => r()));
+    }
+  });
+});
+
+describe("形94: connect's signal stops every step", () => {
+  it("stops the broker resolution at once with ABORTED", async () => {
+    const b = fakeBroker(() => ({ id: "a" }), () => new Promise(() => {}));
+    const m = new AgentMessenger({ env: cfgEnv, log: noLog, brokerClient: b as never });
+    const ac = new AbortController();
+    const p = m.connect({ signal: ac.signal });
+    await tick(10);
+    ac.abort();
+    await expect(p).rejects.toMatchObject({ code: "ABORTED" });
+    expect(b.calls.filter((x) => x.route === "/register")).toHaveLength(0);
+  });
+
+  it("an abort during the protocol load undoes the registration", async () => {
+    const b = fakeBroker((route) => (route === "/register" ? { id: "a" } : { ok: true }));
+    const m = new AgentMessenger({ env: cfgEnv, log: noLog, brokerClient: b as never, protocols: [{ repo: "/nonexistent/never" }] });
+    const ac = new AbortController();
+    ac.abort();
+    await expect(m.connect({ signal: ac.signal })).rejects.toMatchObject({ code: "ABORTED" });
+    expect(b.calls.filter((x) => x.route === "/register")).toHaveLength(0);
+  });
+
+  it("a connect called again uses its own signal (the first, aborted one does not stop it)", async () => {
+    const b = fakeBroker((route) => (route === "/register" ? { id: "a" } : { ok: true }), () => new Promise(() => {}));
+    const m = new AgentMessenger({ env: cfgEnv, log: noLog, brokerClient: b as never });
+    const ac1 = new AbortController();
+    const p1 = m.connect({ signal: ac1.signal });
+    ac1.abort();
+    await expect(p1).rejects.toMatchObject({ code: "ABORTED" });
+    const ac2 = new AbortController();
+    const p2 = m.connect({ signal: ac2.signal });
+    let settled = false;
+    p2.then(
+      () => (settled = true),
+      () => (settled = true)
+    );
+    await tick(20);
+    expect(settled).toBe(false); // still resolving; ac1 being aborted does not end it
+    ac2.abort();
+    await expect(p2).rejects.toMatchObject({ code: "ABORTED" });
+  });
+});
+
+describe("形95: connect() after close() rejects with CLOSED", () => {
+  it("after a connected close()", async () => {
+    const b = fakeBroker((route) => (route === "/register" ? { id: "a" } : { ok: true }));
+    const c = client(b, { heartbeatIntervalMs: 60_000 });
+    await c.connect();
+    await c.close();
+    await expect(c.connect()).rejects.toMatchObject({ code: CLOSED });
+  });
+
+  it("close() before any connect()", async () => {
+    const b = fakeBroker(() => ({ id: "a" }));
+    const m = new AgentMessenger({ env: cfgEnv, log: noLog, brokerClient: b as never });
+    await m.close();
+    await expect(m.connect()).rejects.toMatchObject({ code: CLOSED });
+    expect(b.calls).toHaveLength(0);
+  });
+});
