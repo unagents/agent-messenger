@@ -26,7 +26,7 @@
 ## 移る順
 
 1. broker を先に 0.13.0 に上げる（常設・mesh の broker を全て）。0.12 系の client はそのまま動く。
-2. 版を固定していない環境は、公開の後の次の起動（cli を固定した環境は、遅くとも 24 時間後の起動）で client が 0.13.0 になる。cli（`@unagents/messenger`）の `mcp` は client の版を環境変数 `AGENT_MESSENGER_CLIENT_SPEC` で決め、無ければ `latest` を取る（`packages/cli/src/config.ts`）。該当するのは、版を指定しない `npx -y @unagents/messenger mcp` の利用者と、cli だけを固定して `AGENT_MESSENGER_CLIENT_SPEC` を付けていない利用者。1 と 3 が済むまでは、cli の版（`@unagents/messenger@0.12.3`）と `AGENT_MESSENGER_CLIENT_SPEC=0.12.3` の両方を固定する。plugin（`plugins/messenger/.mcp.json`）は両方を固定している。
+2. 版を固定していない環境は、公開の後の次の起動（cli を固定した環境は、遅くとも 24 時間後の起動）で client が 0.13.0 になる。cli（`@unagents/messenger`）の `mcp` は client の版を環境変数 `AGENT_MESSENGER_CLIENT_SPEC` で決め、無ければ `latest` を取る（`packages/cli/src/config.ts`）。該当するのは、版を指定しない `npx -y @unagents/messenger mcp` の利用者と、cli だけを固定して `AGENT_MESSENGER_CLIENT_SPEC` を付けていない利用者。1 と 3 が済むまでは、cli の版（`@unagents/messenger@0.12.3`）と `AGENT_MESSENGER_CLIENT_SPEC=0.12.3` の両方を固定する。plugin（`plugins/messenger/.mcp.json`）の 0.13.0 は両方を 0.13.0 に固定しているので、plugin を 0.13.0 に更新するのは 4 にあたる（1 と 3 の後にする）。
 3. 起動に `--dangerously-load-development-channels server:<MCP server 名>`（plugin の時は `plugin:messenger@agent-messenger`）を付け、messenger の道具（`confirm_channel` を含む）を permission の allow に入れる。
 4. client（plugin・`.mcp.json` の版）を 0.13.0 に上げる。
 
