@@ -113,7 +113,7 @@ afterEach(async () => {
 const A = () => new FakeBroker("http://10.0.0.1:7901", "A", true);
 const B = () => new FakeBroker("http://10.0.0.2:7901", "B", true);
 
-async function start(brokers: FakeBroker[], env: Record<string, string> = {}, opts: { brokers?: string[]; startup?: { pin?: string | null } } = {}, saved?: string) {
+async function start(brokers: FakeBroker[], env: Record<string, string> = {}, opts: { brokers?: string[]; startup?: { pin?: string | null }; autoStartBroker?: boolean } = {}, saved?: string) {
   const dir = mkdtempSync(join(tmpdir(), "am-setbroker-"));
   dirs.push(dir);
   const logs: string[] = [];
@@ -408,6 +408,24 @@ describe("named broker (形123)", () => {
     expect(registers()).toBeGreaterThan(before);
     expect(await client.getBroker()).toMatchObject({ url: b.url, pinned: true });
     expect(a.calls).not.toContain("/register");
+  }, 15000);
+
+  it("(9) a 127.0.0.1 pin from before connect with autoStartBroker: true: the retry after the grace period starts no local broker", async () => {
+    const eb = await withEvents("B");
+    stops.push(eb.stop);
+    const b = eb.fb;
+    const mdir = mkdtempSync(join(tmpdir(), "am-setbroker-marker-"));
+    dirs.push(mdir);
+    const marker = join(mdir, "started");
+    const { client, logs } = await start([b], { AGENT_MESSENGER_HEARTBEAT_MS: "100", AGENT_MESSENGER_BROKER_CMD: `touch ${marker}` }, { startup: { pin: b.url }, autoStartBroker: true });
+    expect(await client.getBroker()).toMatchObject({ url: b.url, pinned: true, source: "set_broker" });
+    b.up = false;
+    eb.cut();
+    await new Promise((r) => setTimeout(r, 1500)); // grace 300 ms, several re-resolves
+    expect(logs.some((l) => /re-?resolv/i.test(l))).toBe(true);
+    expect(logs.some((l) => l.includes("Starting local broker"))).toBe(false);
+    expect(existsSync(marker)).toBe(false);
+    expect(await client.getBroker()).toMatchObject({ url: b.url, pinned: true });
   }, 15000);
 
   it("(3) set_broker() without a URL after connect still drops the pin and resolves again", async () => {

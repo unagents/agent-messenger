@@ -87,8 +87,8 @@ describe("tool registry", () => {
 
   it("not registered: guards everything but list_peers (also unknown tools)", async () => {
     const { registry, calls } = setup({ "/list-peers": () => [] }, false);
-    expect(await registry.call("send_message", { to: "x", message: "m" })).toEqual(err("Not registered with broker yet"));
-    expect(await registry.call("unknown_x", {})).toEqual(err("Not registered with broker yet"));
+    expect(await registry.call("send_message", { to: "x", message: "m" })).toEqual(err("NOT_CONNECTED: not registered with the broker yet"));
+    expect(await registry.call("unknown_x", {})).toEqual(err("NOT_CONNECTED: not registered with the broker yet"));
     expect(await registry.call("list_peers", undefined)).toEqual(ok("No other sessions found (scope: all)."));
     expect(calls).toHaveLength(1);
     expect(calls[0].body.exclude_id).toBeUndefined();

@@ -1,5 +1,5 @@
 import { createSocket, type Socket } from "node:dgram";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
@@ -159,6 +159,39 @@ describe("connect() with a named broker that does not answer (7 章: library →
     expect(current()).toBe("http://127.0.0.1:42161");
     await m.close();
   });
+
+  it("set_broker again after a failed connect: the next connect takes the new value (形123 (8))", async () => {
+    const log: LogEntry[] = [];
+    const srv = await eventsServer(log);
+    cleanups.push(() => srv.close());
+    const { env, config } = await setupEnv(42173);
+    const { b, current } = brokerFor(srv.url, log, [42172, 42173]);
+    const m = new AgentMessenger({ env, config: { ...config, brokerCmd: "false" }, log: () => {}, brokerClient: b as never, streamTiming: { keepaliveTimeoutMs: 600_000 } });
+    await m.set_broker("127.0.0.1:42171");
+    await expect(m.connect()).rejects.toMatchObject({ code: BROKER_UNREACHABLE });
+    expect(m.state().state).toBe("idle");
+    await m.set_broker("127.0.0.1:42172");
+    await m.connect();
+    expect(current()).toBe("http://127.0.0.1:42172");
+    expect(m.state().state).toBe("connected");
+    await m.close();
+  });
+
+  it("set_broker('127.0.0.1:…') before connect with autoStartBroker: true: no local broker started (形123 (9))", async () => {
+    const log: LogEntry[] = [];
+    const { env, config } = await setupEnv(42182);
+    const { b, current } = brokerFor("http://127.0.0.1:1", log, [42182]);
+    const marker = join(dir, "started-9");
+    const logs: string[] = [];
+    const m = new AgentMessenger({ env, config: { ...config, brokerCmd: `touch ${marker}` }, autoStartBroker: true, log: (l) => logs.push(l), brokerClient: b as never });
+    await m.set_broker("127.0.0.1:42181");
+    await expect(m.connect()).rejects.toMatchObject({ code: BROKER_UNREACHABLE });
+    expect(current()).toBe("http://127.0.0.1:42181");
+    expect(logs.some((l) => l.includes("Starting local broker"))).toBe(false);
+    expect(existsSync(marker)).toBe(false);
+    expect(b.routes()).toEqual([]);
+    await m.close();
+  }, 10000);
 
   it("the second of options.brokers answers: connect goes there", async () => {
     const log: LogEntry[] = [];
