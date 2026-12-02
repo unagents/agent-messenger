@@ -11,7 +11,7 @@ export { createMessengerClient, BROKER_START_FAILED, BROKER_TOO_OLD, BROKER_UNRE
 export { AgentMessenger } from "./agent-messenger.js";
 export { loadProtocol } from "./load.js";
 export type { LoadedDefinition, LoadProtocolOptions } from "./load.js";
-export type { AgentMessengerOptions, SendMessageResult, UnwatchResult, WatchResult } from "./agent-messenger.js";
+export type { AgentMessengerOptions, ProtocolArg, SendMessageResult, UnwatchResult, WatchResult } from "./agent-messenger.js";
 export type { DefaultEventAction, MessageEventHandler, MessageEventName, MessengerEventName, StateEventHandler } from "./agent-messenger.js";
 export type { BrokerInfo } from "./broker-info.js";
 export type { LinkState, LinkStateEvent, MessengerClient, MessengerClientOptions, SendResult } from "./messenger.js";

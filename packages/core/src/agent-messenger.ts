@@ -52,8 +52,14 @@ export type SendMessageResult = SendResult & { watch?: WatchResult | { error: st
 export type AgentMessengerOptions = Omit<MessengerClientOptions, "startup" | "onState"> & {
   /** Same as `set_protocol` before connect (design 5.6): loaded and declared by connect (step 5). */
   /** `name`: the protocol of the repo's `.protocol/protocol.json` (index) to load; `ref`: the git ref to read (決25) */
-  protocols?: { repo: string; version?: string; name?: string; ref?: string }[];
+  /** `protocol`: the repo (owner/name, URL) or local path; `repo` is the same (an alias; design 形121 (1)) */
+  protocols?: ProtocolArg[];
 };
+
+/** The argument of `set_protocol` / an item of `options.protocols` (design 形121 (1)): `protocol` or its alias `repo`. */
+export type ProtocolArg =
+  | { protocol: string; repo?: string; version?: string; name?: string; ref?: string }
+  | { repo: string; protocol?: string; version?: string; name?: string; ref?: string };
 
 /** The startup notes `connect` uses (design 5.2, step 1 pin and step 5 protocols). */
 type StartupNotes = { checkFeatures: boolean; protocols: { repo: string; version?: string; name?: string; ref?: string }[]; pin: string | null; persist: boolean };
@@ -66,6 +72,24 @@ function valueOf(arg: unknown, key: string): string {
   const v = fieldOf(arg, key);
   if (typeof v !== "string") throw new TypeError(`${key} must be a string (got ${typeof v})`);
   return v;
+}
+
+/** `protocol` or its alias `repo` (design 形121 (1)); both given with different values is an error. */
+function protocolOf(arg: unknown): string {
+  if (typeof arg === "string") return arg;
+  const p = optionalOf(arg, "protocol");
+  const r = optionalOf(arg, "repo");
+  if (p !== undefined && r !== undefined && p !== r) throw new TypeError(`protocol and repo name the same thing (repo is an alias); got different values ("${p}", "${r}")`);
+  const v = p ?? r;
+  if (v === undefined) throw new TypeError("protocol must be a string (got undefined)");
+  return v;
+}
+
+/** An item of `options.protocols` as the startup note (`repo` holds the value; design 形121 (1)). */
+function noteOf(p: ProtocolArg): { repo: string; version?: string; name?: string; ref?: string } {
+  const note: { repo: string; version?: string; name?: string; ref?: string } = { ...p, repo: protocolOf(p) };
+  delete (note as { protocol?: string }).protocol;
+  return note;
 }
 
 function optionalOf(arg: unknown, key: string): string | undefined {
@@ -89,7 +113,7 @@ export class AgentMessenger {
 
   constructor(options: AgentMessengerOptions = {}) {
     const { protocols, ...rest } = options;
-    this.#startup = { checkFeatures: true, protocols: (protocols ?? []).map((p) => ({ ...p })), pin: null, persist: false };
+    this.#startup = { checkFeatures: true, protocols: (protocols ?? []).map(noteOf), pin: null, persist: false };
     this.#log = rest.log ?? ((msg: string) => console.error(`[agent-messenger] ${msg}`));
     this.#c = createMessengerClient({ ...rest, startup: this.#startup, onState: (e) => this.#emitState(e) });
   }
@@ -375,9 +399,9 @@ export class AgentMessenger {
 
   /** Before connect: noted (connect loads and declares it, step 5). After: loaded and declared, like the tool. */
   async set_protocol(
-    arg: string | { repo: string; version?: string; name?: string; ref?: string }
+    arg: string | ProtocolArg
   ): Promise<ProtocolInfo | { repo: string; version?: string; name?: string; ref?: string }> {
-    const repo = valueOf(arg, "repo");
+    const repo = protocolOf(arg);
     const version = typeof arg === "object" ? optionalOf(arg, "version") : undefined;
     const name = typeof arg === "object" ? optionalOf(arg, "name") : undefined;
     const ref = typeof arg === "object" ? optionalOf(arg, "ref") : undefined;

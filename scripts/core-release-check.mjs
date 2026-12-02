@@ -129,7 +129,7 @@ void m.attach(new Server({ name: "u", version: "0" }, { capabilities: {}, instru
 const USER_DECL_TS = `
 import { AgentMessenger, CHANNEL_UNCONFIRMED, createMessengerClient, loadProtocol } from "@unagents/messenger-core";
 import type { MessengerClientOptions } from "@unagents/messenger-core";
-export const messenger = new AgentMessenger({ name: "decl", autoStartBroker: false });
+export const messenger = new AgentMessenger({ name: "decl", autoStartBroker: false, protocols: [{ protocol: "./defs" }] });
 export const client = createMessengerClient({});
 export const watch = () => client.watchPeer("x");
 export const unwatch = () => client.unwatchPeer("x");
@@ -138,7 +138,8 @@ export const unwatchPeer = () => messenger.unwatch_peer({ to: "x" });
 export const tools = messenger.tools;
 export const state = () => messenger.state();
 export const loaded = () => messenger.protocols();
-export const load = () => loadProtocol({ path: "." });
+export const load = () => loadProtocol({ protocol: "." });
+export const setProtocol = () => messenger.set_protocol({ protocol: "./defs" });
 // form 119 (3): Notifier and ToolRegistry (referenced by the public d.ts) are reachable from "."
 export const registry = messenger.registry;
 export const clientRegistry = () => client.registry;
@@ -213,7 +214,7 @@ if (mode === "multi") {
 }
 if (mode === "load") {
   // 決25 の段 (3): read a definition through .protocol/protocol.json without a broker (a local dir of the project)
-  const d = await loadProtocol({ path: name });
+  const d = await loadProtocol({ protocol: "./" + name });
   console.log("LOADED " + JSON.stringify([d.name, d.version, d.ref, d.json.description, d.markdown]));
   process.exit(0);
 }

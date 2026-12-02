@@ -19,8 +19,13 @@ export interface LoadedDefinition {
   markdown: string;
 }
 
-/** Arguments of `loadProtocol`: `repo` (GitHub / Gitea / local path, like `set_protocol`) or `path` (a local dir). */
+/**
+ * Arguments of `loadProtocol`: `protocol` (GitHub / Gitea / local path, like `set_protocol`; design 形121 (1)). `repo`
+ * is an alias of `protocol`; `path` (a local dir) is kept too.
+ */
 export interface LoadProtocolOptions {
+  protocol?: string;
+  /** Alias of `protocol`. */
   repo?: string;
   path?: string;
   /** The protocol listed in `.protocol/protocol.json` (may be omitted when it lists one). */
@@ -45,13 +50,18 @@ export function toLoadedDefinition(name: string, version: string, d: ProtocolDef
  */
 export async function loadProtocol(options: LoadProtocolOptions): Promise<LoadedDefinition> {
   const o = options ?? ({} as LoadProtocolOptions);
-  const hasRepo = typeof o.repo === "string" && o.repo.trim() !== "";
-  const hasPath = typeof o.path === "string" && o.path.trim() !== "";
-  const label = hasRepo ? String(o.repo) : hasPath ? String(o.path) : "(none)";
+  const given = (v: unknown) => typeof v === "string" && v.trim() !== "";
+  const hasProtocol = given(o.protocol);
+  const hasAlias = given(o.repo);
+  const hasRepo = hasProtocol || hasAlias;
+  const hasPath = given(o.path);
+  const repo = hasProtocol ? String(o.protocol) : hasAlias ? String(o.repo) : "";
+  const label = hasRepo ? repo : hasPath ? String(o.path) : "(none)";
   try {
-    if (hasRepo === hasPath) throw new Error("give one of repo or path");
+    if (hasProtocol && hasAlias && o.protocol !== o.repo) throw new Error(`protocol and repo name the same thing (repo is an alias); got different values ("${o.protocol}", "${o.repo}")`);
+    if (hasRepo === hasPath) throw new Error("give one of protocol (or its alias repo) or path");
     const cwd = o.cwd ?? process.cwd();
-    let arg = hasRepo ? String(o.repo) : String(o.path);
+    let arg = hasRepo ? repo : String(o.path);
     // a `path` is always a local dir (a relative one against cwd), never a remote repo
     if (hasPath && !arg.startsWith("/") && !arg.startsWith("file://")) arg = `./${arg}`;
     const loaded = await loadFromRepo(arg, o.version, cwd, o.fetcher ?? defaultFetcher, o.name, o.ref);
