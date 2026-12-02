@@ -1,0 +1,26 @@
+# @unagents/messenger-nuxt の公開前の確かめ
+
+`scripts/nuxt-release-check.mjs` は、nuxt module を取り込む側が npm から入れるのと同じ形（tarball を空の Nuxt 4 app に入れる）で確かめる（設計 core-module 形121・形122 (7)、決定 UC3・UC4）。
+
+## 流し方
+
+```sh
+npm ci
+npm run build
+node scripts/nuxt-release-check.mjs
+```
+
+- 結果は `PASS` / `FAIL` の行と、最後の `NUXT RELEASE CHECK OK|FAILED: N passed, M failed`。FAIL が 1 つでもあれば exit 1。
+- 一時物は `.nuxt-release-check/`（HOME・TMPDIR・tarball・app・bun・broker）に置き、終わりに消す。残すなら `NUXT_CHECK_KEEP=1`。
+- 環境変数: `NUXT_CHECK_PORT`（broker、既定 29931。PORT+1 = Nuxt server、PORT+5 = 届かない broker）、`NUXT_CHECK_BUN`（bun の path。無ければ npm で作業 dir に入れる）、`npm_config_cache`。79xx には触らず、発見は off。
+
+## 段
+
+1. `npm pack` packages/core と packages/nuxt（0.14.0）。
+2. 空の Nuxt 4 app に 2 つの tarball を入れる。npm で入らなければ訳を INFO に出し、bun install で入れる。
+   - npm 10.9.7 では nuxt@4.5.2 そのものの install が arborist の `Cannot read properties of null (reading 'edgesOut')` で落ちる（tarball の有無に関わらない）。その時は bun install。
+   - bun は nuxt module の依存 `@unagents/messenger-core@0.14.0` を registry に取りに行き 404 になるので、`overrides` で core の tarball を指す。core 0.14.0 を npm に公開した後は取り込む側に overrides は要らない。
+3. app は利用者の形: nuxt.config の `messenger: { name, brokers: [<broker>], protocols: [{ protocol: './protocol' }] }`、server plugin の `useMessenger().on('message', (e, next) => …)`、route の `await useMessenger().send_message({ to, message })`。
+4. `nuxi typecheck`（strict）が通る事。わざと誤った 3 行（useMessenger の引数、nuxt.config の `messenger.brokers`、on の handler）で、それぞれの file に error TS が出る事。
+5. `nuxi build`（preset node-server）の出力を node と bun で起こし、npm の broker 0.13.1 に対して: core の tarball の AgentMessenger が route から送った物を受ける、server の m.on が peer から送った物を受ける、`list_peers({ protocol })` に server が出る、SIGTERM の後 broker から server が消える。
+6. `NUXT_MESSENGER_BROKERS` で届かない URL だけを指すと、server が exit 1 で止まり log に `BROKER_UNREACHABLE`（node・bun）。
