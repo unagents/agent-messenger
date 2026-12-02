@@ -6,6 +6,10 @@ import { PEER_DOWN_MODE, type Message, type PeerDownNotice } from "@unagents/mes
 import { startBroker, type BrokerHandle } from "../src/index.js";
 import { BrokerHandlers } from "../src/handlers.js";
 import { BrokerState } from "../src/state.js";
+const idOf = (r: { id: string } | { ok: false; code: string }): string => {
+  if ("ok" in r) throw new Error(`register failed: ${r.code}`);
+  return r.id;
+};
 
 const TOKEN = "watch-token";
 
@@ -28,7 +32,7 @@ function bare() {
   const state = new BrokerState(join(tmp(), "broker.json"));
   state.scheduleSave = () => {};
   const handlers = new BrokerHandlers(state, { id: "broker-x" });
-  const join_ = (name: string, pid: number) => handlers.register({ pid, hostname: "host-" + name, cwd: "/w", name }).id;
+  const join_ = (name: string, pid: number) => idOf(handlers.register({ pid, hostname: "host-" + name, cwd: "/w", name }));
   const stale = (peerId: string) => {
     state.peers.get(peerId)!.last_seen = new Date(Date.now() - 120_000).toISOString();
   };
@@ -201,8 +205,8 @@ describe("wait ledger (/watch, /unwatch)", () => {
     const s1 = new BrokerState(file);
     s1.scheduleSave = () => {};
     const h1 = new BrokerHandlers(s1, {});
-    const a = h1.register({ pid: 1, hostname: "h", cwd: "/", name: "alpha" }).id;
-    const b = h1.register({ pid: 2, hostname: "h", cwd: "/", name: "beta" }).id;
+    const a = idOf(h1.register({ pid: 1, hostname: "h", cwd: "/", name: "alpha" }));
+    const b = idOf(h1.register({ pid: 2, hostname: "h", cwd: "/", name: "beta" }));
     h1.watch({ id: a, target: b });
     s1.watches.push({ watcher_id: "gone0001", target_id: b }, { watcher_id: a, target_id: "gone0002" });
     s1.saveNow();
@@ -216,8 +220,8 @@ describe("wait ledger (/watch, /unwatch)", () => {
     const s1 = new BrokerState(file);
     s1.scheduleSave = () => {};
     const h1 = new BrokerHandlers(s1, {});
-    const a = h1.register({ pid: 1, hostname: "h", cwd: "/", name: "alpha" }).id;
-    const b = h1.register({ pid: 2, hostname: "h", cwd: "/", name: "beta" }).id;
+    const a = idOf(h1.register({ pid: 1, hostname: "h", cwd: "/", name: "alpha" }));
+    const b = idOf(h1.register({ pid: 2, hostname: "h", cwd: "/", name: "beta" }));
     h1.watch({ id: a, target: b });
     s1.saveNow();
     const s2 = new BrokerState(file);
