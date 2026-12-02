@@ -54,7 +54,7 @@ export default defineNuxtConfig({
 - 指名した broker が全て届かない時は、発見と手元（`127.0.0.1`）へ進まず、library（`AgentMessenger`・`createMessengerClient`）の `connect()` が `BROKER_UNREACHABLE` で reject する（形122 (2)）。発見の宛先に生きた broker が在っても繋がない。起動の後の再解決でも、`options.brokers`・`AGENT_MESSENGER_HOST` の broker が落ちている間は発見へ移らず、試し直して戻った broker に繋ぎ直す。connect の前の `set_broker` で指した broker も、落ちて猶予が過ぎても指定を外さず、同じ broker に試し直す（形123 (3)。connect の後の `set_broker(url)` の pin は前のとおり猶予の後に外れて解決し直す。引数なしの `set_broker()` は指定を外して解決し直す）。`options.brokers` が複数なら、その時に届く最初の物に繋ぐ。手元の broker を起こす条件（stdio の本体だけ）は変わらない
 - connect に失敗して idle に戻った後に connect の前の `set_broker` を呼び直すと、次の connect はその新しい値で指す（connect の度に、connect の前に指した値から指定を入れ直す。形123 (8)）
 - connect の前の `set_broker` で `127.0.0.1` を指した時も、`autoStartBroker: true` でも手元の broker を起こさず `BROKER_UNREACHABLE`（猶予の後の試し直しでも起こさない。`options.brokers` で `127.0.0.1` を指した時と同じ。形123 (9)）
-- `AGENT_MESSENGER_HOST=127.0.0.1` が届かない時も、library と nuxt は `autoStartBroker: true` でも手元の broker を起こさず `BROKER_UNREACHABLE`（形123 (5)。前は起こしていた）。stdio の本体は今のまま起こす（内部の option `startEnvLocalBroker`。UC5）
+- `AGENT_MESSENGER_HOST=127.0.0.1` が届かない時も、library と nuxt は `autoStartBroker: true` でも手元の broker を起こさず `BROKER_UNREACHABLE`（形123 (5)。前は起こしていた）。stdio の本体は今のまま起こす（UC5）
 - `set_broker("host:port")` の様に scheme の無い値は、connect の前も後も `http://host:port`（port が無ければ 7901）に正規化する（形123 (6)）。正しくない値は `INVALID_BROKER_URL`
 - 同じ host に古い broker（例: bantou の server 0.9.x が中で立てる 0.10.0）が在り発見で当たり得る時も、新しい broker が答えればそちらへ繋ぐ。確実に決めたい時は指名の手を使う
 
@@ -69,7 +69,7 @@ export default defineNuxtConfig({
 - `channel` の既定は `true`。MCP の client が channel を確認する（`confirm_channel` を呼ぶ）までは、`confirm_channel` の他の道具は `CHANNEL_UNCONFIRMED: …` の error の結果を返す（定数 `CHANNEL_UNCONFIRMED` は `.` から出る）。
   - channel を持たない MCP の client には `attach(server, { channel: false })` を使う（確認の往復も `CHANNEL_UNCONFIRMED` も無い）。
   - 確認は時間では切れない。確認の前に `confirm_channel` の他の道具が 3 回（`UNCONFIRMED_CALL_LIMIT`）呼ばれると、`onGiveUp(reason)` が呼ばれる（`reason` は `UNCONFIRMED_EXIT_REASON`）。
-  - `onGiveUp` の既定は messenger の `close()`（core は process を終えない）。この時の `state` の出来事（`closed`）の `error` は code `CHANNEL_UNCONFIRMED` を持つので、`on(state)` で閉じた訳が分かる。その後の道具の呼び出しは `CLOSED`。終わらせ方を変える時は `onGiveUp` を渡す。
+  - `onGiveUp` の既定は messenger の `close()`（core は process を終えない）。この時の `state` の出来事（`closed`）の `error` は code `CHANNEL_UNCONFIRMED` を持つので、`on('state')` で閉じた訳が分かる。その後の道具の呼び出しは `CLOSED`。終わらせ方を変える時は `onGiveUp` を渡す。
 - 確認の始め方（`confirm`。形120 (2)）:
   - `"initialized"`（既定。stdio の今の流れ）: `initialized` の直後に確認の出来事（kind=confirm）を送る。
   - `"manual"`: attach は自分で送らない。呼び手が `messenger.startChannelConfirm()` で始める。道具の呼び出しの流れで確認の出来事が 1 度も出ていない間の、確認の前の道具の呼び出しは、上の 3 回に数えない（`startChannelConfirm()` で送った物は数え始めに入れない。SDK は GET の SSE が無い時に知らせを捨てても正常に返るので、届いたかが分からない）。MCP の server が `extra.sendNotification` を渡さない時は、確認は送り直すが数え始めないので、give up しない。
@@ -83,5 +83,6 @@ export default defineNuxtConfig({
   - SDK の `enableJsonResponse: true` では、request に紐づく知らせは答えに載らない（SDK が書かない）ので、送り直しの確認も届かない。SDK は正常に返るので attach は届いた物と見て数え、3 回で `onGiveUp`（既定は `close()`）になる。この形では使えない（SSE の答えを使う）。
 - 0.14.0 の道具の組（ToolSet）は固定なので、`notifications/tools/list_changed` は出さない（形120 (4)。capability の `tools.listChanged` は今のまま `true`）。
 - `attach` は 1 つの `AgentMessenger` に 1 回だけ。2 回目は `ALREADY_ATTACHED`。`close()` の後は、attach していない messenger でも `ALREADY_ATTACHED`（server に何も付けない。形114 (3)）。`close()` で `attach` の listener は外れる。
+- `watch_peer`（と `send_message` の `await_reply: true`）の watch は、見張る相手から自分宛てに push か pull が届くと broker が外す（返事が来た印。broker の `clearWatchOnReply`。ping では外れない。知らせは出ない）。返事の後も見張るなら `watch_peer` し直す。
 - 取り消された道具の呼び出し（MCP の `notifications/cancelled`）の結果は、`CALL_CANCELLED: …` の error の結果。
 - channel の部品（`createChannelGate`・知らせを組む関数・`confirm_channel` の定義・文の定数）は `@unagents/messenger-core/channel` から出る。

@@ -79,6 +79,7 @@ export interface MessengerClientOptions {
    * Stdio host only (with autoStartBroker): a local broker named by `AGENT_MESSENGER_HOST` that does not answer is
    * started as before (design UC5). Without it the named broker is never started: BROKER_UNREACHABLE (形123 (5)).
    * Library users do not pass this.
+   * @internal
    */
   startEnvLocalBroker?: boolean;
   /** Stdio host only. Library users do not pass this. */

@@ -4,7 +4,7 @@ Nuxt 4 module for agent-messenger. **One Nuxt server = one peer**: the Nitro ser
 `@unagents/messenger-core` from `messenger` in `nuxt.config`, connects it once, and gives it to your server code as
 `useMessenger()`. Optionally it puts the thirteen messenger tools on `/mcp` through `@nuxtjs/mcp-toolkit`.
 
-npm note: with npm 10 a bug of npm (https://github.com/npm/cli/issues/8261) can stop the install of Nuxt with
+npm note: with npm before 11.6.0 a bug of npm (https://github.com/npm/cli/issues/8261) can stop the install of Nuxt with
 `Cannot read properties of null (reading 'edgesOut')` (measured: nuxt@4.5.2 does not install with npm 10.9.4 to 10.9.11
 and 11.0 to 11.5.2, and installs with npm 11.6.0 or later). Install with npm 11.6 or later (`npx npm@11 install` works
 too). bun installs it as well.
@@ -17,7 +17,9 @@ export default defineNuxtConfig({
   modules: ['@unagents/messenger-nuxt'],
   messenger: {
     name: 'my-server',
-    protocols: [{ protocol: 'repo/bantou', version: '3.0.0' }],
+    // a repo (owner/name or a URL, e.g. { protocol: 'owner/repo', version: '1.0.0' }) or a local path
+    // (relative to the server's working directory)
+    protocols: [{ protocol: './protocols/bantou' }],
   },
 })
 ```

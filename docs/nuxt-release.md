@@ -2,7 +2,7 @@
 
 `scripts/nuxt-release-check.mjs` は、nuxt module を取り込む側が npm から入れるのと同じ形（tarball を空の Nuxt 4 app に入れる）で確かめる（設計 core-module 形121・形122 (7)、決定 UC3・UC4）。
 
-npm の注記: npm 10 系では npm の不具合（https://github.com/npm/cli/issues/8261）で `Cannot read properties of null (reading 'edgesOut')` になり Nuxt が入らない事がある（203 の実測: npm 10.9.4〜10.9.11・11.0〜11.5.2 で nuxt@4.5.2 が入らず、npm 11.6.0 以上で入る）。npm 11.6 以上で入れる（`npx npm@11 install` でも可）。bun でも入る。
+npm の注記: npm 11.6.0 より前では npm の不具合（https://github.com/npm/cli/issues/8261）で `Cannot read properties of null (reading 'edgesOut')` になり Nuxt が入らない事がある（203 の実測: npm 10.9.4〜10.9.11・11.0〜11.5.2 で nuxt@4.5.2 が入らず、npm 11.6.0 以上で入る）。npm 11.6 以上で入れる（`npx npm@11 install` でも可）。bun でも入る。
 
 ## 流し方
 
@@ -21,6 +21,7 @@ node scripts/nuxt-release-check.mjs
 1. `npm pack` packages/core と packages/nuxt（0.14.0）。
 2. 空の Nuxt 4 app に 2 つの tarball を入れる。npm で入らなければ訳を INFO に出し、bun install で入れる。
    - npm 10.9.7 では nuxt@4.5.2 そのものの install が arborist の `Cannot read properties of null (reading 'edgesOut')` で落ちる（tarball の有無に関わらない）。その時は bun install。
+   - npm 11.6 以上なら npm でも入る。手元の npm が古い時は `npx npm@11 install` で入れる（11.6.0 より前の npm の不具合。上の注記）。
    - nuxt の tarball の dist の bare import が全て dependencies / peerDependencies に宣言されている事も確かめる（作業 dir が monorepo の中にあり、親の node_modules が宣言漏れを隠すため）。nitropack・@nuxt/schema は host の nuxt が持つ物として INFO に出す。
    - bun は nuxt module の依存 `@unagents/messenger-core@0.14.0` を registry に取りに行き 404 になるので、`overrides` で core の tarball を指す。core 0.14.0 を npm に公開した後は取り込む側に overrides は要らない。
 3. app は利用者の形: nuxt.config の `messenger: { name, brokers: [<broker>], protocols: [{ protocol: './protocol' }] }`、server plugin の `useMessenger().on('message', (e, next) => …)`、route の `await useMessenger().send_message({ to, message })`。
