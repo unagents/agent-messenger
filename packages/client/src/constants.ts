@@ -106,7 +106,7 @@ export const EVENT_LINE_MAX_BYTES = 64 * 1024;
  * Push body limit (0.13.1). Copies of `PUSH_BODY_MAX_CHARS` / `PUSH_BODY_TOO_LONG` / `pushBodyError` in
  * `@unagents/messenger-protocol` for the same reason as above; `test/push-body-limit.test.ts` pins them.
  */
-export const PUSH_BODY_MAX_CHARS = 500;
+export const PUSH_BODY_MAX_CHARS = 50;
 export const PUSH_BODY_TOO_LONG = "PUSH_BODY_TOO_LONG";
 
 /** Error text when a push body is over the limit (counted in Unicode code points), else `undefined`. */

@@ -144,7 +144,7 @@ export type PeerDownReason = (typeof PEER_DOWN_REASONS)[number];
 // --- Push body limit (0.13.1) ---
 
 /** Max length of a `mode: "push"` message text, in Unicode code points (`[...text].length`). Pull has no limit. */
-export const PUSH_BODY_MAX_CHARS = 500;
+export const PUSH_BODY_MAX_CHARS = 50;
 
 /** Error `code` when a push text is longer than `PUSH_BODY_MAX_CHARS`. */
 export const PUSH_BODY_TOO_LONG = "PUSH_BODY_TOO_LONG" as const;

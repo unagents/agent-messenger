@@ -35,26 +35,26 @@ afterEach(async () => {
 });
 
 describe("push body limit (0.13.1)", () => {
-  test("limit is 500 code points", () => {
-    expect(PUSH_BODY_MAX_CHARS).toBe(500);
+  test("limit is 50 code points", () => {
+    expect(PUSH_BODY_MAX_CHARS).toBe(50);
     expect(PUSH_BODY_TOO_LONG).toBe("PUSH_BODY_TOO_LONG");
   });
 
-  test("a 500-character push is delivered", async () => {
+  test("a 50-character push is delivered", async () => {
     const { post, poll } = await boot();
-    const r = await post("/send-message", { from_id: "cli", to: "alpha", text: "a".repeat(500), mode: "push" });
+    const r = await post("/send-message", { from_id: "cli", to: "alpha", text: "a".repeat(50), mode: "push" });
     expect(r.json.ok).toBe(true);
     const got = await poll();
-    expect(got.map((m) => [m.mode, m.text.length])).toEqual([["push", 500]]);
+    expect(got.map((m) => [m.mode, m.text.length])).toEqual([["push", 50]]);
   });
 
-  test("a 501-character push is refused and nothing is stored", async () => {
+  test("a 51-character push is refused and nothing is stored", async () => {
     const { b, post, poll, stateFile } = await boot();
-    const r = await post("/send-message", { from_id: "cli", to: "alpha", text: "a".repeat(501), mode: "push" });
+    const r = await post("/send-message", { from_id: "cli", to: "alpha", text: "a".repeat(51), mode: "push" });
     expect(r.status).toBe(200);
-    expect(r.json).toEqual({ ok: false, code: "PUSH_BODY_TOO_LONG", error: pushBodyError("push", "a".repeat(501)) });
-    expect(r.json.error).toContain("501");
-    expect(r.json.error).toContain("500");
+    expect(r.json).toEqual({ ok: false, code: "PUSH_BODY_TOO_LONG", error: pushBodyError("push", "a".repeat(51)) });
+    expect(r.json.error).toContain("51");
+    expect(r.json.error).toContain("50");
     expect(r.json.error).toContain('"pull"');
     expect(await poll()).toEqual([]);
     expect((await post("/get-buffered-messages", { id: (await post("/list-peers", { scope: "all" })).json[0].id })).json.messages).toEqual([]);
@@ -73,22 +73,22 @@ describe("push body limit (0.13.1)", () => {
     expect((await poll()).map((m) => [m.mode, m.text.length])).toEqual([["pull", 10000], ["pull", 10000]]);
   });
 
-  test("500 Japanese characters are delivered, 501 refused", async () => {
+  test("50 Japanese characters are delivered, 51 refused", async () => {
     const { post, poll } = await boot();
-    expect((await post("/send-message", { from_id: "cli", to: "alpha", text: "あ".repeat(500), mode: "push" })).json.ok).toBe(true);
-    const r = await post("/send-message", { from_id: "cli", to: "alpha", text: "あ".repeat(501), mode: "push" });
+    expect((await post("/send-message", { from_id: "cli", to: "alpha", text: "あ".repeat(50), mode: "push" })).json.ok).toBe(true);
+    const r = await post("/send-message", { from_id: "cli", to: "alpha", text: "あ".repeat(51), mode: "push" });
     expect(r.json.code).toBe("PUSH_BODY_TOO_LONG");
-    expect((await poll()).map((m) => m.text)).toEqual(["あ".repeat(500)]);
+    expect((await poll()).map((m) => m.text)).toEqual(["あ".repeat(50)]);
   });
 
   test("a surrogate-pair emoji counts as 1 character", async () => {
     const { post, poll } = await boot();
-    const emoji = "😀".repeat(500);
-    expect(emoji.length).toBe(1000);
+    const emoji = "😀".repeat(50);
+    expect(emoji.length).toBe(100);
     expect((await post("/send-message", { from_id: "cli", to: "alpha", text: emoji, mode: "push" })).json.ok).toBe(true);
     const r = await post("/send-message", { from_id: "cli", to: "alpha", text: emoji + "😀", mode: "push" });
     expect(r.json.code).toBe("PUSH_BODY_TOO_LONG");
-    expect(r.json.error).toContain("501 characters");
+    expect(r.json.error).toContain("51 characters");
     expect((await poll()).map((m) => m.text)).toEqual([emoji]);
   });
 });

@@ -144,7 +144,7 @@ export const TOOL_DEFS: readonly ToolDef[] = [
           type: "string",
           enum: ["pull", "push"],
           description:
-            '"pull" (default) = the receiver sees only an unread notice (sender shown) and reads the text with check_messages. "push" = the text is shown in the receiver\'s conversation directly. push is limited to 500 characters (longer is refused, nothing is sent); send long text with "pull".',
+            '"pull" (default) = the receiver sees only an unread notice (sender shown) and reads the text with check_messages. "push" = the text is shown in the receiver\'s conversation directly. push is limited to 50 characters (longer is refused, nothing is sent); send long text with "pull".',
         },
         meta: {
           type: "object",

@@ -66,7 +66,10 @@ CHANNEL_UNCONFIRMED: channel の確認が済んでいない。確認の出来事
 | `ping` | `subject`（無ければ `ping`） | `from_name`, `from_id` | 対応・返信は不要 |
 | `peer_down` | `<name> が落ちた（待っていた返答は来ない）` | `peer_name`, `peer_id`, `reason`（`timeout` / `unregistered`） | 返答は来ない前提で次を判断する |
 
-`delivery: "push"` の本文は 500 文字まで（0.13.1。Unicode の code point で数える。絵文字の surrogate pair も 1 文字）。501 文字以上の push は broker が `{ok:false, code:"PUSH_BODY_TOO_LONG"}` で断り、何も保存せず、何も届けない（pull に落とさず、切り詰めもしない）。0.13.1 の client は broker に送る前に同じ code と文で断る。長い本文は `delivery: "pull"` で送る（pull に上限は無い）。
+`delivery: "push"` の本文は 50 文字まで（0.13.1。Unicode の code point で数える。絵文字の surrogate pair も 1 文字）。51 文字以上の push は broker が `{ok:false, code:"PUSH_BODY_TOO_LONG"}` で断り、何も保存せず、何も届けない（pull に落とさず、切り詰めもしない）。0.13.1 の client は broker に送る前に同じ code と文で断る。長い本文は `delivery: "pull"` で送る（pull に上限は無い）。
+
+- 数えるのは broker に送る本文。相手と protocol の版が合わない時に client が頭へ足す警告行（`planOutgoing`）も数に入る。
+- broker 間の受け口（mesh の `/mesh/sync` と fallback の `/relay-messages`）では断らない（既知の制限）。
 
 例:
 

@@ -12,11 +12,29 @@ import { connect as netConnect, createServer } from "node:net";
 import type { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { InboundMessage } from "../src/inbox.js";
 import { createMessengerClient } from "../src/messenger.js";
 import type { MessengerClient } from "../src/messenger.js";
 import { baseEnv, sleep, startBrokerPort, listenFree } from "./helpers.js";
+
+/** Paths the library POSTs to the broker (the broker client is wrapped as is, only to record them). */
+const posted = vi.hoisted(() => [] as string[]);
+vi.mock("../src/broker.js", async (importOriginal) => {
+  const orig = await importOriginal<typeof import("../src/broker.js")>();
+  return {
+    ...orig,
+    createBrokerClient: (token: string) => {
+      const c = orig.createBrokerClient(token);
+      const post = c.post.bind(c);
+      c.post = ((path: string, ...rest: unknown[]) => {
+        posted.push(path);
+        return (post as (...a: unknown[]) => unknown)(path, ...rest);
+      }) as typeof c.post;
+      return c;
+    },
+  };
+});
 
 const TOKEN = "lib-test-token";
 /** A port nothing listens on (for the unreachable-broker case): the OS picks it, then it is released. */
@@ -185,15 +203,19 @@ describe("createMessengerClient", () => {
     await expect(a.send("nobody-here", "x")).rejects.toThrow(/^Failed to send:/);
   });
 
-  it("send(): a push over 500 characters is refused with PUSH_BODY_TOO_LONG and nothing is queued (0.13.1)", async () => {
-    const err = await a.send("fake-b", "a".repeat(501), "push").catch((e: Error & { code?: string }) => e);
+  it("send(): a push over 50 characters is refused with PUSH_BODY_TOO_LONG and nothing is queued (0.13.1)", async () => {
+    const sendsBefore = posted.filter((p) => p === "/send-message").length;
+    const err = await a.send("fake-b", "a".repeat(51), "push").catch((e: Error & { code?: string }) => e);
     expect(err).toBeInstanceOf(Error);
+    // refused by the library before sending: nothing was posted to the broker
+    expect(posted.filter((p) => p === "/send-message").length).toBe(sendsBefore);
+    expect(sendsBefore).toBeGreaterThan(0);
     expect((err as Error & { code?: string }).code).toBe("PUSH_BODY_TOO_LONG");
-    expect((err as Error).message).toMatch(/^Failed to send: PUSH_BODY_TOO_LONG: push body is 501 characters/);
+    expect((err as Error).message).toMatch(/^Failed to send: PUSH_BODY_TOO_LONG: push body is 51 characters/);
     expect((await raw<{ messages: unknown[] }>("/poll-messages", { id: fakeB })).messages).toEqual([]);
-    await a.send("fake-b", "あ".repeat(500), "push");
+    await a.send("fake-b", "あ".repeat(50), "push");
     const ok = await raw<{ messages: { text: string; mode: string }[] }>("/poll-messages", { id: fakeB });
-    expect(ok.messages.map((m) => [m.mode, m.text])).toEqual([["push", "あ".repeat(500)]]);
+    expect(ok.messages.map((m) => [m.mode, m.text])).toEqual([["push", "あ".repeat(50)]]);
   });
 
   it("send() / ping(): a body that is not a non-empty string is refused and nothing is queued (issue #2)", async () => {

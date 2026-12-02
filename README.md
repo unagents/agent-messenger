@@ -36,7 +36,7 @@ claude --dangerously-load-development-channels plugin:messenger@agent-messenger
 #    set_name("my-session")  → list_peers()  → send_message(to: "other-session", message: "...")
 ```
 
-`send_message` の `delivery: "push"`（本文を相手の会話に直接入れる）は 500 文字まで。超えると `PUSH_BODY_TOO_LONG` で断られ、何も届かない。長い本文は `delivery: "pull"`（既定。上限なし）で送る（[channel.md](docs/channel.md) 4 節）。
+`send_message` の `delivery: "push"`（本文を相手の会話に直接入れる）は 50 文字まで。超えると `PUSH_BODY_TOO_LONG` で断られ、何も届かない。長い本文は `delivery: "pull"`（既定。上限なし）で送る（[channel.md](docs/channel.md) 4 節）。
 
 messenger の道具（`confirm_channel` を含む）は permission の allow に入れておく。指定なしで起動すると messenger は使えない（道具が error を返し、3 回目で終了 code 3 で終了する）。`claude -p`・Agent SDK では使えない。0.12 系からの移行は broker を先に上げる（[channel.md](docs/channel.md) 9 節）。
 
