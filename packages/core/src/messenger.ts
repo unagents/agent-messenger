@@ -261,6 +261,8 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
   }
   /** bumped by each broker resolution; an older one (a stopped connect) does not set the URL (design 形98 (2)) */
   let resolveGen = 0;
+  /** the signal of the connect in progress (null when none): a re-resolve during the start stops with it (形100 (3)) */
+  let startSig: AbortSignal | null = null;
 
   // --- Link health + re-resolve ---
   //
@@ -339,6 +341,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
   }
 
   async function doReresolve(reason: string) {
+    const sig = startSig;
     resolving = true;
     lastResolveAttempt = Date.now();
     try {
@@ -346,11 +349,15 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       const prevId = peer.id;
       log(`Re-resolving broker (${reason})`);
       const g = ++resolveGen;
-      const r = await resolveBroker(cfg, broker, log, options.brokers, pin, () => g === resolveGen);
+      // an older resolution (a newer one or set_broker() began) or a stopped start: leave at once, no register (形100)
+      const stale = () => g !== resolveGen || (sig !== null && sig.aborted);
+      const r = await resolveBroker(cfg, broker, log, options.brokers, pin, () => !stale());
+      if (stale()) return;
       current = r;
-      await ensureBroker(cfg, env, broker, r, log, autoStart);
+      await ensureBroker(cfg, env, broker, r, log, autoStart, sig ?? undefined);
       if (closed) return; // close() won the race: never re-register after it
-      await registerPeer(broker, peer, log, wireDecls(protocols), undefined, closeAbort.signal);
+      if (stale()) return;
+      await registerPeer(broker, peer, log, wireDecls(protocols), undefined, sig ?? closeAbort.signal);
       regGen = regGen + 1;
       if (closed) return; // closed during the NAME_PENDING wait: no definitions resent (close() unregisters)
       // a re-registered peer starts without bodies at the broker: send every definition again (design 5.5)
@@ -360,6 +367,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       // a new broker, a new id (the stream still holds the old one) or a stream closed by bye(replaced): reconnect
       if (prev !== broker.getUrl() || prevId !== peer.id || streamReplaced) streamRestartPending = true;
     } catch (e) {
+      if (sig !== null && sig.aborted && e instanceof CodedError && e.code === ABORTED) return; // 形100 (3)
       if (e instanceof CodedError && e.code === NAME_TAKEN && !closed) {
         // the name is someone else's now: stop here, no retry (agent-messenger does not act on its own)
         failWith(e);
@@ -565,6 +573,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     // the caller's signal (and close()) stop every step of the start at once with ABORTED (design 形94); the
     // listeners go when connect is over
     const cs = connectSignal(signal);
+    startSig = cs.signal;
     setLink("starting");
     try {
       await startSteps(cs.signal);
@@ -578,6 +587,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       throw e;
     } finally {
       cs.dispose();
+      if (startSig === cs.signal) startSig = null;
     }
   }
 
@@ -779,7 +789,9 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     let resolvedAuto: ResolvedBroker | null = null;
     if (urlArg === undefined) {
       // no URL: drop the pin and resolve again (env, saved, discovery, local)
-      const r = await resolveBroker(cfg, broker, log, options.brokers, null);
+      // a new generation: a re-resolve still running does not set its URL over this one (形100 (2))
+      const g = ++resolveGen;
+      const r = await resolveBroker(cfg, broker, log, options.brokers, null, () => g === resolveGen);
       broker.setUrl(prev);
       target = r.url;
       resolvedAuto = r;
