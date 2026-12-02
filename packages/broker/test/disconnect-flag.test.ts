@@ -7,6 +7,10 @@ import { HEARTBEAT_TIMEOUT_MS, PEER_DOWN_MODE, type PeerDownNotice } from "@unag
 import { BrokerHandlers } from "../src/handlers.js";
 import { BrokerState } from "../src/state.js";
 import { EventHub } from "../src/events.js";
+const idOf = (r: { id: string } | { ok: false; code: string }): string => {
+  if ("ok" in r) throw new Error(`register failed: ${r.code}`);
+  return r.id;
+};
 
 const dirs: string[] = [];
 const servers: Server[] = [];
@@ -45,7 +49,7 @@ async function setup() {
   servers.push(server);
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   const port = (server.address() as { port: number }).port;
-  const join_ = (name: string, pid: number) => handlers.register({ pid, hostname: "h", cwd: "/w", name }).id;
+  const join_ = (name: string, pid: number) => idOf(handlers.register({ pid, hostname: "h", cwd: "/w", name }));
   /** Open /events for `id`; resolves once the first bytes (hello) arrived. */
   const open = (id: string) =>
     new Promise<{ req: ClientRequest; res: IncomingMessage; closed: Promise<void> }>((resolve, reject) => {

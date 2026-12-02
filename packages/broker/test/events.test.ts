@@ -5,6 +5,10 @@ import { join } from "node:path";
 import { request, type IncomingMessage } from "node:http";
 import { createEventDecoder, EVENTS_CONTENT_TYPE, PEER_DOWN_MODE, type PeerDownNotice, type StreamEvent } from "@unagents/messenger-protocol";
 import { startBroker, VERSION, type BrokerHandle } from "../src/index.js";
+const idOf = (r: { id: string } | { ok: false; code: string }): string => {
+  if ("ok" in r) throw new Error(`register failed: ${r.code}`);
+  return r.id;
+};
 
 const TOKEN = "events-token";
 const dirs: string[] = [];
@@ -155,7 +159,7 @@ describe("/events", () => {
     state.scheduleSave = () => {};
     const queued: number[] = [];
     const h = new BrokerHandlers(state, { id: "x", onQueued: (m) => queued.push(m.id) });
-    const c = h.register({ pid: 2, hostname: "h", cwd: "/w", name: "beta" }).id;
+    const c = idOf(h.register({ pid: 2, hostname: "h", cwd: "/w", name: "beta" }));
     h.meshAccept("other", [{ id: 7, from_id: "r", from_name: "remote", to_id: c, text: "m", mode: "pull", sent_at: new Date().toISOString(), delivered: 0, acknowledged: 0 }]);
     expect(queued).toHaveLength(1);
     expect(state.messages.find((m) => m.id === queued[0])).toMatchObject({ to_id: c, from_name: "remote" });

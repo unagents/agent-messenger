@@ -63,6 +63,7 @@ export async function registerPeer(
     name: peer.name,
     ...(protocols === undefined ? {} : { protocols }),
   });
+  if (!("id" in reg)) throw new Error(`register failed: ${reg.code}: ${reg.error}`);
   peer.id = reg.id;
   log(`Registered as peer ${peer.id}`);
 }
