@@ -10,7 +10,7 @@
 import { spawnSync } from "node:child_process";
 import { request as httpRequest } from "node:http";
 
-const [base = "http://192.168.1.202/gitea", owner = "unagents", type = "npm", pkg = "@agent-hand/messenger-core", repo = "messenger"] =
+const [base = "http://192.168.1.202/gitea", owner = "unagents", type = "npm", pkg = "@unagents/messenger-core", repo = "messenger"] =
   process.argv.slice(2);
 
 const r = spawnSync("git", ["credential", "fill"], {

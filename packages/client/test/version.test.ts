@@ -10,10 +10,7 @@ describe("version", () => {
     expect(VERSION).toBe(pkg.version);
   });
 
-  it("core VERSION matches core package.json and the client's version", () => {
-    const corePkg = JSON.parse(readFileSync(fileURLToPath(new URL("../../core/package.json", import.meta.url)), "utf8")) as { version: string; private?: boolean };
-    expect(CORE_VERSION).toBe(corePkg.version);
+  it("core VERSION matches the client's version (core's own check is in packages/core/test)", () => {
     expect(CORE_VERSION).toBe(VERSION);
-    expect(corePkg.private).toBeUndefined();
   });
 });
