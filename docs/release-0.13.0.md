@@ -6,6 +6,10 @@
 
 - session への知らせは Claude Code の channel だけになった。session inbox socket（`CLAUDE_CODE_MESSAGING_SOCKET`）への投入は削除した。
 - 起動の後に `kind=confirm` の出来事が届き、Claude が `confirm_channel` で答えるまで、他の道具は error（`CHANNEL_UNCONFIRMED`）を返す。確認が済まないまま道具が 3 回呼ばれると client は終わる（終了 code 3）。
+- 環境変数 `AGENT_MESSENGER_DELIVERY` を削除した。
+- 環境変数 `CLAUDE_CODE_MESSAGING_TOKEN` を読まなくなった。
+- 着信の文（`[agent-messenger] 未読 N 件（from …）`・`message from …`・`ping（from …）`・`peer down（from …）`）は、channel の知らせ（`<channel source=… kind=…>`）の形に変わった。前の文の形を読んで処理していた所は直す必要が在る。
+- 道具に `confirm_channel` が増えて 14 個になった。permission の allow の一覧に足す。
 - 非対話（`claude -p`、Agent SDK）では channel が登録されないので使えない。
 - 新しい client は新しい broker が要る。古い broker（`/events` が無い）には `BROKER_TOO_OLD` の error を返し、broker の再解決を続ける。
 - 新しい broker は 0.12 系の client も受ける（`/poll-messages` で今までどおり動く）。
