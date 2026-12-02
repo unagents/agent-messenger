@@ -1,6 +1,12 @@
 import { createHash } from "node:crypto";
-import type { MessageMeta, ProtocolDecl, ProtocolDefinition } from "@unagents/messenger-protocol";
+import type { Envelope, MessageMeta, ProtocolDecl, ProtocolDefinition } from "@unagents/messenger-protocol";
 import {
+  ENVELOPE_ID_PATTERN,
+  ENVELOPE_KINDS,
+  ENVELOPE_MAX_BYTES,
+  ENVELOPE_TOOL_PATTERN,
+  ENVELOPE_VERSION,
+  INVALID_ENVELOPE,
   PROTOCOL_DOC_MAX_BYTES,
   PROTOCOL_MANIFEST_MAX_BYTES,
   PROTOCOL_META_MAX_LENGTH,
@@ -88,6 +94,38 @@ export function checkMeta(meta: unknown): MessageMeta | null {
   if (typeof protocol !== "string" || typeof version !== "string") return null;
   if (protocol.length > PROTOCOL_META_MAX_LENGTH || version.length > PROTOCOL_META_MAX_LENGTH) return null;
   return { protocol, version };
+}
+
+/**
+ * Check an envelope (design 5.18). Returns the copy with only the known keys, or an error text.
+ * `list_result` / `call_result` need `reply_to`; `call` / `call_result` need `tool`.
+ */
+export function checkEnvelope(envelope: unknown): { ok: true; envelope: Envelope } | { ok: false; error: string } {
+  const bad = (why: string) => ({ ok: false as const, error: `${INVALID_ENVELOPE}: ${why}` });
+  if (!isPlainObject(envelope)) return bad("expected an object");
+  const { v, kind, id, reply_to, protocol, version, tool, error } = envelope;
+  if (v !== ENVELOPE_VERSION) return bad(`v must be ${ENVELOPE_VERSION}`);
+  if (typeof kind !== "string" || !(ENVELOPE_KINDS as readonly string[]).includes(kind)) return bad("unknown kind");
+  if (typeof id !== "string" || !ENVELOPE_ID_PATTERN.test(id)) return bad("invalid id");
+  if (reply_to !== undefined && (typeof reply_to !== "string" || !ENVELOPE_ID_PATTERN.test(reply_to))) return bad("invalid reply_to");
+  if (typeof protocol !== "string" || !PROTOCOL_NAME_PATTERN.test(protocol)) return bad("invalid protocol");
+  if (version !== undefined && (typeof version !== "string" || version.length > PROTOCOL_META_MAX_LENGTH)) return bad("invalid version");
+  if (tool !== undefined && (typeof tool !== "string" || !ENVELOPE_TOOL_PATTERN.test(tool))) return bad("invalid tool");
+  if (error !== undefined && error !== true) return bad("error must be true");
+  if ((kind === "list_result" || kind === "call_result") && reply_to === undefined) return bad(`${kind} needs reply_to`);
+  if ((kind === "call" || kind === "call_result") && tool === undefined) return bad(`${kind} needs tool`);
+  const out: Envelope = {
+    v: ENVELOPE_VERSION,
+    kind: kind as Envelope["kind"],
+    id,
+    ...(reply_to !== undefined ? { reply_to: reply_to as string } : {}),
+    protocol,
+    ...(version !== undefined ? { version: version as string } : {}),
+    ...(tool !== undefined ? { tool: tool as string } : {}),
+    ...(error === true ? { error: true as const } : {}),
+  };
+  if (Buffer.byteLength(JSON.stringify(out), "utf8") > ENVELOPE_MAX_BYTES) return bad(`over ${ENVELOPE_MAX_BYTES} bytes`);
+  return { ok: true, envelope: out };
 }
 
 /** `0.0.0+<sha>`: a repo without tags; counts as the lowest version. */

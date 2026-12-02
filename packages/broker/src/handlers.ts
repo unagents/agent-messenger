@@ -51,9 +51,10 @@ import type {
   WatchRoute,
   WatchRouteMap,
 } from "@unagents/messenger-protocol";
-import { HEARTBEAT_TIMEOUT_MS, PEER_DOWN_MODE, PROTOCOL_MAX_STORED, PUSH_BODY_TOO_LONG, pushBodyError } from "@unagents/messenger-protocol";
+import type { Envelope } from "@unagents/messenger-protocol";
+import { HEARTBEAT_TIMEOUT_MS, INVALID_ENVELOPE, PEER_DOWN_MODE, PROTOCOL_MAX_STORED, PUSH_BODY_TOO_LONG, pushBodyError } from "@unagents/messenger-protocol";
 import { log } from "./log.js";
-import { checkDefinition, checkMeta, compareVersions, protocolHash, sanitizeDecls } from "./protocol.js";
+import { checkDefinition, checkEnvelope, checkMeta, compareVersions, protocolHash, sanitizeDecls } from "./protocol.js";
 import type { BrokerState } from "./state.js";
 
 /** A relayed message nobody claims within this time is dropped. */
@@ -406,6 +407,14 @@ export class BrokerHandlers {
     // push is shown in full in the receiver's conversation, so its text is capped; nothing is stored when refused
     const tooLong = pushBodyError(body.mode, rawText as string | undefined);
     if (tooLong !== undefined) return { ok: false, error: tooLong, code: PUSH_BODY_TOO_LONG };
+    // envelope (0.14.0, design 5.18): checked before anything is queued; not allowed on push
+    let envelope: Envelope | undefined;
+    if (body.envelope !== undefined) {
+      if (body.mode === "push") return { ok: false, error: `${INVALID_ENVELOPE}: an envelope cannot be sent with mode "push"`, code: INVALID_ENVELOPE };
+      const checked = checkEnvelope(body.envelope);
+      if (!checked.ok) return { ok: false, error: checked.error, code: INVALID_ENVELOPE };
+      envelope = checked.envelope;
+    }
     const resolved = this.resolvePeer(body.to);
     if (resolved.error !== undefined) return { ok: false, error: resolved.error };
     const { peer } = resolved;
@@ -428,6 +437,7 @@ export class BrokerHandlers {
       delivered: 0,
       acknowledged: 0,
       ...(meta ? { meta } : {}),
+      ...(envelope ? { envelope } : {}),
     };
     this.queue(msg);
     this.clearWatchOnReply(peer.id, msg.from_id, mode);
@@ -600,6 +610,9 @@ export class BrokerHandlers {
   /** Queue a message for `peerId` exactly like `sendMessage` does. */
   private enqueue(peerId: string, m: RelayedMessage): void {
     const meta = m.meta === undefined ? null : checkMeta(m.meta);
+    // a bad envelope is dropped (like a bad meta); the message itself is still queued
+    const env = m.envelope === undefined ? null : checkEnvelope(m.envelope);
+    const envelope = env?.ok ? env.envelope : undefined;
     this.queue({
       id: this.state.nextMsgId++,
       from_id: m.from_id,
@@ -611,6 +624,7 @@ export class BrokerHandlers {
       delivered: 0,
       acknowledged: 0,
       ...(meta ? { meta } : {}),
+      ...(envelope ? { envelope } : {}),
     });
   }
 
@@ -765,7 +779,10 @@ export class BrokerHandlers {
       const key = `${from}:${m.id}`;
       const dup = this.recentMeshKeys.has(key) || this.state.messages.some((x) => x.mesh_key === key);
       if (!dup) {
-        this.queue({ ...m, id: this.state.nextMsgId++, delivered: 0, acknowledged: 0, mesh_key: key });
+        // envelope (design 5.18): the same check as /send-message; a bad one is dropped and the message is queued without it
+        const { envelope: rawEnvelope, ...rest } = m;
+        const env = rawEnvelope === undefined ? null : checkEnvelope(rawEnvelope);
+        this.queue({ ...rest, ...(env?.ok ? { envelope: env.envelope } : {}), id: this.state.nextMsgId++, delivered: 0, acknowledged: 0, mesh_key: key });
         this.recentMeshKeys.add(key);
         this.clearWatchOnReply(m.to_id, m.from_id, m.mode);
         if (this.recentMeshKeys.size > MESH_KEY_MEMORY) this.recentMeshKeys.delete(this.recentMeshKeys.values().next().value!);

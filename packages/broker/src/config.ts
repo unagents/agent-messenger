@@ -42,7 +42,7 @@ export interface BrokerOptions {
   onSupersede?: (url: string) => void;
   /**
    * Join the permanent-broker mesh (`AGENT_MESSENGER_MESH`, `"on"` enables; default off).
-   * Fallback brokers must leave this off: only brokers started with it take part.
+   * A fallback broker (`AGENT_MESSENGER_FALLBACK=1`) always has it on (0.14.0).
    */
   mesh?: boolean;
   /**
@@ -92,7 +92,10 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): BrokerConfi
     discoveryTargets: (env[DISCOVERY_TARGETS_ENV] ?? "").split(",").map((s) => s.trim()).filter(Boolean),
     fallback: ["1", "true", "on", "yes"].includes((env[FALLBACK_ENV] ?? "").toLowerCase()),
     fallbackIntervalMs: parseInt(env[FALLBACK_INTERVAL_ENV] ?? String(DEFAULT_FALLBACK_INTERVAL_MS), 10),
-    mesh: (env[MESH_ENV.MESH] ?? "off").toLowerCase() === "on",
+    // a fallback broker always joins the mesh (0.14.0, design 5.17 form 55), whatever AGENT_MESSENGER_MESH says
+    mesh:
+      ["1", "true", "on", "yes"].includes((env[FALLBACK_ENV] ?? "").toLowerCase()) ||
+      (env[MESH_ENV.MESH] ?? "off").toLowerCase() === "on",
     meshBrokers: [],
     meshAnnounceMs: parseInt(env[MESH_ANNOUNCE_ENV] ?? "10000", 10),
     meshIntervalMs: parseInt(env[MESH_ENV.INTERVAL_MS] ?? "5000", 10),

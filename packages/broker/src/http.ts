@@ -11,7 +11,7 @@ import {
   type H3Event,
 } from "h3";
 import type { BrokerErrorResponse, BrokerPostRoute, HealthResponse, ProtocolRoute, RelayMessagesRequest, WatchRoute } from "@unagents/messenger-protocol";
-import { BROKER_POST_ROUTES, EVENTS_ROUTE, FEATURE_EVENTS, HEALTH_ROUTE, MESH_SYNC_ROUTE, PROTOCOL_ROUTES, RELAY_ROUTE, WATCH_ROUTES } from "@unagents/messenger-protocol";
+import { BROKER_POST_ROUTES, EVENTS_ROUTE, FEATURE_ENVELOPE, FEATURE_EVENTS,HEALTH_ROUTE, MESH_SYNC_ROUTE, PROTOCOL_ROUTES, RELAY_ROUTE, WATCH_ROUTES } from "@unagents/messenger-protocol";
 import { BadRequestError } from "./handlers.js";
 import type { EventHub } from "./events.js";
 import type { BrokerHandlers } from "./handlers.js";
@@ -54,7 +54,8 @@ export function createBrokerApp(opts: HttpAppOptions): App {
     peers: opts.handlers.alivePeerCount(),
     ...(opts.fallback ? { fallback: true as const } : {}),
     ...(opts.mesh ? { mesh: true as const } : {}),
-    ...(opts.events ? { features: [FEATURE_EVENTS] } : {}),
+    // envelope (0.14.0) is always carried; events only when the hub is on
+    features: opts.events ? [FEATURE_EVENTS, FEATURE_ENVELOPE] : [FEATURE_ENVELOPE],
   })));
 
   if (opts.events) {

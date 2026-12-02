@@ -43,6 +43,7 @@ export async function relayUndelivered(
       mode: m.mode ?? "pull",
       sent_at: m.sent_at,
       ...(m.meta ? { meta: m.meta } : {}),
+      ...(m.envelope ? { envelope: m.envelope } : {}),
     });
   }
 
