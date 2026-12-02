@@ -50,7 +50,7 @@ async function setup(over: Parameters<typeof fakeBroker>[2] = {}, opts: { heartb
 }
 
 describe("6.5 principle: what core sends while nothing is called (form 110 (1))", () => {
-  it("only /heartbeat, /events, keep-up routes and /acknowledge-messages; no /send-message; a failing handler leaves the heartbeat clock alone", async () => {
+  it("only /heartbeat, /events, keep-up routes, /acknowledge-messages and the hello reads (once each); no /send-message; a failing handler leaves the heartbeat clock alone", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
     let served = false;
     const hbAt: number[] = [];
@@ -81,14 +81,14 @@ describe("6.5 principle: what core sends while nothing is called (form 110 (1))"
     expect(b.bodies("/set-protocol")).toHaveLength(1);
     expect(routes.filter((r) => r === "/register")).toHaveLength(1);
     expect(srv.openCount()).toBe(1);
-    // the routes design 6.5 names, plus the reads core makes to take what arrived (hello / message event):
-    // /poll-messages, /get-buffered-messages and /list-peers (sender lookup). Nothing else.
+    // the route list of form 110 (1) with form 115 (2): the routes design 6.5 names, plus the reading of what arrived
+    // on the hello (/poll-messages, /get-buffered-messages, /list-peers: once each; nothing sent to another peer).
+    // Nothing else.
     const named = ["/heartbeat", "/register", "/set-protocol", "/acknowledge-messages"];
     const reads = ["/poll-messages", "/get-buffered-messages", "/list-peers"];
     expect([...new Set(routes)].filter((r) => !named.includes(r) && !reads.includes(r))).toEqual([]);
-    // the reads come from the one hello only (not from the heartbeat or the retries)
-    expect(routes.filter((r) => r === "/poll-messages")).toHaveLength(1);
-    expect(routes.filter((r) => r === "/get-buffered-messages")).toHaveLength(1);
+    // the reads come from the one hello only, once each (not from the heartbeat or the retries)
+    for (const r of reads) expect(routes.filter((x) => x === r), r).toHaveLength(1);
   });
 });
 
