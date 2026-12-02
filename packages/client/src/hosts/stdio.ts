@@ -1,7 +1,9 @@
 import type { ClientConfig, Logger } from "@unagents/messenger-core";
 import type { Notifier } from "@unagents/messenger-core/tools";
-import { INSTRUCTIONS, CHANNEL_METHOD, createChannelGate } from "@unagents/messenger-core/tools";
-import type { ChannelGate, ToolRegistry, ToolResult } from "@unagents/messenger-core/tools";
+import { INSTRUCTIONS } from "@unagents/messenger-core/tools";
+import { CHANNEL_METHOD, createChannelGate } from "@unagents/messenger-core/channel";
+import type { ChannelGate } from "@unagents/messenger-core/channel";
+import type { ToolRegistry, ToolResult } from "@unagents/messenger-core/tools";
 import { createStdioServer } from "../mcp.js";
 import { VERSION } from "../version.js";
 
@@ -20,8 +22,8 @@ export {
   UNCONFIRMED_EXIT_REASON,
   HELD_LIMIT,
   createChannelGate,
-} from "@unagents/messenger-core/tools";
-export type { ChannelEvent, ChannelGateOptions, ChannelGate } from "@unagents/messenger-core/tools";
+} from "@unagents/messenger-core/channel";
+export type { ChannelEvent, ChannelGateOptions, ChannelGate } from "@unagents/messenger-core/channel";
 
 export const CAPABILITIES = {
   experimental: { "claude/channel": {} },

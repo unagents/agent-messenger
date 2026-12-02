@@ -4,7 +4,8 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { AgentMessenger, MCP_ALREADY_CONNECTED } from "../src/index.js";
-import { createToolSet, TOOLS, CONFIRM_TOOL_DESCRIPTOR, ABORTED_TEXT } from "../src/tools/index.js";
+import { createToolSet, TOOLS, ABORTED_TEXT } from "../src/tools/index.js";
+import { CONFIRM_TOOL_DESCRIPTOR } from "../src/channel.js";
 
 const tick = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 

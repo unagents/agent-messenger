@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CHANNEL_METHOD, CONFIRM_TOOL_DESCRIPTOR, createChannelGate, type ChannelEvent } from "../src/tools/index.js";
+import { CHANNEL_METHOD, CONFIRM_TOOL_DESCRIPTOR, createChannelGate, type ChannelEvent } from "../src/channel.js";
 
 describe("channel parts from the core (design 5.9)", () => {
   it("gate: confirm round trip, then the tool runs", async () => {
