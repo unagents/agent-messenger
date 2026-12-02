@@ -14,8 +14,6 @@
 - 非対話（`claude -p`、Agent SDK）では channel が登録されないので使えない。
 - 新しい client は新しい broker が要る。古い broker（`/events` が無い）には `BROKER_TOO_OLD` の error を返し、broker の再解決を続ける。
 - 新しい broker は 0.12 系の client も受ける（`/poll-messages` で今までどおり動く）。
-- 実測（2026-12-02、一時の broker）: 新しい broker は 0.10.0 と 0.12.3 の library の client を受けた（登録、`list_peers`、send の pull と push、`checkMessages`、heartbeat、unregister が通った）。版を申告しない生の HTTP（`/register` → `/send-message` → `/poll-messages` → `/acknowledge-messages` → `/heartbeat` → `/unregister`）も通った。0.11 は測っていない。
-- 新しい library の client を古い broker に繋ぐと、connect は成功するが broker からの配信は来ない（log に `BROKER_TOO_OLD`）。道具を `BROKER_TOO_OLD` で止めるのは MCP の本体だけ。なので library を broker より先に上げない。
 
 ## 新しい機能
 
@@ -30,9 +28,12 @@
 3. 起動に `--dangerously-load-development-channels server:<MCP server 名>`（plugin の時は `plugin:messenger@agent-messenger`）を付け、messenger の道具（`confirm_channel` を含む）を permission の allow に入れる。
 4. client（plugin・`.mcp.json` の版）を 0.13.0 に上げる。
 
+- 新しい library の client を古い broker に繋ぐと、connect は成功するが broker からの配信は来ない（log に `BROKER_TOO_OLD`）。道具を `BROKER_TOO_OLD` で止めるのは MCP の本体だけ。なので library を broker より先に上げない。
+
 ## 実測の値
 
 - 送信から channel の知らせまで: 中央値 約 16ms（2026-12-01、linux-x64 の native の client 2 つと localhost の一時の broker で、確認の後に 20 件を送り、送信から受け手の channel の知らせまでを測った。design の 1.1 M8 の値とは測った物が違う）。
 - 無通信の時: 15 秒ごとの keepalive だけ。
 - 落ちたと判定するまで: 60〜90 秒（0.12 系と変わらない）。
 - 瞬断: 0.5 秒から（延ばして最大 10 秒）張り直し、知らせは出ない。
+- 古い client との互換（2026-12-02、一時の broker）: 新しい broker は 0.10.0 と 0.12.3 の library の client を受けた（登録、`list_peers`、send の pull と push、`checkMessages`、heartbeat、unregister が通った）。版を申告しない生の HTTP（`/register` → `/send-message` → `/poll-messages` → `/acknowledge-messages` → `/heartbeat` → `/unregister`）も通った。0.11 は測っていない。
