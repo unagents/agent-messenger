@@ -174,6 +174,8 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
   let connectPromise: Promise<void> | null = null;
   let closePromise: Promise<void> | null = null;
   let closed = false;
+  /** aborted by close(): stops a NAME_PENDING wait (design 7, form 47) */
+  const closeAbort = new AbortController();
   let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   /** `set_broker(url)` pin: first in the resolution order until `set_broker()` or the grace period after a failure ends it. */
   let pin: string | null = null;
@@ -253,8 +255,9 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       current = r;
       await ensureBroker(cfg, env, broker, r, log, autoStart);
       if (closed) return; // close() won the race: never re-register after it
-      await registerPeer(broker, peer, log, wireDecls(protocols));
+      await registerPeer(broker, peer, log, wireDecls(protocols), undefined, closeAbort.signal);
       regGen = regGen + 1;
+      if (closed) return; // closed during the NAME_PENDING wait: no definitions resent (close() unregisters)
       // a re-registered peer starts without bodies at the broker: send every definition again (design 5.5)
       await resendDefinitions(protocolEnv, log);
       log(`broker=${broker.getUrl()} (${r.isLocal ? "local" : "remote"}, via ${r.source})${prev === broker.getUrl() ? "" : ` — was ${prev}`}`);
@@ -373,7 +376,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     log(`v${VERSION} host=${peer.hostname} broker=${broker.getUrl()} (${resolved.isLocal ? "local" : "remote"}, via ${resolved.source})`);
     log(`cwd=${peer.cwd} git_root=${peer.gitRoot ?? "(none)"} tty=${peer.tty ?? "(unknown)"} name=${peer.name || "(unset)"}`);
 
-    await registerPeer(broker, peer, log, wireDecls(protocols));
+    await registerPeer(broker, peer, log, wireDecls(protocols), undefined, closeAbort.signal);
     regGen = regGen + 1;
     if (closed) return; // close() won the race: it unregisters, no timers
 
@@ -396,6 +399,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
 
   async function doClose(cp: Promise<void>): Promise<void> {
     closed = true;
+    closeAbort.abort();
     inbox.stop();
     try {
       await cp;
@@ -591,12 +595,15 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     setBroker,
     async setName(name) {
       const id = requireRegistered();
-      const r = await postWithNameRetry(() => broker.post("/set-name", { id, name }), log);
+      const r = await postWithNameRetry(() => broker.post("/set-name", { id, name }), log, undefined, closeAbort.signal);
       if (!r.ok) throw new CodedError(`Failed: ${brokerErrorText(r)}`, ("code" in r && r.code) || "SET_NAME_FAILED");
       // taking over the name's holder: the broker answers with that registration's id, used from now on
       if ("id" in r && typeof r.id === "string" && r.id !== peer.id) {
         log(`Name "${name}" taken over: peer id ${peer.id} -> ${r.id}`);
         peer.id = r.id;
+        // a new id is a new registration: the stream must reconnect with it (pushes go to the new id)
+        regGen = regGen + 1;
+        if (!closed) stream.restart();
       }
       peer.name = name;
     },
