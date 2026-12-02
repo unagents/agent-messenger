@@ -6,8 +6,8 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { loadConfig } from "../src/config.js";
-import { createMessengerClient, type MessengerClient } from "../src/messenger.js";
+import { loadConfig } from "../../core/src/config.js";
+import { createMessengerClient, type MessengerClient } from "../../core/src/messenger.js";
 import { listenFree } from "./helpers.js";
 
 async function until(cond: () => boolean, ms: number): Promise<boolean> {

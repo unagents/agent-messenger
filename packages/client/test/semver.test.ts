@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compareSemver, normalizeVersion, parseSemver } from "../src/semver.js";
+import { compareSemver, normalizeVersion, parseSemver } from "../../core/src/semver.js";
 
 const sv = (v: string) => parseSemver(v)!;
 

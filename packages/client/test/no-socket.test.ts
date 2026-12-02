@@ -5,8 +5,8 @@
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import * as clientConstants from "../src/constants.js";
-import { loadConfig } from "../src/config.js";
+import * as clientConstants from "../../core/src/constants.js";
+import { loadConfig } from "../../core/src/config.js";
 import * as protocol from "@unagents/messenger-protocol";
 
 describe("no session socket", () => {

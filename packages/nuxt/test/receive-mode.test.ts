@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createHooks } from 'hookable'
 import type { InboundMessage, MessengerClient } from '@unagents/messenger-client'
-import { createInbox } from '../../client/src/inbox'
+import { createInbox } from '../../core/src/inbox'
 import { listenerCount, startMessenger, watchListeners } from '../src/runtime/server/lib/lifecycle'
 
 // SQ-1 (decided by w-cap/user): hook vs pull follows the listener set per delivery.

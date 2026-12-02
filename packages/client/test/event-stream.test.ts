@@ -7,9 +7,9 @@ import type { AddressInfo, Server, Socket } from "node:net";
 import * as protocol from "@unagents/messenger-protocol";
 import type { MessageEvent, StreamError, StreamState } from "@unagents/messenger-protocol";
 import { afterEach, describe, expect, it } from "vitest";
-import * as local from "../src/constants.js";
-import { createEventDecoder, createEventStream, dechunkInto, decodeEvent, decodeLinesInto, newDechunkState, newLineState, splitEventLines } from "../src/event-stream.js";
-import type { DecodedLine, EventStream } from "../src/event-stream.js";
+import * as local from "../../core/src/constants.js";
+import { createEventDecoder, createEventStream, dechunkInto, decodeEvent, decodeLinesInto, newDechunkState, newLineState, splitEventLines } from "../../core/src/event-stream.js";
+import type { DecodedLine, EventStream } from "../../core/src/event-stream.js";
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -352,7 +352,7 @@ describe("event stream receiver", () => {
 
 describe("no polling timer left", () => {
   it("messenger.ts has no setInterval on /poll-messages", () => {
-    const src = readFileSync(new URL("../src/messenger.ts", import.meta.url), "utf8");
+    const src = readFileSync(new URL("../../core/src/messenger.ts", import.meta.url), "utf8");
     expect(src).not.toMatch(/pollTimer|recoverTimer|pollLoop/);
     expect(src.match(/setInterval\(/g) ?? []).toHaveLength(1); // heartbeat only
   });

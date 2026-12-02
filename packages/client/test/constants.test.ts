@@ -4,7 +4,7 @@
  */
 import * as protocol from "@unagents/messenger-protocol";
 import { describe, expect, it } from "vitest";
-import * as local from "../src/constants.js";
+import * as local from "../../core/src/constants.js";
 
 describe("client constants match @unagents/messenger-protocol", () => {
   it("numbers", () => {

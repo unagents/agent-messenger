@@ -3,10 +3,10 @@
  * await_reply, an older broker without the routes, and the peer_down message (notice + check_messages).
  */
 import { describe, expect, it } from "vitest";
-import { createInbox, type InboundMessage, type Notifier } from "../src/inbox.js";
-import { createPeerState } from "../src/peer.js";
-import { peerDownNotice } from "../src/peer-watch.js";
-import { createToolRegistry } from "../src/tools/registry.js";
+import { createInbox, type InboundMessage, type Notifier } from "../../core/src/inbox.js";
+import { createPeerState } from "../../core/src/peer.js";
+import { peerDownNotice } from "../../core/src/peer-watch.js";
+import { createToolRegistry } from "../../core/src/tools/registry.js";
 
 type Handler = (body: Record<string, unknown>) => unknown;
 

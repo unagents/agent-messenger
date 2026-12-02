@@ -4,10 +4,10 @@
  */
 import * as protocol from "@unagents/messenger-protocol";
 import { describe, expect, it, vi } from "vitest";
-import { PUSH_BODY_MAX_CHARS, PUSH_BODY_TOO_LONG, pushBodyError } from "../src/constants.js";
-import { createProtocolState } from "../src/protocols.js";
-import { TOOL_DEFS } from "../src/tools/defs.js";
-import type { ToolContext } from "../src/tools/types.js";
+import { PUSH_BODY_MAX_CHARS, PUSH_BODY_TOO_LONG, pushBodyError } from "../../core/src/constants.js";
+import { createProtocolState } from "../../core/src/protocols.js";
+import { TOOL_DEFS } from "../../core/src/tools/defs.js";
+import type { ToolContext } from "../../core/src/tools/types.js";
 
 const sendTool = TOOL_DEFS.find((d) => d.name === "send_message")!;
 

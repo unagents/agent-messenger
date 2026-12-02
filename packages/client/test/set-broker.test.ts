@@ -8,11 +8,11 @@ import { createServer as createHttpServer, type ServerResponse } from "node:http
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import type { BrokerClient } from "../src/broker.js";
-import { loadConfig } from "../src/config.js";
-import { createMessengerClient } from "../src/messenger.js";
-import type { MessengerClient } from "../src/messenger.js";
-import { readSavedBroker } from "../src/saved-broker.js";
+import type { BrokerClient } from "../../core/src/broker.js";
+import { loadConfig } from "../../core/src/config.js";
+import { createMessengerClient } from "../../core/src/messenger.js";
+import type { MessengerClient } from "../../core/src/messenger.js";
+import { readSavedBroker } from "../../core/src/saved-broker.js";
 import { listenFree } from "./helpers.js";
 
 interface Stored {

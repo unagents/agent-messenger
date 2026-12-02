@@ -1,0 +1,36 @@
+{
+  "name": "@unagents/messenger-core",
+  "version": "0.13.1",
+  "description": "agent-messenger core: connect one peer to the broker and talk to other peers. Node built-in APIs only, zero runtime dependencies.",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/unagents/agent-messenger.git",
+    "directory": "packages/core"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.mts",
+      "import": "./dist/index.mjs"
+    },
+    "./tools": {
+      "types": "./dist/tools/index.d.mts",
+      "import": "./dist/tools/index.mjs"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "unbuild",
+    "typecheck": "tsgo -p tsconfig.json"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@unagents/messenger-protocol": "0.13.1"
+  }
+}

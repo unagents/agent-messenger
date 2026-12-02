@@ -5,8 +5,8 @@
  * 3: an unread notice sent after confirm counts as notified (the next fetch does not repeat it).
  */
 import { describe, expect, it } from "vitest";
-import { createInbox } from "../src/inbox.js";
-import type { Notifier } from "../src/inbox.js";
+import { createInbox } from "../../core/src/inbox.js";
+import type { Notifier } from "../../core/src/inbox.js";
 import { createChannelGate, type ChannelEvent } from "../src/hosts/stdio.js";
 
 interface Row {

@@ -13,15 +13,15 @@ import type { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import type { InboundMessage } from "../src/inbox.js";
-import { createMessengerClient } from "../src/messenger.js";
-import type { MessengerClient } from "../src/messenger.js";
+import type { InboundMessage } from "../../core/src/inbox.js";
+import { createMessengerClient } from "../../core/src/messenger.js";
+import type { MessengerClient } from "../../core/src/messenger.js";
 import { baseEnv, sleep, startBrokerPort, listenFree } from "./helpers.js";
 
 /** Paths the library POSTs to the broker (the broker client is wrapped as is, only to record them). */
 const posted = vi.hoisted(() => [] as string[]);
-vi.mock("../src/broker.js", async (importOriginal) => {
-  const orig = await importOriginal<typeof import("../src/broker.js")>();
+vi.mock("../../core/src/broker.js", async (importOriginal) => {
+  const orig = await importOriginal<typeof import("../../core/src/broker.js")>();
   return {
     ...orig,
     createBrokerClient: (token: string) => {

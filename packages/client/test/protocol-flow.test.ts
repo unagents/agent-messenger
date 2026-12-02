@@ -15,10 +15,10 @@ import type { Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { protocolHash } from "../src/hash.js";
-import type { InboundMessage } from "../src/inbox.js";
-import { createMessengerClient } from "../src/messenger.js";
-import type { MessengerClient } from "../src/messenger.js";
+import { protocolHash } from "../../core/src/hash.js";
+import type { InboundMessage } from "../../core/src/inbox.js";
+import { createMessengerClient } from "../../core/src/messenger.js";
+import type { MessengerClient } from "../../core/src/messenger.js";
 import { baseEnv, sleep, listenFree, startBrokerPort, startClientProcess } from "./helpers.js";
 
 const TOKEN = "proto-flow-token";

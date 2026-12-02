@@ -6,12 +6,12 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { createInbox } from "../src/inbox.js";
-import type { InboundMessage, Notifier } from "../src/inbox.js";
-import { createPeerState } from "../src/peer.js";
-import { createProtocolState, planOutgoing, recordSeen } from "../src/protocols.js";
-import { protocolHash } from "../src/hash.js";
-import { createToolRegistry } from "../src/tools/registry.js";
+import { createInbox } from "../../core/src/inbox.js";
+import type { InboundMessage, Notifier } from "../../core/src/inbox.js";
+import { createPeerState } from "../../core/src/peer.js";
+import { createProtocolState, planOutgoing, recordSeen } from "../../core/src/protocols.js";
+import { protocolHash } from "../../core/src/hash.js";
+import { createToolRegistry } from "../../core/src/tools/registry.js";
 
 const dir = mkdtempSync(join(tmpdir(), "am-ptools-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));

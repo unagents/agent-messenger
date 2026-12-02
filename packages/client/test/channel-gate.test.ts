@@ -3,7 +3,7 @@
  * (tools/list, confirm after initialize).
  */
 import { describe, expect, it } from "vitest";
-import type { InboundMessage } from "../src/inbox.js";
+import type { InboundMessage } from "../../core/src/inbox.js";
 import {
   CONFIRM_CONTENT,
   createChannelGate,

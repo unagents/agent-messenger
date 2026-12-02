@@ -5,7 +5,7 @@
  * 4: an acknowledge that failed is retried on the next fetch.
  */
 import { describe, expect, it } from "vitest";
-import { createInbox } from "../src/inbox.js";
+import { createInbox } from "../../core/src/inbox.js";
 import { createChannelGate, type ChannelEvent } from "../src/hosts/stdio.js";
 
 interface Row {

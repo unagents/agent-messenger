@@ -1,5 +1,6 @@
-export type { ToolDef, ToolContext, ToolResult, JsonObjectSchema, ToolDescriptor, ToolRegistry } from "./types.js";
-export { TOOL_DEFS, INSTRUCTIONS, formatPeer, formatMessage } from "./defs.js";
-export { createToolRegistry, toolDescriptors, TOOLS } from "./registry.js";
-export type { Inbox, InboundMessage } from "../inbox.js";
-export type { PeerState } from "../peer.js";
+// 0.14.x: the tools moved to @unagents/messenger-core; the client keeps the same names (design 6.1, 形26).
+export type { ToolDef, ToolContext, ToolResult, JsonObjectSchema, ToolDescriptor, ToolRegistry } from "@unagents/messenger-core/tools";
+export { TOOL_DEFS, INSTRUCTIONS, formatPeer, formatMessage } from "@unagents/messenger-core/tools";
+export { createToolRegistry, toolDescriptors, TOOLS } from "@unagents/messenger-core/tools";
+export type { Inbox, InboundMessage } from "@unagents/messenger-core";
+export type { PeerState } from "@unagents/messenger-core";

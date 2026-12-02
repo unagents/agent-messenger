@@ -7,8 +7,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { loadConfig } from "../src/config.js";
-import { createMessengerClient } from "../src/messenger.js";
+import { loadConfig } from "../../core/src/config.js";
+import { createMessengerClient } from "../../core/src/messenger.js";
 import { baseEnv, sleep, startBrokerPort } from "./helpers.js";
 
 const TOKEN = "setbroker-real-token";

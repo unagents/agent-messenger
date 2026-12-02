@@ -6,11 +6,11 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import type { BrokerClient } from "../src/broker.js";
-import { loadConfig } from "../src/config.js";
-import { normalizeBrokerUrl, rankBrokers, resolveBroker } from "../src/resolve.js";
-import type { DiscoveredBroker } from "../src/resolve.js";
-import { readSavedBroker, writeSavedBroker } from "../src/saved-broker.js";
+import type { BrokerClient } from "../../core/src/broker.js";
+import { loadConfig } from "../../core/src/config.js";
+import { normalizeBrokerUrl, rankBrokers, resolveBroker } from "../../core/src/resolve.js";
+import type { DiscoveredBroker } from "../../core/src/resolve.js";
+import { readSavedBroker, writeSavedBroker } from "../../core/src/saved-broker.js";
 
 const dirs: string[] = [];
 afterEach(() => {

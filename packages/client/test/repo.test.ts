@@ -6,9 +6,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { protocolHash } from "../src/hash.js";
-import { loadProtocol, parseRepoArg } from "../src/repo.js";
-import type { Fetcher } from "../src/repo.js";
+import { protocolHash } from "../../core/src/hash.js";
+import { loadProtocol, parseRepoArg } from "../../core/src/repo.js";
+import type { Fetcher } from "../../core/src/repo.js";
 
 const dir = mkdtempSync(join(tmpdir(), "am-repo-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));

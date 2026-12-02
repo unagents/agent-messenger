@@ -5,8 +5,8 @@
 import { createHash } from "node:crypto";
 import * as protocol from "@unagents/messenger-protocol";
 import { describe, expect, it } from "vitest";
-import * as local from "../src/constants.js";
-import { canonicalJSON, protocolHash } from "../src/hash.js";
+import * as local from "../../core/src/constants.js";
+import { canonicalJSON, protocolHash } from "../../core/src/hash.js";
 
 describe("client protocol constants match @unagents/messenger-protocol", () => {
   it("limits and name pattern", () => {

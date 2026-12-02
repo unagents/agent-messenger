@@ -1,8 +1,6 @@
-import { loadConfig } from "./config.js";
-import type { Env } from "./config.js";
+import { createMessengerClient, loadConfig } from "@unagents/messenger-core";
+import type { Env, Logger } from "@unagents/messenger-core";
 import { createStdioHost } from "./hosts/stdio.js";
-import { createMessengerClient } from "./messenger.js";
-import type { Logger } from "./resolve.js";
 
 /**
  * agent-messenger client (stdio MCP server, one per Claude Code session).

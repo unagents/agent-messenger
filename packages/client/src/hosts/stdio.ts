@@ -7,12 +7,10 @@ import {
   type StreamError,
   type StreamState,
 } from "@unagents/messenger-protocol";
-import type { ClientConfig } from "../config.js";
-import type { InboundMessage, Notifier } from "../inbox.js";
+import type { ClientConfig, InboundMessage, Logger, Notifier } from "@unagents/messenger-core";
+import { INSTRUCTIONS } from "@unagents/messenger-core/tools";
+import type { ToolDescriptor, ToolRegistry, ToolResult } from "@unagents/messenger-core/tools";
 import { createStdioServer } from "../mcp.js";
-import type { Logger } from "../resolve.js";
-import type { ToolDescriptor, ToolRegistry, ToolResult } from "../tools/types.js";
-import { INSTRUCTIONS } from "../tools/defs.js";
 import { VERSION } from "../version.js";
 
 export const CAPABILITIES = {
