@@ -140,7 +140,7 @@ describe("name uniqueness, broker side (design 00 chapter 7)", () => {
     expect(h.setName({ id: b.id, name: "x" })).toMatchObject({ code: NAME_PENDING });
     vi.advanceTimersByTime(NAME_PENDING_RETRY_MS);
     expect(h.setName({ id: b.id, name: "x" })).toEqual({ ok: true, id: a.id });
-    expect(removed).toEqual([b.id]);
+    expect(removed).toEqual([a.id, b.id]); // the previous holder's stream of a.id (形80), then the requester's old id
     // unacked messages now wait for the inherited id, to be told again on its stream
     const moved = state.messages.filter((m) => m.to_id === a.id);
     expect(moved.map((m) => m.id).sort()).toEqual([queued.message_id, delivered.message_id].sort());

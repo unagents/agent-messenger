@@ -5,7 +5,7 @@
  */
 import type { ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
-import { hostname, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import type { StreamState } from "@unagents/messenger-protocol";
@@ -90,6 +90,9 @@ function makeClient(name: string, heartbeatMs: number, n: string) {
       rec.failed.push(e);
     },
   });
+  // every client here runs in this one process: give each its own hostname so a /register of one (same
+  // pid@hostname) does not remove another
+  client.peer.hostname = `h-${n}`;
   return { client, rec };
 }
 
@@ -126,7 +129,7 @@ it("(b) a /register with the same pid@hostname removes our id: the stream comes 
     expect(await until(() => client.streamState().state === "streaming", 5000)).toBe(true);
     const oldId = client.peer.id;
     // same pid@hostname as this process: the broker removes our registration (bye(replaced) to our stream)
-    const imp = await post<{ id: string }>("/register", { pid: process.pid, hostname: hostname(), cwd: "/", git_root: null, tty: null, name: "bre-b-imp", summary: "" });
+    const imp = await post<{ id: string }>("/register", { pid: process.pid, hostname: client.peer.hostname, cwd: "/", git_root: null, tty: null, name: "bre-b-imp", summary: "" });
     expect(imp.id).not.toBe(oldId);
     expect(await until(() => client.peer.id !== oldId && client.streamState().state === "streaming", 8000)).toBe(true);
     const from = await sender("bre-b-from", 999_302);
@@ -161,7 +164,7 @@ it("(c) name inherited: the previous process gets no push for the new holder and
     await pushTo(from, "bre-c-from", "bre-c", "for the heir");
     await sleep(500);
     expect(rec.events).toEqual([]);
-    // the next registration check (heartbeat → unknown peer → register again → NAME_PENDING → NAME_TAKEN) decides it
+    // the next registration check (the heartbeat tick registers again → NAME_PENDING → NAME_TAKEN) decides it
     expect(await until(() => rec.failed.length > 0, 30_000)).toBe(true);
     expect(rec.failed[0].code).toBe("NAME_TAKEN");
     expect(rec.events).toEqual([]);
@@ -171,3 +174,25 @@ it("(c) name inherited: the previous process gets no push for the new holder and
     await client.close();
   }
 }, 90_000);
+
+it("(d) name inherited through set_name: the previous process's stream closes (bye(replaced)) and only the heir gets the push", async () => {
+  const old = makeClient("bre-d", 25_000, "d-old"); // silent during the NAME_PENDING wait
+  const heir = makeClient("bre-d-heir", 25_000, "d-heir");
+  try {
+    await old.client.connect();
+    await heir.client.connect();
+    expect(await until(() => old.client.streamState().state === "streaming" && heir.client.streamState().state === "streaming", 5000)).toBe(true);
+    const oldId = old.client.peer.id;
+    await heir.client.setName("bre-d"); // NAME_PENDING → wait → takeover
+    expect(heir.client.peer.id).toBe(oldId);
+    expect(await until(() => old.client.streamState().state === "resolving", 5000)).toBe(true);
+    expect(await until(() => heir.client.streamState().state === "streaming", 5000)).toBe(true);
+    const from = await sender("bre-d-from", 999_305);
+    await pushTo(from, "bre-d-from", "bre-d", "for the heir");
+    expect(await until(() => heir.rec.events.length > 0, 5000)).toBe(true);
+    expect(old.rec.events).toEqual([]);
+  } finally {
+    await heir.client.close();
+    await old.client.close();
+  }
+}, 60_000);

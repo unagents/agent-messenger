@@ -494,6 +494,8 @@ export class BrokerHandlers {
         ...(p.protocols ? { protocols: p.protocols } : {}),
       });
       this.disconnected.delete(prev.id);
+      // the previous process's /events of prev.id gets bye(replaced) before pushes move there (design 形80・形74)
+      this.opts.onPeerRemoved?.(prev.id);
       this.movePeer(p.id, prev.id);
       this.deliverPending(prev);
       this.gcProtocols();
