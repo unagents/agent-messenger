@@ -17,6 +17,7 @@
 6. 送信者の gate: 入れない。broker の token は今のまま任意（既定は認証なし）。権限の relay（`claude/channel/permission`）は宣言しない。
 7. 承認の一覧（allowlist）: 開発用の指定（`--dangerously-load-development-channels`）のまま使う。導入の注意は 3.6 節。
 8. 切断の印（2026-12-01）: broker は `/events` の接続が切れた事と張り直された事を即座に知る仕組みを残す。「落ちた」と判定する条件の長さは今までと変えず、切れた瞬間には判定しない。切れた session には切断の印を立て、張り直されたら印を消し、印が長い間（`HEARTBEAT_TIMEOUT_MS`=60 秒）消えなければ落ちたと判定する（3.3、5.3 の broker の決定 1）。
+9. 新しい client の公開（2026-12-02）: broker の入れ替えを待たない。利用者が上げる順（broker → 起動の flag → client）は変えない（6 章）。
 
 ### 0.2 master-cap の決定
 
@@ -316,11 +317,11 @@ onStreamState(state: StreamState, error?: StreamError): void
 
 - `from_host` は載せない（3.2: `Message` に host の項目が無い）。task の指示の例に在ったが、3.2 の決定に合わせた。
 
-## 6. 段階（公開の順）
+## 6. 段階（上げる順）
 
-broker を先に上げる必要が在る（新 client は旧 broker では動かない、0.2-5）。
+broker を先に上げる必要が在る（新 client は旧 broker では動かない、0.2-5）。下の順は利用者が上げる順で、新しい client の公開は broker の入れ替えを待たない（0.1-9）。版を固定した環境は公開の影響を受けない。固定していない環境は、1 と 2 が済むまで cli と `AGENT_MESSENGER_CLIENT_SPEC` を 0.12.3 に固定する。
 
 1. a・b を公開し、bantou の broker（常設のものを含む）を新しい broker に入れ替える。旧 0.12 client は /poll-messages のままで無影響。
 2. bantou の起動の側を揃える: 対話の session は `--dangerously-load-development-channels server:bantou-messenger` で起動し、全画面の警告に答える。`-p`・Agent SDK の session から messenger を外し、送る内容は出力で返して bantou-server が送る（0.1-3）。旧 client のままでも揃えられる。
-3. c・d・e を入れた新 client を公開する。2 が済んでいない session では client が終了する（4 章）ので、2 の後に上げる。
+3. c・d・e を入れた新 client に上げる。2 が済んでいない session では client が終了する（4 章）ので、2 の後に上げる。
 4. 旧 client が居なくなった後、/poll-messages の削除を判断する（別の決定）。
