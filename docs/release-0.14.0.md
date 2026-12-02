@@ -66,6 +66,7 @@
 - 公開の d.ts に `@internal` と書いた名前（`onBrokerSwitch` など）が見える。使わない事（版の間で変わり得る）。
 - `AgentMessenger` の `connect()` の `BROKER_TOO_OLD` の error の文は英語（`BROKER_TOO_OLD: broker at … does not serve /events (upgrade it)`）、定数 `BROKER_TOO_OLD_MESSAGE` は日本語（`broker が古い（/events が無い）。broker を上げよ`）。`createMessengerClient` の道では文に `BROKER_TOO_OLD_MESSAGE` が入る。文でなく `code`（`BROKER_TOO_OLD`）で見分ける。
 - library（`AgentMessenger`・`createMessengerClient`）でも、既定の log は `[agent-messenger] …` を stderr（`console.error`）に出す。止める・差し替える時は option の `log` を渡す。
+- broker の切替の carryOver の最中の狭い順序（handler が終わって ack の post を待つ間に carryOver が進む）で、同じ message を `check_messages` が 2 度返し得る。前から在る動き。誤った ack（新しい broker の同じ id への ack）は起きない（M7 の判断 1、形120 (6)）。
 
 ## 確かめ方
 
@@ -75,7 +76,7 @@ npm run build -w packages/protocol && npm run build -w packages/core
 node scripts/core-release-check.mjs
 ```
 
-tarball の中身（依存が無い事、`node:*` と自分の file だけを import する事）、node（ESM）と tsc strict での利用、bun の import と `bun build --compile`、公開済みの broker 0.13.1 での connect・登録・送受信、0.12.4 での `BROKER_TOO_OLD` を確かめる。全部 PASS で `CORE RELEASE CHECK OK`。Ctrl-C（SIGINT）・SIGTERM で止めても、起こした broker と app を止め、一時物を消す（npm install・tsc などの同期の手順の最中は、その手順が終わってから）。
+tarball の中身（依存が無い事、`node:*` と自分の file だけを import する事）、node（ESM）と tsc strict での利用、bun の import と `bun build --compile`、公開済みの broker 0.13.1 での connect・登録・送受信、0.12.4 での `BROKER_TOO_OLD`、公開済みの broker 0.10.0 と 0.13.1 を両方立てて発見の宛先（`AGENT_MESSENGER_DISCOVERY_TARGETS`）を 0.10.0 → 0.13.1 の順にした時に 0.10.0 を飛ばして 0.13.1 に繋がる事（node と bun）、指名した 0.10.0 での `BROKER_TOO_OLD` を確かめる（形120 (3)）。port は `CORE_CHECK_PORT`（既定 29911）から +4 まで。全部 PASS で `CORE RELEASE CHECK OK`。Ctrl-C（SIGINT）・SIGTERM で止めても、起こした broker と app を止め、一時物を消す（npm install・tsc などの同期の手順の最中は、その手順が終わってから）。
 
 ## 公開の手順（利用者の承認の後）
 
