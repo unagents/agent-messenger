@@ -107,7 +107,7 @@ describe("/events", () => {
 
   test("/health lists features: events", async () => {
     const { url } = await boot();
-    expect(await fetch(`${url}/health`).then((r) => r.json())).toMatchObject({ features: ["events"] });
+    expect(await fetch(`${url}/health`).then((r) => r.json())).toMatchObject({ features: ["events", "envelope"] });
   });
 
   test("send: message event without body; body via get-buffered-messages then ack", async () => {

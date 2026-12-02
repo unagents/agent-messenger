@@ -12,7 +12,7 @@
 
 常設 broker を複数台（例: 拠点ごとに 1 台）置く場合に相互同期し、どの broker に繋いだ peer からも `list_peers` で全ホストの peer が見えるようにする。
 
-- 参加するのは `AGENT_MESSENGER_MESH=on` で起動した broker のみ。相手は設定ファイル無しで UDP 発見により見つける。fallback で自動起動された broker は `on` にしないので参加せず、`/mesh/sync` に 404 を返す。
+- 参加するのは `AGENT_MESSENGER_MESH=on` で起動した broker のみ。相手は設定ファイル無しで UDP 発見により見つける。fallback の broker（`AGENT_MESSENGER_FALLBACK=1` または `startBroker({ fallback: true })`）は `AGENT_MESSENGER_MESH` の値に依らず常に参加する（0.14.0〜）。
 - 同期は `POST /mesh/sync`（全 mesh broker が相互に送る）。自分に直接登録された peer を送り、相手の peer を受け取る。相手の peer 宛の未配信メッセージも一緒に転送し、相手が受理してから手元で破棄する。
 - 片側が停止中でも、もう一方は送受信を続ける。停止側の peer 宛メッセージは手元に積まれ、復帰後の次の同期で届く。複製 peer は元 broker の同期が途絶えて `AGENT_MESSENGER_MESH_PEER_TTL_MS` 経つと消える。
 - 相手の見つけ方: mesh broker は起動時に 1 回 probe し、以後 `AGENT_MESSENGER_MESH_ANNOUNCE_MS` ごとに UDP で自分を告知（announce）する。受けた broker は **同じ token の broker だけ**を相手にする。token は UDP に流さず、token を鍵にした HMAC で照合する。token が違う broker は相手にならない（broker ログに `token mismatch` を 1 回出す）。
@@ -24,6 +24,8 @@
 - 全 broker で `AGENT_MESSENGER_TOKEN` を同じ値にする（相手の照合と同期の認証に使う）。
 - **混在注意**: メッシュ broker は同時に 0.11.0 以上へ上げる。0.11 の mesh broker は 0.10 の broker を発見で相手にしない（0.10 の応答に mesh の印が無いため）。0.10 側が config で 0.11 を指していれば 0.10 → 0.11 の同期だけ成立し、peer は両側に見えるが、0.11 から 0.10 側 peer 宛のメッセージは 0.10 を 0.11 に更新して次の同期が通るまで 0.11 側に保留される。
 - 有効化は常設 broker の起動環境に `AGENT_MESSENGER_MESH=on` を足す（systemd なら `deploy/agent-messenger-broker.service` の該当行のコメントを外す）。
+- 封筒（envelope。0.14.0〜）は mesh の同期と fallback の relay でもそのまま運ぶ。受け口（`/mesh/sync`・`/relay-messages`）で通らない封筒は封筒だけを落とし、message は積み、broker ログに warn を出す。
+- 既知の制限: `/send-message` は push の封筒と 51 文字以上の push を断るが、mesh と relay の受け口ではどちらも断らない（送り元の broker で確かめ済みの前提）。
 
 ## broker の接続制御（0.11.0〜）
 

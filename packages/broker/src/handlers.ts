@@ -51,9 +51,10 @@ import type {
   WatchRoute,
   WatchRouteMap,
 } from "@unagents/messenger-protocol";
-import { HEARTBEAT_TIMEOUT_MS, PEER_DOWN_MODE, PROTOCOL_MAX_STORED, PUSH_BODY_TOO_LONG, pushBodyError } from "@unagents/messenger-protocol";
+import type { Envelope, NameConflict } from "@unagents/messenger-protocol";
+import { HEARTBEAT_TIMEOUT_MS, INVALID_ENVELOPE, NAME_PENDING, NAME_PENDING_RETRY_MS, NAME_TAKEN, PEER_DOWN_MODE, PROTOCOL_MAX_STORED, PUSH_BODY_TOO_LONG, pushBodyError } from "@unagents/messenger-protocol";
 import { log } from "./log.js";
-import { checkDefinition, checkMeta, compareVersions, protocolHash, sanitizeDecls } from "./protocol.js";
+import { checkDefinition, checkEnvelope, checkMeta, compareVersions, protocolHash, sanitizeDecls } from "./protocol.js";
 import type { BrokerState } from "./state.js";
 
 /** A relayed message nobody claims within this time is dropped. */
@@ -86,6 +87,8 @@ export class BrokerHandlers {
   private readonly warnedProtocolConflicts = new Set<string>();
   /** Disconnect flags (design channel-push.md 5.3): peer id → ms its `/events` stream closed. Memory only. */
   private readonly disconnected = new Map<string, number>();
+  /** Name marks (design 00 chapter 7): name → the waiting request and the holder. Memory only. */
+  private readonly nameMarks = new Map<string, { at: number; requester: string; holderId: string; dropped: boolean }>();
 
   constructor(
     private readonly state: BrokerState,
@@ -315,10 +318,81 @@ export class BrokerHandlers {
 
   // --- routes ---
 
+  /**
+   * Name uniqueness (0.14.0, design 00 chapter 7). `null` = no live holder, go on as before.
+   * First request: mark the name and answer `NAME_PENDING`. The holder's heartbeat (or its origin's mesh sync)
+   * drops the mark. The same request's retry: mark dropped = `NAME_TAKEN`; mark still there = take over the holder.
+   */
+  private claimName(name: string | undefined, requester: string, selfId?: string): { conflict: NameConflict } | { takeover: Peer } | null {
+    if (!name) return null;
+    const now = Date.now();
+    const mark = this.nameMarks.get(name);
+    if (mark && mark.requester === requester) {
+      const holder = this.state.peers.get(mark.holderId);
+      if (mark.dropped) {
+        this.nameMarks.delete(name);
+        return { conflict: { ok: false, code: NAME_TAKEN, error: `${NAME_TAKEN}: the name "${name}" is held by a live peer` } };
+      }
+      if (!holder || holder.name !== name) {
+        this.nameMarks.delete(name);
+        return null;
+      }
+      const left = mark.at + NAME_PENDING_RETRY_MS - now;
+      if (left > 0) return { conflict: this.pending(name, left) };
+      this.nameMarks.delete(name);
+      return { takeover: holder };
+    }
+    const cutoff = BrokerHandlers.cutoff();
+    const holder = [...this.state.peers.values()].find((p) => p.name === name && p.id !== selfId && this.isAlive(p, cutoff));
+    if (!holder) {
+      this.nameMarks.delete(name);
+      return null;
+    }
+    // another request already waits on this name: it keeps the mark until it is dropped
+    if (mark && !mark.dropped && mark.holderId === holder.id) return { conflict: this.pending(name, Math.max(1, mark.at + NAME_PENDING_RETRY_MS - now)) };
+    this.nameMarks.set(name, { at: now, requester, holderId: holder.id, dropped: false });
+    return { conflict: this.pending(name, NAME_PENDING_RETRY_MS) };
+  }
+
+  private pending(name: string, ms: number): NameConflict {
+    return { ok: false, code: NAME_PENDING, retry_after_ms: ms, error: `${NAME_PENDING}: the name "${name}" is in use; retry after ${ms} ms` };
+  }
+
+  /** The holder `id` showed it is alive: drop the marks on its name. */
+  private dropNameMarks(id: string): void {
+    for (const m of this.nameMarks.values()) if (m.holderId === id) m.dropped = true;
+  }
+
   register(body: RegisterRequest): RegisterResponse {
     // re-registration for same pid+hostname replaces the old entry (also a replicated copy of it: the session moved here)
     for (const p of [...this.state.peers.values()]) {
       if (p.pid === body.pid && p.hostname === body.hostname) this.removePeer(p.id, "unregistered");
+    }
+    // name uniqueness: checked after the same process's previous registration is gone (design 00 chapter 7)
+    const claim = this.claimName(body.name, `reg:${body.pid}@${body.hostname ?? ""}`);
+    if (claim && "conflict" in claim) return claim.conflict;
+    if (claim) {
+      // the retry found the mark still there: the previous holder's registration becomes this process's
+      const prev = claim.takeover;
+      const now = new Date().toISOString();
+      delete prev.origin;
+      Object.assign(prev, {
+        pid: body.pid,
+        hostname: body.hostname ?? "",
+        cwd: body.cwd ?? "",
+        git_root: body.git_root ?? null,
+        tty: body.tty ?? null,
+        summary: body.summary ?? "",
+        registered_at: now,
+        last_seen: now,
+      });
+      this.disconnected.delete(prev.id);
+      if (body.protocols !== undefined) this.mergeDecls(prev, sanitizeDecls(body.protocols));
+      this.deliverPending(prev);
+      this.gcProtocols();
+      this.state.scheduleSave();
+      log.info(`name "${prev.name}": registration ${prev.id} taken over by pid ${body.pid}@${body.hostname ?? ""}`);
+      return { id: prev.id };
     }
     const id = BrokerHandlers.generateId();
     const now = new Date().toISOString();
@@ -346,6 +420,7 @@ export class BrokerHandlers {
     const p = this.localPeer(body.id);
     if (!p) return { ok: false, error: "unknown peer (re-register)" };
     p.last_seen = new Date().toISOString();
+    this.dropNameMarks(p.id);
     if (body.protocols !== undefined) this.mergeDecls(p, sanitizeDecls(body.protocols));
     this.state.scheduleSave(); // keep last_seen fresh on disk so peers survive a broker restart
     // declarations of this peer whose body the broker does not hold: the client re-sends them with /set-protocol
@@ -364,6 +439,31 @@ export class BrokerHandlers {
   setName(body: SetNameRequest): SetNameResponse {
     const p = this.localPeer(body.id);
     if (!p) return { ok: false, error: "unknown peer" };
+    const claim = body.name === p.name ? null : this.claimName(body.name, `id:${p.id}`, p.id);
+    if (claim && "conflict" in claim) return claim.conflict;
+    if (claim) {
+      // the retry found the mark still there: the previous holder's registration becomes this process's
+      const prev = claim.takeover;
+      delete prev.origin;
+      Object.assign(prev, {
+        pid: p.pid,
+        hostname: p.hostname,
+        cwd: p.cwd,
+        git_root: p.git_root,
+        tty: p.tty,
+        summary: p.summary,
+        registered_at: p.registered_at,
+        last_seen: new Date().toISOString(),
+        ...(p.protocols ? { protocols: p.protocols } : {}),
+      });
+      this.disconnected.delete(prev.id);
+      this.removePeer(p.id, "unregistered");
+      this.deliverPending(prev);
+      this.gcProtocols();
+      this.state.scheduleSave();
+      log.info(`name "${prev.name}": registration ${prev.id} taken over by ${p.id}`);
+      return { ok: true, id: prev.id };
+    }
     p.name = body.name ?? "";
     this.deliverPending(p);
     this.state.scheduleSave();
@@ -406,6 +506,14 @@ export class BrokerHandlers {
     // push is shown in full in the receiver's conversation, so its text is capped; nothing is stored when refused
     const tooLong = pushBodyError(body.mode, rawText as string | undefined);
     if (tooLong !== undefined) return { ok: false, error: tooLong, code: PUSH_BODY_TOO_LONG };
+    // envelope (0.14.0, design 5.18): checked before anything is queued; not allowed on push
+    let envelope: Envelope | undefined;
+    if (body.envelope !== undefined) {
+      if (body.mode === "push") return { ok: false, error: `${INVALID_ENVELOPE}: an envelope cannot be sent with mode "push"`, code: INVALID_ENVELOPE };
+      const checked = checkEnvelope(body.envelope);
+      if (!checked.ok) return { ok: false, error: checked.error, code: INVALID_ENVELOPE };
+      envelope = checked.envelope;
+    }
     const resolved = this.resolvePeer(body.to);
     if (resolved.error !== undefined) return { ok: false, error: resolved.error };
     const { peer } = resolved;
@@ -428,6 +536,7 @@ export class BrokerHandlers {
       delivered: 0,
       acknowledged: 0,
       ...(meta ? { meta } : {}),
+      ...(envelope ? { envelope } : {}),
     };
     this.queue(msg);
     this.clearWatchOnReply(peer.id, msg.from_id, mode);
@@ -600,6 +709,10 @@ export class BrokerHandlers {
   /** Queue a message for `peerId` exactly like `sendMessage` does. */
   private enqueue(peerId: string, m: RelayedMessage): void {
     const meta = m.meta === undefined ? null : checkMeta(m.meta);
+    // a bad envelope is dropped (like a bad meta); the message itself is still queued
+    const env = m.envelope === undefined ? null : checkEnvelope(m.envelope);
+    const envelope = env?.ok ? env.envelope : undefined;
+    if (env && !env.ok) log.warn(`relay: dropped the envelope of a message from ${m.from_id} (message kept): ${env.error}`);
     this.queue({
       id: this.state.nextMsgId++,
       from_id: m.from_id,
@@ -611,6 +724,7 @@ export class BrokerHandlers {
       delivered: 0,
       acknowledged: 0,
       ...(meta ? { meta } : {}),
+      ...(envelope ? { envelope } : {}),
     });
   }
 
@@ -681,6 +795,8 @@ export class BrokerHandlers {
   meshApplyPeers(origin: string, peers: Peer[]): void {
     const now = new Date().toISOString();
     this.state.originSeen.set(origin, Date.now());
+    // a replica's sign of life is its origin's sync (design 00 chapter 7)
+    for (const p of peers) this.dropNameMarks(p.id);
     const incoming = new Set<string>();
     for (const p of peers) {
       const local = this.state.peers.get(p.id);
@@ -765,7 +881,11 @@ export class BrokerHandlers {
       const key = `${from}:${m.id}`;
       const dup = this.recentMeshKeys.has(key) || this.state.messages.some((x) => x.mesh_key === key);
       if (!dup) {
-        this.queue({ ...m, id: this.state.nextMsgId++, delivered: 0, acknowledged: 0, mesh_key: key });
+        // envelope (design 5.18): the same check as /send-message; a bad one is dropped and the message is queued without it
+        const { envelope: rawEnvelope, ...rest } = m;
+        const env = rawEnvelope === undefined ? null : checkEnvelope(rawEnvelope);
+        if (env && !env.ok) log.warn(`mesh: dropped the envelope of message ${key} (message kept): ${env.error}`);
+        this.queue({ ...rest, ...(env?.ok ? { envelope: env.envelope } : {}), id: this.state.nextMsgId++, delivered: 0, acknowledged: 0, mesh_key: key });
         this.recentMeshKeys.add(key);
         this.clearWatchOnReply(m.to_id, m.from_id, m.mode);
         if (this.recentMeshKeys.size > MESH_KEY_MEMORY) this.recentMeshKeys.delete(this.recentMeshKeys.values().next().value!);
