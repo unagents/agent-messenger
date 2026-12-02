@@ -37,15 +37,16 @@ vi.mock("../../core/src/broker.js", async (importOriginal) => {
 });
 
 const TOKEN = "lib-test-token";
-/** A port nothing listens on (for the unreachable-broker case): the OS picks it, then it is released. */
-async function freePorts(n: number): Promise<number[]> {
-  const out: number[] = [];
-  for (let i = 0; i < n; i++) {
-    const s = createServer();
-    out.push(await listenFree(s));
-    await new Promise((r) => s.close(r));
-  }
-  return out;
+/**
+ * A port no broker answers on (for the unreachable-broker case). It stays held by a server that drops every connection
+ * (health fails like an unreachable broker): a released port could be taken by another file's broker in a full run,
+ * and connect would then reach it (401 on /register instead of "autoStartBroker is off").
+ */
+let spareServer: ReturnType<typeof createServer> | null = null;
+async function holdDeadPort(): Promise<number> {
+  const s = createServer((c) => c.destroy());
+  spareServer = s;
+  return listenFree(s);
 }
 
 async function until(pred: () => boolean | Promise<boolean>, ms: number): Promise<boolean> {
@@ -135,7 +136,7 @@ beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "am-lib-"));
   origHome = process.env.HOME;
   process.env.HOME = dir;
-  [spare] = await freePorts(1);
+  spare = await holdDeadPort();
   ({ proc: broker, port } = await startBrokerPort({
     ...baseEnv(),
     HOME: dir,
@@ -160,6 +161,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await a?.close().catch(() => {});
+  if (spareServer) await new Promise((r) => spareServer?.close(r));
   if (broker && broker.exitCode === null) {
     await new Promise<void>((resolve) => {
       broker.once("exit", () => resolve());
