@@ -367,13 +367,17 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       await ensureBroker(cfg, env, broker, r, log, autoStart, stop);
       if (closed) return; // close() won the race: never re-register after it
       if (stale()) return;
-      await registerPeer(broker, peer, log, wireDecls(protocols), undefined, stop);
-      if (sig !== null && sig.aborted) {
-        // the start stopped while /register was answered: take the new registration back (undoStart knows the old id)
-        if (peer.id && peer.id !== prevId) await broker.post("/unregister", { id: peer.id }).catch(() => {});
-        peer.id = null;
+      // register into a copy: the id is taken over only while this resolution is still current (形108 (2))
+      const reg = { ...peer, id: null as string | null };
+      await registerPeer(broker, reg, log, wireDecls(protocols), undefined, stop);
+      if (closed || stale()) {
+        // stopped (a failed / stopped start, close(), or a newer resolution) while /register was answered: take this
+        // registration back. The id the session holds now (the start's own, which undoStart takes back, or a newer
+        // resolution's) is left alone (形108 (2)(3))
+        if (reg.id && reg.id !== peer.id) await broker.post("/unregister", { id: reg.id }).catch(() => {});
         return;
       }
+      peer.id = reg.id;
       regGen = regGen + 1;
       if (closed) return; // closed during the NAME_PENDING wait: no definitions resent (close() unregisters)
       // a re-registered peer starts without bodies at the broker: send every definition again (design 5.5)
