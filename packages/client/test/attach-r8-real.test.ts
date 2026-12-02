@@ -1,5 +1,5 @@
 /**
- * Form 114 (1)(2)(3)(6) with the real AgentMessenger and loopback brokers (R8 P1-P3 as tests). Isolation as
+ * Form 114 (1)(2)(3) with the real AgentMessenger and loopback brokers (R8 P1-P3 as tests). Isolation as
  * attach-real.test.ts. One messenger at a time: each test closes its own.
  */
 import type { ChildProcess } from "node:child_process";
@@ -10,9 +10,8 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { AgentMessenger, ALREADY_ATTACHED, CALL_CANCELLED } from "../../core/src/index.js";
+import { AgentMessenger, ALREADY_ATTACHED } from "../../core/src/index.js";
 import { CONFIRM_TOOL_DESCRIPTOR } from "../../core/src/channel.js";
-import type { McpServerLike } from "../../core/src/attach.js";
 import { baseEnv, sleep, startBrokerPort } from "./helpers.js";
 
 const TOKEN = "attach-real-token";
@@ -56,9 +55,7 @@ async function until(pred: () => boolean, ms: number): Promise<boolean> {
 async function setup(name: string, p = port, connect = true) {
   const m = new AgentMessenger({ env: env(p, name), log: () => {} });
   const server = new Server({ name: "t", version: "0" }, { capabilities: {}, instructions: m.instructions() });
-  // the SDK's Server is not assignable to McpServerLike under strict types (fallbackRequestHandler's request type):
-  // left to the design (report of M2), cast here
-  await m.attach(server as unknown as McpServerLike);
+  await m.attach(server);
   const notes: { method: string; params?: any }[] = [];
   const client = new Client({ name: "c", version: "0" });
   client.fallbackNotificationHandler = async (n) => void notes.push(n as any);
@@ -174,23 +171,8 @@ describe("attach fixes of form 114 (real AgentMessenger, real brokers)", () => {
     const m = new AgentMessenger({ env: env(port, "r8-closed"), log: () => {} });
     await m.close();
     const server = new Server({ name: "t", version: "0" }, { capabilities: {} });
-    await expect(m.attach(server as unknown as McpServerLike)).rejects.toMatchObject({ code: ALREADY_ATTACHED });
+    await expect(m.attach(server)).rejects.toMatchObject({ code: ALREADY_ATTACHED });
     expect(server.fallbackRequestHandler).toBeUndefined();
     expect(server.oninitialized).toBeUndefined();
-  });
-
-  it("(6) a check_messages tool call cancelled while it took the messages puts them back as unread", async () => {
-    const s = await setup("r8-cancel");
-    await send("r8-cancel", "keep me", "pull");
-    await sleep(300);
-    const ac = new AbortController();
-    const call = s.m.tools.call("check_messages", {}, { signal: ac.signal });
-    setTimeout(() => ac.abort(), 0);
-    const r = await call;
-    expect(JSON.stringify(r.content)).toContain(CALL_CANCELLED);
-    await sleep(300);
-    const again = await s.m.check_messages();
-    expect(again.messages.map((m) => m.text)).toEqual(["keep me"]);
-    await s.done();
   });
 });

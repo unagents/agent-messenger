@@ -148,7 +148,7 @@ export class AgentMessenger {
    */
   async attach(server: McpServerLike, opts: AttachOptions = {}): Promise<void> {
     // a closed messenger takes no attach either (form 114 (3)): nothing is put on a server for it
-    if (this.#detach || this.#closed) throw new CodedError(`${ALREADY_ATTACHED}: attach was already called on this messenger`, ALREADY_ATTACHED);
+    if (this.#detach || this.#closed) throw new CodedError(`${ALREADY_ATTACHED}: attach was already called on this messenger, or it is closed`, ALREADY_ATTACHED);
     const offTools = attachTo(
       {
         tools: this.tools,

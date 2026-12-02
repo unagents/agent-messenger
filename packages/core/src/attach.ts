@@ -16,7 +16,8 @@ const METHOD_NOT_FOUND = -32601;
 /** The members of the SDK's Server that attach uses (design 5.15). */
 export interface McpServerLike {
   registerCapabilities(capabilities: object): void;
-  fallbackRequestHandler?: (request: { method: string; params?: unknown }, extra: { signal: AbortSignal }) => Promise<unknown>;
+  // a method (not a function property): the SDK's Server, whose request type is narrower, is assignable under strict
+  fallbackRequestHandler?(request: { method: string; params?: unknown }, extra: { signal: AbortSignal }): Promise<unknown>;
   notification(n: { method: string; params?: unknown }): Promise<void>;
   oninitialized?: () => void;
 }

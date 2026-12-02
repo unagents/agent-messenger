@@ -97,7 +97,7 @@ export interface MessengerClient {
   readonly peer: PeerState;
   /** For tool hosts (MCP SDK, toolkit). Context = { broker, peer, inbox }. */
   readonly registry: ToolRegistry;
-  /** @internal (attach, form 114 (1)): called after the link moved to another broker (message ids are per broker). */
+  /** @internal (attach, form 114 (1)): called when the inbox first fetches from another broker (ids are per broker). */
   onBrokerSwitch(fn: () => void): () => void;
   /** @internal (attach, form 114 (2)): called after the inbox acknowledged a message the handlers took. */
   onAcked(fn: (id: number) => void): () => void;
@@ -290,17 +290,6 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
   /** the re-resolution in progress (close() waits for it) */
   let inflightReresolve: Promise<void> | null = null;
   let streamRestartPending = false;
-  /** attach's listeners of a broker switch (form 114 (1)) */
-  const switchListeners = new Set<() => void>();
-  const brokerSwitched = (): void => {
-    for (const fn of [...switchListeners]) {
-      try {
-        fn();
-      } catch {
-        // a listener that throws changes nothing in the link
-      }
-    }
-  };
   /** the stream was closed by bye(replaced): reconnect after the next registration check (design 形80) */
   let streamReplaced = false;
   /** a fetch was skipped while resolving: run it when the resolution is over */
@@ -399,7 +388,6 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       failSince = null;
       // a new broker, a new id (the stream still holds the old one) or a stream closed by bye(replaced): reconnect
       if (prev !== broker.getUrl() || prevId !== peer.id || streamReplaced) streamRestartPending = true;
-      if (prev !== broker.getUrl()) brokerSwitched();
     } catch (e) {
       if (sig !== null && sig.aborted) return; // a stopped start's re-resolve: any error, not a failure (形100 (3)・形105 (2))
       if (e instanceof CodedError && e.code === NAME_TAKEN && !closed) {
@@ -847,7 +835,6 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       }
       if (peer.id) {
         await inbox.carryOver(); // unread messages of the old broker stay readable here
-        brokerSwitched();
         await broker.post("/unregister", { id: peer.id }).catch(() => {}); // best effort
         broker.setUrl(target);
         try {
@@ -922,10 +909,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
   return {
     peer,
     registry,
-    onBrokerSwitch(fn) {
-      switchListeners.add(fn);
-      return () => void switchListeners.delete(fn);
-    },
+    onBrokerSwitch: (fn) => inbox.onBrokerSwitch(fn),
     connect,
     close,
     async send(to, text, delivery, meta) {

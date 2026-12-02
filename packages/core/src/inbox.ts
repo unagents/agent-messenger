@@ -75,6 +75,8 @@ export interface Inbox {
   restore(messages: InboundMessage[]): void;
   /** @internal (attach, form 114 (2)): called after a message the handlers took was acknowledged. Returns the remover. */
   onAcked(fn: (id: number) => void): () => void;
+  /** @internal (attach, form 114 (1)): called when a fetch first goes to another broker (ids are per broker). */
+  onBrokerSwitch(fn: () => void): () => void;
 }
 
 const MAX_BUFFER = 200;
@@ -88,7 +90,7 @@ function errorMessage(e: unknown): string {
 }
 
 export function createInbox(opts: {
-  broker: Pick<BrokerClient, "post">;
+  broker: Pick<BrokerClient, "post"> & Partial<Pick<BrokerClient, "getUrl">>;
   peer: PeerState;
   log: Logger;
   notifier?: Notifier;
@@ -104,6 +106,9 @@ export function createInbox(opts: {
   const notifiedIds = new Set<number>();
   const handlers: MessageHandler[] = [];
   const ackListeners = new Set<(id: number) => void>();
+  const switchListeners = new Set<() => void>();
+  /** the broker the last fetch went to: a fetch from another one is a switch (set_broker or a re-resolve) */
+  let fetchedUrl: string | null = null;
   /** buffered ids a handler left unread (KEEP_UNREAD): dispatch skips them; checkMessages takes them */
   const kept = new Set<number>();
   /** messages carried over from a previous broker (see `carryOver`); already acknowledged there */
@@ -330,6 +335,17 @@ export function createInbox(opts: {
 
   async function pollOnce(push: boolean) {
     if (stopped || !peer.id) return;
+    const url = broker.getUrl?.() ?? null;
+    if (url !== null && fetchedUrl !== null && url !== fetchedUrl) {
+      for (const fn of [...switchListeners]) {
+        try {
+          fn();
+        } catch {
+          // a listener that throws changes nothing in the fetch
+        }
+      }
+    }
+    if (url !== null) fetchedUrl = url;
     await retryAcks();
     const result = await broker.post("/poll-messages", { id: peer.id });
     // channel-push (design 5.3, decision 2): a message the broker announced on /events is already "delivered",
@@ -488,5 +504,10 @@ export function createInbox(opts: {
     return () => void ackListeners.delete(fn);
   }
 
-  return { poll, checkMessages, onMessage, carryOver, redeliverKept, stop, restore, onAcked };
+  function onBrokerSwitch(fn: () => void): () => void {
+    switchListeners.add(fn);
+    return () => void switchListeners.delete(fn);
+  }
+
+  return { poll, checkMessages, onMessage, carryOver, redeliverKept, stop, restore, onAcked, onBrokerSwitch };
 }

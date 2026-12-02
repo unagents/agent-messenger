@@ -235,3 +235,49 @@ describe("attach fixes of form 114 (4)(5)", () => {
     expect(a.initCalls.n).toBe(2);
   });
 });
+
+describe("form 114 (6): a cancelled check_messages", () => {
+  it("puts back what it took when the cancel came while it took them", async () => {
+    const { TOOL_DEFS } = await import("../src/tools/defs.js");
+    const def = TOOL_DEFS.find((d) => d.name === "check_messages")!;
+    const ac = new AbortController();
+    const restored: InboundMessage[][] = [];
+    const taken = [msg(7, "pull", "keep me")];
+    const inbox = {
+      checkMessages: async () => {
+        ac.abort(); // the cancel arrives while the messages are taken
+        return taken;
+      },
+      restore: (l: InboundMessage[]) => void restored.push(l),
+    };
+    const r = await def.handler({}, { inbox, signal: ac.signal } as any);
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toBe(CALL_CANCELLED_TEXT);
+    expect(restored).toEqual([taken]);
+  });
+});
+
+describe("M2 decision 2: a pull that comes while the kept ones are redelivered after the confirm", () => {
+  it("joins the one unread notice of the kept ones (form 112 (2))", async () => {
+    const a = await attached();
+    await a.deliver(msg(1, "pull"));
+    await a.deliver(msg(2, "pull"));
+    expect(a.kinds().filter((k) => k === "unread")).toEqual([]);
+    // during the redelivery (inside the confirm's batch) a new pull arrives
+    let during: Promise<void> | null = null;
+    let confirmed = false;
+    a.target.on("message", async (e, next) => {
+      if (confirmed && e.id === 1 && !during) {
+        during = a.deliver(msg(3, "pull"));
+        await tick(10);
+      }
+      await next();
+    });
+    confirmed = true;
+    await a.confirm();
+    await during;
+    await tick();
+    const unread = a.sent.filter((n) => n.params?.meta?.kind === "unread");
+    expect(unread.map((n) => n.params.meta.count)).toEqual(["3"]);
+  });
+});

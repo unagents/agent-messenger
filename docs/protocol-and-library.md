@@ -39,6 +39,7 @@ export default defineNuxtConfig({
 - 呼ぶ順: `attach(server)` → `messenger.connect()` → `server.connect(transport)`。
   - `attach` は `server.connect` の前に呼ぶ。後だと `MCP_ALREADY_CONNECTED`。
   - `attach` は `messenger.connect()` の前に呼ぶ。後に呼ぶと、それまでに届いた ping は捨てられる（push は channel の確認の後に出る）。
-- `attach` は 1 つの `AgentMessenger` に 1 回だけ。2 回目は `ALREADY_ATTACHED`（`close()` の後も同じ）。`close()` で `attach` の listener は外れる。
+    - connect の後の `attach` を code では拒まない（形114 (9)）。前に呼ぶのは利用者の側の決まり。
+- `attach` は 1 つの `AgentMessenger` に 1 回だけ。2 回目は `ALREADY_ATTACHED`。`close()` の後は、attach していない messenger でも `ALREADY_ATTACHED`（server に何も付けない。形114 (3)）。`close()` で `attach` の listener は外れる。
 - 取り消された道具の呼び出し（MCP の `notifications/cancelled`）の結果は、`CALL_CANCELLED: …` の error の結果。
 - channel の部品（`createChannelGate`・知らせを組む関数・`confirm_channel` の定義・文の定数）は `@unagents/messenger-core/channel` から出る。
