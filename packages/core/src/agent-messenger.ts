@@ -1,13 +1,31 @@
 import { createMessengerClient } from "./messenger.js";
 import type { MessengerClient, MessengerClientOptions } from "./messenger.js";
 import type { PeerState } from "./peer.js";
+import type { BrokerInfo } from "./broker-info.js";
+import type { ProtocolInfo } from "./protocols.js";
 
-/** Options of `AgentMessenger` (design 5.2). Same as the library options of `createMessengerClient` for now. */
-export type AgentMessengerOptions = MessengerClientOptions;
+/** Options of `AgentMessenger` (design 5.2): the library options of `createMessengerClient`, plus `protocols`. */
+export type AgentMessengerOptions = Omit<MessengerClientOptions, "startup"> & {
+  /** Same as `set_protocol` before connect (design 5.6): loaded and declared by connect (step 5). */
+  protocols?: { repo: string; version?: string }[];
+};
+
+/** The startup notes `connect` uses (design 5.2, step 1 pin and step 5 protocols). */
+type StartupNotes = { checkFeatures: boolean; protocols: { repo: string; version?: string }[]; pin: string | null };
+
+function fieldOf(arg: unknown, key: string): unknown {
+  return typeof arg === "string" ? arg : arg !== null && typeof arg === "object" ? (arg as Record<string, unknown>)[key] : undefined;
+}
 
 function valueOf(arg: unknown, key: string): string {
-  const v = typeof arg === "string" ? arg : arg !== null && typeof arg === "object" ? (arg as Record<string, unknown>)[key] : undefined;
+  const v = fieldOf(arg, key);
   if (typeof v !== "string") throw new TypeError(`${key} must be a string (got ${typeof v})`);
+  return v;
+}
+
+function optionalOf(arg: unknown, key: string): string | undefined {
+  const v = arg === undefined ? undefined : fieldOf(arg, key);
+  if (v !== undefined && typeof v !== "string") throw new TypeError(`${key} must be a string (got ${typeof v})`);
   return v;
 }
 
@@ -18,10 +36,29 @@ function valueOf(arg: unknown, key: string): string {
  */
 export class AgentMessenger {
   readonly #c: MessengerClient;
+  readonly #startup: StartupNotes;
   #connected = false;
+  #closed = false;
+  /** the connect in progress: set_* called meanwhile wait for it (master-cap decision, form 90) */
+  #connecting: Promise<void> | null = null;
 
   constructor(options: AgentMessengerOptions = {}) {
-    this.#c = createMessengerClient(options);
+    const { protocols, ...rest } = options;
+    this.#startup = { checkFeatures: true, protocols: (protocols ?? []).map((p) => ({ ...p })), pin: null };
+    this.#c = createMessengerClient({ ...rest, startup: this.#startup });
+  }
+
+  /**
+   * Where a set_* goes: "note" before connect; "send" after it. During a connect: wait for it, then send; when the
+   * connect fails or is aborted, end with its error (form 90).
+   */
+  async #route(): Promise<"note" | "send"> {
+    if (this.#connected) return "send";
+    if (!this.#connecting) return "note";
+    await this.#connecting;
+    // close() won the race with connect (it resolves without a link): end like a closed client, send nothing
+    if (this.#closed) throw new Error("client closed");
+    return "send";
   }
 
   get peer(): Readonly<PeerState> {
@@ -30,27 +67,68 @@ export class AgentMessenger {
 
   /** Start: find the broker, register (waiting out NAME_PENDING), open /events. Fails with a coded error (design 5.2). */
   async connect(options: { signal?: AbortSignal } = {}): Promise<void> {
-    await this.#c.connect(options.signal ? { signal: options.signal } : undefined);
-    this.#connected = true;
+    const p = this.#c.connect(options.signal ? { signal: options.signal } : undefined);
+    this.#connecting = p;
+    try {
+      await p;
+      this.#connected = true;
+    } finally {
+      if (this.#connecting === p) this.#connecting = null;
+    }
   }
 
   close(): Promise<void> {
+    this.#closed = true;
     return this.#c.close();
   }
 
   /** Before connect: noted (the registration uses it). After: sent to the broker, like the tool. */
   async set_name(arg: string | { name: string }): Promise<{ name: string }> {
     const name = valueOf(arg, "name");
-    if (!this.#connected) this.#c.peer.name = name;
+    if ((await this.#route()) === "note") this.#c.peer.name = name;
     else await this.#c.setName(name);
     return { name };
   }
 
   async set_summary(arg: string | { summary: string }): Promise<{ summary: string }> {
     const summary = valueOf(arg, "summary");
-    if (!this.#connected) this.#c.peer.summary = summary;
+    if ((await this.#route()) === "note") this.#c.peer.summary = summary;
     else await this.#c.setSummary(summary);
     return { summary };
+  }
+
+  /** Before connect: noted (connect loads and declares it, step 5). After: loaded and declared, like the tool. */
+  async set_protocol(arg: string | { repo: string; version?: string }): Promise<ProtocolInfo | { repo: string; version?: string }> {
+    const repo = valueOf(arg, "repo");
+    const version = typeof arg === "object" ? optionalOf(arg, "version") : undefined;
+    if ((await this.#route()) === "send") return this.#c.setProtocol(repo, version);
+    const note = version === undefined ? { repo } : { repo, version };
+    const i = this.#startup.protocols.findIndex((p) => p.repo === repo);
+    if (i === -1) this.#startup.protocols.push(note);
+    else this.#startup.protocols[i] = note;
+    return { ...note };
+  }
+
+  /**
+   * Before connect: drops the noted protocols (all, or those whose repo is `name` or ends with `/name`). After: like the
+   * tool. Resolves with the number removed.
+   */
+  async unset_protocol(arg?: string | { name?: string }): Promise<{ removed: number }> {
+    const name = optionalOf(arg, "name");
+    if ((await this.#route()) === "send") return { removed: await this.#c.unsetProtocolCount(name) };
+    const before = this.#startup.protocols.length;
+    this.#startup.protocols =
+      name === undefined ? [] : this.#startup.protocols.filter((p) => p.repo !== name && !p.repo.endsWith(`/${name}`));
+    return { removed: before - this.#startup.protocols.length };
+  }
+
+  /** Before connect: notes the pin (first in the resolution order; `set_broker()` drops it). After: like the tool. */
+  async set_broker(arg?: string | { url?: string; persist?: boolean }): Promise<BrokerInfo | { url: string | null }> {
+    const url = optionalOf(arg, "url");
+    const persist = typeof arg === "object" && arg !== null && arg.persist === true;
+    if ((await this.#route()) === "send") return this.#c.setBroker(url, { persist });
+    this.#startup.pin = url ?? null;
+    return { url: url ?? null };
   }
 
   // --- copies of the current library API (0.14.x; removed in 0.15.0) ---

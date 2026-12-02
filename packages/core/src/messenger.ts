@@ -36,6 +36,8 @@ import { VERSION } from "./version.js";
 /** connect() step 2 codes (design 5.2) */
 export const BROKER_UNREACHABLE = "BROKER_UNREACHABLE";
 export const BROKER_START_FAILED = "BROKER_START_FAILED";
+export const BROKER_TOO_OLD = "BROKER_TOO_OLD";
+export const PROTOCOL_LOAD_FAILED = "PROTOCOL_LOAD_FAILED";
 
 /**
  * Library API: connect one peer to the broker (resolution, heartbeat, re-resolution) and
@@ -69,6 +71,11 @@ export interface MessengerClientOptions {
    * host once. The stdio host exits 1; a library only gets told.
    */
   onFailed?: (error: CodedError) => void;
+  /**
+   * Internal (AgentMessenger): the startup steps of design 5.2 that the current stdio host does not take yet — step 3
+   * (an old broker fails the start with BROKER_TOO_OLD) and step 5 (load and declare `protocols`, PROTOCOL_LOAD_FAILED).
+   */
+  startup?: { checkFeatures?: boolean; protocols?: { repo: string; version?: string }[]; pin?: string | null };
   /** Test seam: shorter stream timings. Not part of the public API. */
   streamTiming?: { keepaliveTimeoutMs?: number; reconnectMinMs?: number; reconnectMaxMs?: number };
 }
@@ -96,6 +103,8 @@ export interface MessengerClient {
   setProtocol(repo: string, version?: string): Promise<ProtocolInfo>;
   /** Stop serving `name`, or every protocol when omitted. */
   unsetProtocol(name?: string): Promise<void>;
+  /** @internal AgentMessenger: like unsetProtocol, resolving with the number removed. */
+  unsetProtocolCount(name?: string): Promise<number>;
   /** The definition the broker holds for `name` (latest version when omitted). */
   getProtocol(name: string, version?: string): Promise<ProtocolDetail>;
   /** The broker in use, where it came from, the saved one and the brokers discovery finds right now. */
@@ -424,32 +433,80 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     }
   }
 
-  /** closeAbort, plus the caller's connect signal when given */
-  function connectSignal(signal?: AbortSignal): AbortSignal {
-    if (!signal) return closeAbort.signal;
+  /** closeAbort, plus the caller's connect signal when given; `dispose` removes the listeners once connect is over */
+  function connectSignal(signal?: AbortSignal): { signal: AbortSignal; dispose: () => void } {
+    if (!signal) return { signal: closeAbort.signal, dispose: () => {} };
     const ac = new AbortController();
     const stop = () => ac.abort();
-    if (signal.aborted || closeAbort.signal.aborted) ac.abort();
-    else {
-      signal.addEventListener("abort", stop, { once: true });
-      closeAbort.signal.addEventListener("abort", stop, { once: true });
+    if (signal.aborted || closeAbort.signal.aborted) {
+      ac.abort();
+      return { signal: ac.signal, dispose: () => {} };
     }
-    return ac.signal;
+    signal.addEventListener("abort", stop, { once: true });
+    closeAbort.signal.addEventListener("abort", stop, { once: true });
+    return {
+      signal: ac.signal,
+      dispose: () => {
+        signal.removeEventListener("abort", stop);
+        closeAbort.signal.removeEventListener("abort", stop);
+      },
+    };
+  }
+
+  /** Step 5 (design 5.2): load and declare the noted protocols in order; on a failure undo the start and throw. */
+  async function loadStartupProtocols(list: { repo: string; version?: string }[]): Promise<void> {
+    for (const p of list) {
+      if (closed) return;
+      try {
+        await setProtocolDef(protocolEnv, p.repo, p.version);
+      } catch (e) {
+        await undoStart();
+        const err = new CodedError(`${PROTOCOL_LOAD_FAILED}: ${p.repo}: ${errorMessage(e)}`, PROTOCOL_LOAD_FAILED);
+        (err as Error & { cause?: unknown }).cause = e;
+        throw err;
+      }
+    }
+  }
+
+  /** Undo a start that failed after the registration: take back the declarations and the registration (best effort). */
+  async function undoStart(): Promise<void> {
+    if (!peer.id) return;
+    if (protocols.declared.length > 0) await unsetProtocolDef(protocolEnv).catch(() => {});
+    await broker.post("/unregister", { id: peer.id }).catch(() => {});
+    peer.id = null;
   }
 
   async function doConnect(signal?: AbortSignal): Promise<void> {
+    // a pin noted before connect (AgentMessenger set_broker) becomes the session pin, like set_broker after connect
+    if (pin === null && options.startup?.pin) pin = options.startup.pin;
     const resolved = await resolveBroker(cfg, broker, log, options.brokers, pin);
     current = resolved;
     await ensureBroker(cfg, env, broker, resolved, log, autoStart);
+    if (options.startup?.checkFeatures) {
+      const h = await broker.health();
+      if (!h) throw new CodedError(`Broker at ${broker.getUrl()} is not reachable`, BROKER_UNREACHABLE);
+      if (!(h.features ?? []).includes("events")) {
+        throw new CodedError(`${BROKER_TOO_OLD}: broker at ${broker.getUrl()} does not serve /events (upgrade it)`, BROKER_TOO_OLD);
+      }
+    }
 
     peer.gitRoot = detectGitRoot(peer.cwd);
     peer.tty = detectTty();
     log(`v${VERSION} host=${peer.hostname} broker=${broker.getUrl()} (${resolved.isLocal ? "local" : "remote"}, via ${resolved.source})`);
     log(`cwd=${peer.cwd} git_root=${peer.gitRoot ?? "(none)"} tty=${peer.tty ?? "(unknown)"} name=${peer.name || "(unset)"}`);
 
-    await registerPeer(broker, peer, log, wireDecls(protocols), undefined, connectSignal(signal));
+    const cs = connectSignal(signal);
+    try {
+      await registerPeer(broker, peer, log, wireDecls(protocols), undefined, cs.signal);
+    } finally {
+      cs.dispose();
+    }
     regGen = regGen + 1;
     if (closed) return; // close() won the race: it unregisters, no timers
+    if (options.startup?.protocols?.length) {
+      await loadStartupProtocols(options.startup.protocols);
+      if (closed) return;
+    }
 
     // Messages arrive on the /events stream (no polling timer). The heartbeat stays: a safety net for a silent
     // disconnect; if the broker no longer knows us (restart, stale cleanup), re-register.
@@ -481,6 +538,10 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     heartbeatTimer = null;
     // a re-resolution already in progress must finish (it will not register) before we unregister
     if (inflightReresolve) await inflightReresolve.catch(() => {});
+    // take back the protocol declarations first (design 5.2: unset-protocol → unregister → close /events)
+    if (peer.id && options.startup && protocols.declared.length > 0) {
+      await unsetProtocolDef(protocolEnv).catch(() => {});
+    }
     // unregister → wait for the answer → close /events, so watchers see reason "unregistered"
     if (peer.id) {
       try {
@@ -659,6 +720,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     async unsetProtocol(name) {
       await unsetProtocolDef(protocolEnv, name);
     },
+    unsetProtocolCount: (name) => unsetProtocolDef(protocolEnv, name),
     getProtocol(name, version) {
       return getProtocolDef(protocolEnv, name, version);
     },
