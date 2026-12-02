@@ -75,7 +75,6 @@ export function formatMessage(m: InboundMessage): string {
   return `From ${who}${host} at ${m.sent_at}:\n${m.protocol_line ? `${m.protocol_line}\n` : ""}${m.text}`;
 }
 
-/** POST /watch for this session; a missing route (older broker) or a refusal becomes a message, never a throw. */
 /** Waits for a set_name / set_summary method: null when it resolved, the broker's `error` when the broker refused; other errors are thrown on. */
 async function brokerRefusal(p: Promise<void>): Promise<string | null> {
   try {
@@ -88,6 +87,7 @@ async function brokerRefusal(p: Promise<void>): Promise<string | null> {
   }
 }
 
+/** POST /watch for this session; a missing route (older broker) or a refusal becomes a message, never a throw. */
 async function watchTarget(ctx: Parameters<ToolDef["handler"]>[1], target: string): Promise<{ ok: boolean; message: string }> {
   try {
     const r = await postWatch(ctx.broker, { id: ctx.peer.id as string, target });

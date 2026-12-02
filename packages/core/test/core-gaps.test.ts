@@ -272,6 +272,24 @@ describe("6.5 get_protocol and the 5 set_* after connect: the data matches the t
     expect({ name: m.peer.name, summary: m.peer.summary }).toEqual(before);
   });
 
+  // 形115 (1): the takeover goes through the method too (the tool's set_name moves to the inherited id); a thrown
+  // broker error stays "Error (set_name): <message>".
+  it("set_name tool: a takeover moves to the inherited id; a throw is Error (set_name): ...", async () => {
+    let boom = false;
+    const { m } = await setup({
+      "/set-name": () => {
+        if (boom) throw new Error("boom");
+        return { ok: true, id: "held" };
+      },
+    });
+    await m.connect();
+    expect(await toolText(m, "set_name", { name: "erin" })).toBe('Name set: "erin"');
+    expect(m.peer.id).toBe("held");
+    boom = true;
+    expect(await m.registry.call("set_name", { name: "fay" })).toEqual({ content: [{ type: "text", text: "Error (set_name): boom" }], isError: true });
+    expect(m.peer.name).toBe("erin");
+  });
+
   it("set_protocol, get_protocol, unset_protocol", async () => {
     const repo = protocolRepo("gp-proto");
     const manifest = { name: "gp-proto", version: "1.0.0", description: "demo", messages: { ping: { type: "object" } } };
