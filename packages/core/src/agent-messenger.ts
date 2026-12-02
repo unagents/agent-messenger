@@ -4,10 +4,36 @@ import type { LinkStateEvent, MessengerClient, MessengerClientOptions, SendResul
 import { CodedError } from "./peer.js";
 import type { PeerState } from "./peer.js";
 import type { BrokerInfo } from "./broker-info.js";
+import { KEEP_UNREAD } from "./inbox.js";
 import type { InboundMessage } from "./inbox.js";
 import { isMissingRoute, unsupportedMessage, UNWATCH_ROUTE, WATCH_ROUTE } from "./peer-watch.js";
 import type { ProtocolDetail, ProtocolInfo, ProtocolPeer } from "./protocols.js";
 import { normalizeVersion } from "./semver.js";
+
+/** The events of design 5.16 that carry a received message. */
+export type MessageEventName = "message" | "push" | "ping" | "peer_down";
+export type MessengerEventName = MessageEventName | "state";
+/** A handler of a message event: `next()` runs the one inside (the default action innermost). */
+export type MessageEventHandler = (event: InboundMessage, next: () => Promise<void>) => unknown;
+export type StateEventHandler = (event: LinkStateEvent, next: () => void) => unknown;
+/**
+ * The default action of a message event (design 5.16). Resolving with `"keep"` leaves the message unread (taken and
+ * acknowledged by check_messages); anything else acknowledges it. A throw leaves it and retries on the usual timer.
+ */
+export type DefaultEventAction = (event: InboundMessage) => "keep" | "ack" | Promise<"keep" | "ack">;
+
+/** Without attach (library, nuxt): what the current library does (design 5.16, the column without attach). */
+const LIBRARY_DEFAULTS: Record<MessageEventName, DefaultEventAction> = {
+  message: () => "keep", // unread; acknowledged when check_messages takes it
+  push: () => "keep", // unread (no channel to write it to)
+  ping: () => "ack", // dropped, acknowledged at once
+  peer_down: () => "keep", // unread; acknowledged when check_messages takes it
+};
+
+/** The event a received message belongs to, by its mode (an unknown or missing mode is a pull message). */
+function eventOf(mode: unknown): MessageEventName {
+  return mode === "push" ? "push" : mode === "ping" ? "ping" : mode === "peer_down" ? "peer_down" : "message";
+}
 
 /** watch_peer's data: the peer the broker watches for this session (design 5.4). */
 export type WatchResult = { target_id: string; target_name: string };
@@ -61,7 +87,62 @@ export class AgentMessenger {
   }
 
   /** handlers of the `state` event (design 5.16); the latest is the outermost */
-  #stateHandlers: ((event: LinkStateEvent, next: () => void) => unknown)[] = [];
+  #stateHandlers: StateEventHandler[] = [];
+  /** handlers of the message events; the latest is the outermost */
+  readonly #msgHandlers: Record<MessageEventName, MessageEventHandler[]> = { message: [], push: [], ping: [], peer_down: [] };
+  /** the default actions (innermost); attach replaces them through `setDefaultAction` */
+  readonly #defaults: Record<MessageEventName, DefaultEventAction> = { ...LIBRARY_DEFAULTS };
+  /** the one inbox handler that routes to the events while any message event has a handler */
+  #inboxOff: (() => void) | null = null;
+
+  /**
+   * @internal The seam for attach (design 5.15, 5.16): replace the default action of a message event (the column "with
+   * attach"). Returns a function that puts the previous one back.
+   */
+  setDefaultAction(name: MessageEventName, action: DefaultEventAction): () => void {
+    const prev = this.#defaults[name];
+    this.#defaults[name] = action;
+    return () => {
+      if (this.#defaults[name] === action) this.#defaults[name] = prev;
+    };
+  }
+
+  /** One received message through its event's handlers (outermost first) down to the default action. */
+  async #routeEvent(entry: InboundMessage): Promise<unknown> {
+    const name = eventOf(entry.mode);
+    const hs = this.#msgHandlers[name].slice();
+    let keep = false;
+    const pending: Promise<void>[] = [];
+    const call = (i: number): Promise<void> => {
+      if (i < 0) {
+        const p = Promise.resolve(this.#defaults[name]({ ...entry })).then((r) => {
+          if (r === "keep") keep = true;
+        });
+        p.catch(() => {}); // awaited below (Promise.all); a handler need not await next()
+        pending.push(p);
+        return p;
+      }
+      let calledNext: Promise<void> | null = null;
+      const next = () => (calledNext ??= call(i - 1));
+      const p = Promise.resolve(hs[i](entry, next)).then(() => calledNext ?? undefined);
+      p.catch(() => {});
+      pending.push(p);
+      return p;
+    };
+    await call(hs.length - 1);
+    await Promise.all(pending);
+    // not calling next(): taken by the program, acknowledged (design 5.16 ack); next(): the default action's rule
+    return keep ? KEEP_UNREAD : undefined;
+  }
+
+  #syncInbox(): void {
+    const any = (Object.keys(this.#msgHandlers) as MessageEventName[]).some((k) => this.#msgHandlers[k].length > 0);
+    if (any && !this.#inboxOff) this.#inboxOff = this.#c.onMessage((m) => this.#routeEvent(m) as Promise<void>);
+    else if (!any && this.#inboxOff) {
+      this.#inboxOff();
+      this.#inboxOff = null;
+    }
+  }
 
   #emitState(e: LinkStateEvent): void {
     // outermost first; next() calls the one inside, the innermost next() is the default (nothing; core logs it)
@@ -83,17 +164,29 @@ export class AgentMessenger {
     return this.#c.linkState();
   }
 
-  /** Define a handler of an event (design 5.16). Returns a function that removes it. */
-  on(name: "state", handler: (event: LinkStateEvent, next: () => void) => unknown): () => void {
-    if (name !== "state") throw new TypeError(`unknown event: ${String(name)}`);
-    this.#stateHandlers.push(handler);
-    return () => this.off(name, handler);
+  /**
+   * Define a handler of an event (design 5.16). A later handler wraps the earlier ones; `next()` calls the one inside,
+   * the innermost `next()` the default action. Returns a function that removes it. Sends nothing to the broker.
+   */
+  on(name: "state", handler: StateEventHandler): () => void;
+  on(name: MessageEventName, handler: MessageEventHandler): () => void;
+  on(name: MessengerEventName, handler: StateEventHandler | MessageEventHandler): () => void {
+    if (name === "state") this.#stateHandlers.push(handler as StateEventHandler);
+    else if (name in this.#msgHandlers) {
+      this.#msgHandlers[name as MessageEventName].push(handler as MessageEventHandler);
+      this.#syncInbox();
+    } else throw new TypeError(`unknown event: ${String(name)}`);
+    return () => this.off(name as "state", handler as StateEventHandler);
   }
 
-  off(name: "state", handler: (event: LinkStateEvent, next: () => void) => unknown): void {
-    if (name !== "state") return;
-    const i = this.#stateHandlers.lastIndexOf(handler);
-    if (i !== -1) this.#stateHandlers.splice(i, 1);
+  off(name: "state", handler: StateEventHandler): void;
+  off(name: MessageEventName, handler: MessageEventHandler): void;
+  off(name: MessengerEventName, handler: StateEventHandler | MessageEventHandler): void {
+    const list: unknown[] | undefined = name === "state" ? this.#stateHandlers : this.#msgHandlers[name as MessageEventName];
+    if (!list) return;
+    const i = list.lastIndexOf(handler);
+    if (i !== -1) list.splice(i, 1);
+    if (name !== "state") this.#syncInbox();
   }
 
   /**
@@ -192,7 +285,7 @@ export class AgentMessenger {
 
   async list_peers(args: { scope?: PeerScope; protocol?: string; version?: string } = {}): Promise<ProtocolPeer[]> {
     this.#ready();
-    const scope = args.scope ?? "all";
+    const scope = (typeof args.scope === "string" ? args.scope : "all") as PeerScope;
     const protocol = args.protocol === undefined || args.protocol === "" ? undefined : String(args.protocol);
     const version = protocol === undefined || args.version === undefined || args.version === "" ? undefined : normalizeVersion(String(args.version));
     return this.#c.listPeers(scope, { protocol, version });
@@ -201,7 +294,8 @@ export class AgentMessenger {
   async send_message(args: { to: string; message: string; delivery?: "pull" | "push"; meta?: MessageMeta; await_reply?: boolean }): Promise<SendMessageResult> {
     this.#ready();
     const r: SendMessageResult = await this.#c.send(String(args.to), String(args.message), args.delivery, args.meta);
-    if (args.await_reply !== true) return r;
+    const awaitReply = (args.await_reply as unknown) === true || (args.await_reply as unknown) === "true";
+    if (!awaitReply) return r;
     try {
       r.watch = await this.watch_peer({ to: r.to_id ?? args.to });
     } catch (e) {
@@ -212,7 +306,7 @@ export class AgentMessenger {
 
   async send_ping(args: { to: string; subject?: string }): Promise<SendResult> {
     this.#ready();
-    return this.#c.ping(String(args.to), args.subject);
+    return this.#c.ping(String(args.to), args.subject === undefined ? undefined : String(args.subject));
   }
 
   async check_messages(): Promise<{ messages: InboundMessage[] }> {
@@ -222,7 +316,7 @@ export class AgentMessenger {
 
   async get_protocol(args: { name: string; version?: string }): Promise<ProtocolDetail> {
     this.#ready();
-    return this.#c.getProtocol(String(args.name), args.version);
+    return this.#c.getProtocol(String(args.name), args.version === undefined ? undefined : String(args.version));
   }
 
   async get_broker(): Promise<BrokerInfo> {
@@ -239,7 +333,8 @@ export class AgentMessenger {
       return { target_id: r.target_id, target_name: r.target_name };
     } catch (e) {
       if (isMissingRoute(e, WATCH_ROUTE)) throw new Error(unsupportedMessage(WATCH_ROUTE));
-      throw e;
+      if (e instanceof Error && e.message.startsWith("Failed to watch: ")) throw e;
+      throw new Error(`Failed to watch: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
 
@@ -251,7 +346,8 @@ export class AgentMessenger {
       return { removed: r.removed ?? 0 };
     } catch (e) {
       if (isMissingRoute(e, UNWATCH_ROUTE)) throw new Error(unsupportedMessage(UNWATCH_ROUTE));
-      throw e;
+      if (e instanceof Error && e.message.startsWith("Failed to unwatch: ")) throw e;
+      throw new Error(`Failed to unwatch: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
 

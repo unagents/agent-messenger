@@ -269,6 +269,8 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
   let resolveGen = 0;
   /** the signal of the connect in progress (null when none): a re-resolve during the start stops with it (形100 (3)) */
   let startSig: AbortSignal | null = null;
+  /** aborts startSig when the start fails for any reason (形105 (1)) */
+  let startFail: AbortController | null = null;
 
   // --- Link health + re-resolve ---
   //
@@ -577,6 +579,8 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
 
   /** Undo a start that failed after the registration: take back the declarations and the registration (best effort). */
   async function undoStart(): Promise<void> {
+    // the start has failed: stop its re-resolve before the undo, so a late /register cannot slip past it (形105 (1))
+    startFail?.abort();
     if (!peer.id) return;
     if (protocols.declared.length > 0) await unsetProtocolDef(protocolEnv).catch(() => {});
     await broker.post("/unregister", { id: peer.id }).catch(() => {});
@@ -588,8 +592,9 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     // listeners go when connect is over
     const cs = connectSignal(signal);
     // a start that fails for any reason (not only its signal) stops the re-resolve it began too (形105 (1))
-    const startFail = new AbortController();
-    const ss0 = AbortSignal.any([cs.signal, startFail.signal]);
+    const sf = new AbortController();
+    startFail = sf;
+    const ss0 = AbortSignal.any([cs.signal, sf.signal]);
     startSig = ss0;
     setLink("starting");
     try {
@@ -599,13 +604,14 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       const ss = stream.state();
       setLink(ss === "old_broker" ? "old_broker" : ss === "backoff" ? "reconnecting" : "connected", ss === "old_broker" || ss === "backoff" ? linkErr(stream.error()) : null);
     } catch (e) {
-      startFail.abort();
+      sf.abort();
       // a failed start leaves the link idle (connect may be called again), with the error
       if (!closed) setLink("idle", e instanceof CodedError ? e : new CodedError(errorMessage(e), "UNKNOWN"));
       throw e;
     } finally {
       cs.dispose();
       if (startSig === ss0) startSig = null;
+      if (startFail === sf) startFail = null;
     }
   }
 
