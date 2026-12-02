@@ -201,8 +201,9 @@ describe("mcp stdio", () => {
     const again = after.find((p) => p.name === "cap-reg");
     expect(again, "re-registered").toBeTruthy();
     expect(again!.id).not.toBe(me!.id);
-    // whichever of the heartbeat and the /events stream sees the unknown peer first re-registers (once)
-    expect(cap.stderrText()).toMatch(/Heartbeat rejected \(unknown peer \(re-register\)\) — re-registering|Re-resolving broker \(events: unknown peer\)/);
+    // whichever of the heartbeat and the /events stream sees the unknown peer first re-registers (once); /unregister
+    // sends bye(replaced), after which the next heartbeat tick registers again (design 形80)
+    expect(cap.stderrText()).toMatch(/Heartbeat rejected \(unknown peer \(re-register\)\) — re-registering|Re-resolving broker \(events: (unknown peer|bye\(replaced\))\)/);
     // re-registered once: after a few heartbeats there is one peer of that name (no leftover of a second registration)
     await sleep(1000);
     const settled = await post<{ id: string; name: string }[]>("/list-peers", { scope: "all", cwd: "/", git_root: null });
