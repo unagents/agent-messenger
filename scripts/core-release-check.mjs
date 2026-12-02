@@ -8,7 +8,8 @@
  * Steps (each prints PASS / FAIL):
  *   1. `npm pack` packages/core; the js and d.ts in the tarball import only `node:*` and their own files
  *      (no @unagents/* package, no workspace path), and package.json has no runtime dependencies.
- *   2. An empty project installs the tarball: node imports it (ESM), tsc (strict, NodeNext) type-checks a user file.
+ *   2. An empty project installs the tarball: node imports it (ESM), tsc (strict, NodeNext) type-checks a user file
+ *      (with attach(new Server(...)) of the SDK, no cast) and emits a user file's declarations without TS2742.
  *   3. bun (npm-installed into the work dir, or $CORE_CHECK_BUN) imports it and `bun build --compile` takes it in.
  *   4. The published broker @unagents/messenger-broker@0.13.1 (from npm): two AgentMessenger of the tarball
  *      connect, register by name, see each other and send / receive a message.
@@ -105,6 +106,28 @@ const names: string[] = TOOLS.map((t) => t.name);
 const f = (x: InboundMessage): string => x.text;
 console.log(VERSION, s.state, code, names.length, typeof f);
 void m.close();
+`;
+
+// tsc only: the SDK's Server goes to attach() with no cast (M2 decision 1)
+const USER_SDK_TS = `
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import { AgentMessenger } from "@unagents/messenger-core";
+const m = new AgentMessenger({ name: "sdk", autoStartBroker: false });
+void m.attach(new Server({ name: "u", version: "0" }, { capabilities: {}, instructions: m.instructions() }));
+`;
+
+// tsc with declaration emit: the user's exported values whose types are inferred from the package name every type
+// through a public entry (no TS2742; form 114 (8))
+const USER_DECL_TS = `
+import { AgentMessenger, createMessengerClient } from "@unagents/messenger-core";
+export const messenger = new AgentMessenger({ name: "decl", autoStartBroker: false });
+export const client = createMessengerClient({});
+export const watch = () => client.watchPeer("x");
+export const unwatch = () => client.unwatchPeer("x");
+export const watchPeer = () => messenger.watch_peer({ to: "x" });
+export const unwatchPeer = () => messenger.unwatch_peer({ to: "x" });
+export const tools = messenger.tools;
+export const state = () => messenger.state();
 `;
 
 const APP = `
@@ -245,7 +268,9 @@ async function main() {
   const proj = join(WORK, "proj");
   try {
     npmInstall(proj, [tgz]);
-    run("npm", ["install", "--prefer-offline", "--no-audit", "--no-fund", "-D", "typescript@5", "@types/node@24"], proj);
+    // the SDK at the workspace's version (the core's devDependency), for the attach(new Server(...)) check
+    const sdkVersion = JSON.parse(readFileSync(join(ROOT, "node_modules", "@modelcontextprotocol", "sdk", "package.json"), "utf8")).version;
+    run("npm", ["install", "--prefer-offline", "--no-audit", "--no-fund", "-D", "typescript@5", "@types/node@24", `@modelcontextprotocol/sdk@${sdkVersion}`], proj);
   } catch (e) {
     check("empty project: npm install of the tarball", false, errText(e));
     return;
@@ -263,15 +288,27 @@ async function main() {
     console.log(`INFO node require(): ${/ERR_PACKAGE_PATH_NOT_EXPORTED|ERR_REQUIRE/.test(errText(e)) ? "not offered (ESM only)" : errText(e)}`);
   }
   writeFileSync(join(proj, "user.ts"), USER_TS);
+  writeFileSync(join(proj, "user-sdk.ts"), USER_SDK_TS);
   writeFileSync(
     join(proj, "tsconfig.json"),
-    JSON.stringify({ compilerOptions: { strict: true, module: "NodeNext", moduleResolution: "NodeNext", target: "ES2022", noEmit: true, skipLibCheck: false, types: ["node"] }, files: ["user.ts"] })
+    JSON.stringify({ compilerOptions: { strict: true, module: "NodeNext", moduleResolution: "NodeNext", target: "ES2022", noEmit: true, skipLibCheck: false, types: ["node"] }, files: ["user.ts", "user-sdk.ts"] })
   );
   try {
     run(process.execPath, [join(proj, "node_modules", "typescript", "bin", "tsc"), "-p", "tsconfig.json"], proj);
     check("tsc --strict (NodeNext, skipLibCheck false) on a user file", true, run(process.execPath, [join(proj, "node_modules", "typescript", "bin", "tsc"), "-v"], proj).trim());
   } catch (e) {
     check("tsc --strict (NodeNext, skipLibCheck false) on a user file", false, errText(e));
+  }
+  writeFileSync(join(proj, "user-decl.ts"), USER_DECL_TS);
+  writeFileSync(
+    join(proj, "tsconfig.decl.json"),
+    JSON.stringify({ compilerOptions: { strict: true, module: "NodeNext", moduleResolution: "NodeNext", target: "ES2022", declaration: true, emitDeclarationOnly: true, outDir: "decl-out", skipLibCheck: false, types: ["node"] }, files: ["user-decl.ts"] })
+  );
+  try {
+    run(process.execPath, [join(proj, "node_modules", "typescript", "bin", "tsc"), "-p", "tsconfig.decl.json"], proj);
+    check("tsc --strict --declaration on a user file: no TS2742 (every inferred type is public)", true);
+  } catch (e) {
+    check("tsc --strict --declaration on a user file: no TS2742 (every inferred type is public)", false, errText(e));
   }
 
   // 3. bun

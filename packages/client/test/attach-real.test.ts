@@ -15,7 +15,6 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { AgentMessenger } from "../../core/src/index.js";
 import { CONFIRM_TOOL_DESCRIPTOR } from "../../core/src/channel.js";
-import type { McpServerLike } from "../../core/src/attach.js";
 import { baseEnv, sleep, startBrokerPort } from "./helpers.js";
 
 const TOKEN = "attach-real-token";
@@ -59,9 +58,7 @@ async function until(pred: () => boolean, ms: number): Promise<boolean> {
 async function setup(name: string, p = port, connect = true) {
   const m = new AgentMessenger({ env: env(p, name), log: () => {} });
   const server = new Server({ name: "t", version: "0" }, { capabilities: {}, instructions: m.instructions() });
-  // the SDK's Server is not assignable to McpServerLike under strict types (fallbackRequestHandler's request type):
-  // left to the design (report of M2), cast here
-  await m.attach(server as unknown as McpServerLike);
+  await m.attach(server);
   const notes: { method: string; params?: any }[] = [];
   const client = new Client({ name: "c", version: "0" });
   client.fallbackNotificationHandler = async (n) => void notes.push(n as any);

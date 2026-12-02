@@ -149,6 +149,8 @@ describe("attach details (form 107)", () => {
         setDefaultAction: () => () => {},
         redeliverKept: async () => {},
         onTaken: () => () => {},
+        onAcked: () => () => {},
+        onBrokerSwitch: () => () => {},
         onStreamState: (fn) => void (feed = fn),
         close: async () => {},
       },

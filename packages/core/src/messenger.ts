@@ -97,8 +97,10 @@ export interface MessengerClient {
   readonly peer: PeerState;
   /** For tool hosts (MCP SDK, toolkit). Context = { broker, peer, inbox }. */
   readonly registry: ToolRegistry;
-  /** Internal (attach, design 5.15/5.16): set the notifier the default behaviour notices through. */
-  setNotifier(n: Notifier): void;
+  /** @internal (attach, form 114 (1)): called when the inbox first fetches from another broker (ids are per broker). */
+  onBrokerSwitch(fn: () => void): () => void;
+  /** @internal (attach, form 114 (2)): called after the inbox acknowledged a message the handlers took. */
+  onAcked(fn: (id: number) => void): () => void;
   /** `signal` stops a NAME_PENDING wait (ABORTED), like close() does (design 5.2, form 73). */
   connect(options?: { signal?: AbortSignal }): Promise<void>;
   close(): Promise<void>;
@@ -923,7 +925,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
   return {
     peer,
     registry,
-    setNotifier: (n) => inbox.setNotifier(n),
+    onBrokerSwitch: (fn) => inbox.onBrokerSwitch(fn),
     connect,
     close,
     async send(to, text, delivery, meta) {
@@ -963,6 +965,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       return inbox.checkMessages();
     },
     onMessage: inbox.onMessage,
+    onAcked: (fn) => inbox.onAcked(fn),
     redeliverKept: () => inbox.redeliverKept(),
     streamState: () => ({ state: stream.state(), error: stream.error() }),
     linkState: () => ({ ...link }),

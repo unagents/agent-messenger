@@ -23,6 +23,8 @@ function fakeTarget() {
   const kept = new Map<number, InboundMessage>();
   const acked: number[] = [];
   const taken: (() => void)[] = [];
+  const ackFns: ((id: number) => void)[] = [];
+  const switchFns: (() => void)[] = [];
   const nameOf = (m: InboundMessage): Name => (m.mode === "push" ? "push" : m.mode === "ping" ? "ping" : m.mode === "peer_down" ? "peer_down" : "message");
   async function deliver(m: InboundMessage) {
     const name = nameOf(m);
@@ -39,6 +41,7 @@ function fakeTarget() {
     else {
       kept.delete(m.id);
       acked.push(m.id);
+      for (const fn of ackFns) fn(m.id);
     }
   }
   const target: AttachTarget = {
@@ -60,10 +63,18 @@ function fakeTarget() {
       taken.push(fn);
       return () => {};
     },
+    onAcked: (fn) => {
+      ackFns.push(fn);
+      return () => {};
+    },
+    onBrokerSwitch: (fn) => {
+      switchFns.push(fn);
+      return () => {};
+    },
     onStreamState: () => {},
     close: async () => {},
   };
-  return { target, handlers, deliver, kept, acked, taken };
+  return { target, handlers, deliver, kept, acked, taken, switchFns };
 }
 
 async function attached() {
@@ -198,5 +209,75 @@ describe("the ToolSet's runner (form 109 (4), form 107 (1))", () => {
     ac2.abort();
     const r = await reg.call("t", {}, { signal: ac2.signal });
     expect(r.content[0].text).toBe(CALL_CANCELLED_TEXT);
+  });
+});
+
+describe("attach fixes of form 114 (4)(5)", () => {
+  it("(4) pruning the noticed ids keeps the unread count", async () => {
+    const a = await attached();
+    await a.confirm();
+    const n = 1005; // past the noticed limit (1000)
+    for (let i = 1; i <= n; i++) await a.deliver(msg(i, "pull"));
+    const unread = a.sent.filter((x) => x.params?.meta?.kind === "unread");
+    expect(unread.length).toBe(n);
+    expect(unread[unread.length - 1].params.meta.count).toBe(String(n));
+    // a pruned one redelivered is not noticed again
+    await a.target.redeliverKept();
+    expect(a.sent.filter((x) => x.params?.meta?.kind === "unread").length).toBe(n);
+  });
+
+  it("(5) initialized twice gives one confirm", async () => {
+    const a = await attached();
+    a.server.oninitialized!();
+    a.server.oninitialized!();
+    await tick();
+    expect(a.kinds().filter((k) => k === "confirm")).toEqual(["confirm"]);
+    expect(a.initCalls.n).toBe(2);
+  });
+});
+
+describe("form 114 (6): a cancelled check_messages", () => {
+  it("puts back what it took when the cancel came while it took them", async () => {
+    const { TOOL_DEFS } = await import("../src/tools/defs.js");
+    const def = TOOL_DEFS.find((d) => d.name === "check_messages")!;
+    const ac = new AbortController();
+    const restored: InboundMessage[][] = [];
+    const taken = [msg(7, "pull", "keep me")];
+    const inbox = {
+      checkMessages: async () => {
+        ac.abort(); // the cancel arrives while the messages are taken
+        return taken;
+      },
+      restore: (l: InboundMessage[]) => void restored.push(l),
+    };
+    const r = await def.handler({}, { inbox, signal: ac.signal } as any);
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toBe(CALL_CANCELLED_TEXT);
+    expect(restored).toEqual([taken]);
+  });
+});
+
+describe("M2 decision 2: a pull that comes while the kept ones are redelivered after the confirm", () => {
+  it("joins the one unread notice of the kept ones (form 112 (2))", async () => {
+    const a = await attached();
+    await a.deliver(msg(1, "pull"));
+    await a.deliver(msg(2, "pull"));
+    expect(a.kinds().filter((k) => k === "unread")).toEqual([]);
+    // during the redelivery (inside the confirm's batch) a new pull arrives
+    let during: Promise<void> | null = null;
+    let confirmed = false;
+    a.target.on("message", async (e, next) => {
+      if (confirmed && e.id === 1 && !during) {
+        during = a.deliver(msg(3, "pull"));
+        await tick(10);
+      }
+      await next();
+    });
+    confirmed = true;
+    await a.confirm();
+    await during;
+    await tick();
+    const unread = a.sent.filter((n) => n.params?.meta?.kind === "unread");
+    expect(unread.map((n) => n.params.meta.count)).toEqual(["3"]);
   });
 });

@@ -20,6 +20,8 @@ export { ABORTED, CodedError } from "./peer.js";
 export { BROKER_TOO_OLD_MESSAGE } from "./event-stream.js";
 export type { StreamError, StreamEvent, StreamHandlers, StreamState } from "@unagents/messenger-protocol";
 export type { MessageMeta, MessageMode, Peer, PeerScope, ProtocolDecl, ProtocolDefinition } from "@unagents/messenger-protocol";
+// named by MessengerClient.watchPeer / unwatchPeer: public, so a user's declaration emit can name them (form 114 (8))
+export type { UnwatchResponse, WatchResponse } from "@unagents/messenger-protocol";
 export { MCP_ALREADY_CONNECTED, ALREADY_ATTACHED, LIST_CHANGED_METHOD } from "./attach.js";
 export type { McpServerLike, AttachOptions } from "./attach.js";
 export { CALL_CANCELLED } from "./tools/toolset.js";
