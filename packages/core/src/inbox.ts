@@ -61,6 +61,11 @@ export interface Inbox {
    * Every step is best effort: an unreachable old broker skips it.
    */
   carryOver(): Promise<void>;
+  /**
+   * @internal (AgentMessenger, for attach; form 106): hand the messages a handler left unread (KEEP_UNREAD) to the
+   * handlers again — attach keeps them before the channel is confirmed and gives them out after it.
+   */
+  redeliverKept(): Promise<void>;
   /** Stop polling and dispatching (the client is closing). Pending work ends at its next step. */
   stop(): void;
 }
@@ -432,10 +437,16 @@ export function createInbox(opts: {
     };
   }
 
+  async function redeliverKept(): Promise<void> {
+    if (kept.size === 0) return;
+    kept.clear();
+    await dispatch();
+  }
+
   function stop() {
     stopped = true;
     clearRetry();
   }
 
-  return { poll, checkMessages, onMessage, carryOver, stop };
+  return { poll, checkMessages, onMessage, carryOver, redeliverKept, stop };
 }

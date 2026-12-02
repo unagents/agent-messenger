@@ -163,6 +163,52 @@ describe("on(message events) without attach (design 5.16)", () => {
   });
 });
 
+describe("redeliverKept (attach's seam, form 106 (3)(4))", () => {
+  it("what the default actions kept before the confirm goes out again, in order, after it", async () => {
+    const { m, acked } = await setup();
+    let confirmed = false;
+    const out: number[] = [];
+    for (const name of ["message", "push", "peer_down"] as const) {
+      m.setDefaultAction(name, (e) => {
+        if (!confirmed) return "keep";
+        out.push(e.id);
+        return "ack";
+      });
+      m.on(name, (_e, next) => next());
+    }
+    await m.connect();
+    await until(() => acked.includes(3));
+    await tick(50);
+    expect(out).toEqual([]);
+    expect(acked).not.toContain(1);
+    confirmed = true;
+    await m.redeliverKept();
+    expect(out).toEqual([1, 2, 4]);
+    expect(acked).toEqual(expect.arrayContaining([1, 2, 4]));
+    expect((await m.check_messages()).messages).toEqual([]);
+  });
+
+  it("a message kept again stays unread for check_messages; no handler: nothing is handed out", async () => {
+    const { m, acked } = await setup();
+    let calls = 0;
+    m.setDefaultAction("message", () => {
+      calls++;
+      return "keep";
+    });
+    const off = m.on("message", (_e, next) => next());
+    await m.connect();
+    await until(() => calls === 1 && acked.includes(3));
+    await m.redeliverKept();
+    expect(calls).toBe(2);
+    expect(acked).not.toContain(1);
+    off();
+    await m.redeliverKept();
+    expect(calls).toBe(2);
+    expect((await m.check_messages()).messages.map((e) => e.id)).toContain(1);
+    expect(acked).toContain(1);
+  });
+});
+
 describe("the copy onMessage(h) is in the same stack as on() (design 5.16)", () => {
   it("h takes the message (acknowledged, not returned again by check_messages) even with an on() that keeps", async () => {
     const { m, acked } = await setup();

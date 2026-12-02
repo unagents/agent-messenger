@@ -133,6 +133,8 @@ export interface MessengerClient {
   /** @internal AgentMessenger.watch_peer / unwatch_peer: the broker's answer as is (a missing route throws). */
   watchPeer(to: string): Promise<WatchResponse>;
   unwatchPeer(to: string): Promise<UnwatchResponse>;
+  /** @internal AgentMessenger.redeliverKept: hand the messages left unread by the events to them again (form 106). */
+  redeliverKept(): Promise<void>;
 }
 
 /** The link as the host sees it (design 5.2). `failed`: the automatic re-registration lost the name (形72). */
@@ -942,6 +944,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       return inbox.checkMessages();
     },
     onMessage: inbox.onMessage,
+    redeliverKept: () => inbox.redeliverKept(),
     streamState: () => ({ state: stream.state(), error: stream.error() }),
     linkState: () => ({ ...link }),
     watchPeer: (to) => postWatch(broker, { id: requireRegistered(), target: to }),

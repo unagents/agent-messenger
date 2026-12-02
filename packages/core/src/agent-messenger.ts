@@ -107,6 +107,17 @@ export class AgentMessenger {
     };
   }
 
+  /**
+   * @internal The seam for attach (form 106 (3)(4)): hand the messages the default actions left unread ("keep") to the
+   * events again, in order — attach keeps them before the channel is confirmed and calls this after it. A message
+   * kept again stays unread. Nothing goes to the broker but the acknowledgements; with no message event handler it
+   * does nothing (the kept ones stay for check_messages).
+   */
+  redeliverKept(): Promise<void> {
+    if (!this.#inboxOff) return Promise.resolve();
+    return this.#c.redeliverKept();
+  }
+
   /** One received message through its event's handlers (outermost first) down to the default action. */
   async #routeEvent(entry: InboundMessage): Promise<unknown> {
     const name = eventOf(entry.mode);
