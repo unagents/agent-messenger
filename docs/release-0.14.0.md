@@ -62,6 +62,7 @@
 ## 既知の事
 
 - `undoStart` の `/unregister` は今の broker へ送る。再解決で行き先が変わった後に起動が失敗すると、古い broker に古い id が残り得る（引き金が unknown peer なら古い broker は既にその id を忘れている）。登録した broker の URL へ送り直す事はしない（形110 (4)）。
+- 既定の `confirm: "initialized"` のまま streamable HTTP で使うと、最初の確認が捨てられるので、give up までの猶予が stdio より 1 回少ない（既定から HTTP と stdio を見分けられない。HTTP は `confirm: "manual"` を勧める。形120 (2)）。
 - 取り消しの signal は道具の処理（`ctx.signal`）まで渡り、broker への post までは渡らない（形112 (3)）。
 - 前の peer が close せずに居なくなり、同じ名前で起き直した時、前の peer の heartbeat が切れるまで、その名前宛ての送信が `Failed to send: Name "…" is ambiguous: …` の素の `Error`（`code` が無い）で失敗する（同じ名前の解決を通る `watch_peer` と `await_reply` の watch も同じ様に失敗し得る）。broker 0.13.1 の動き（`packages/broker/src/handlers.ts`）。broker の名前の直しは 0.14.0 の外（形119 (4)）。
 - 公開の d.ts に `@internal` と書いた名前（`onBrokerSwitch` など）が見える。使わない事（版の間で変わり得る）。

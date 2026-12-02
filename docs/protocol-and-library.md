@@ -70,9 +70,10 @@ export default defineNuxtConfig({
   - `"manual"`: attach は自分で送らない。呼び手が `messenger.startChannelConfirm()` で始める。道具の呼び出しの流れで確認の出来事が 1 度も出ていない間の、確認の前の道具の呼び出しは、上の 3 回に数えない（`startChannelConfirm()` で送った物は数え始めに入れない。SDK は GET の SSE が無い時に知らせを捨てても正常に返るので、届いたかが分からない）。MCP の server が `extra.sendNotification` を渡さない時は、確認は送り直すが数え始めないので、give up しない。
   - どちらでも、確認の前に `confirm_channel` の他の道具が呼ばれると、確認の出来事をその呼び出しの流れ（SDK の `extra.sendNotification`。`relatedRequestId` つき）で送り直す。stdio では今と同じ知らせになる。
 - streamable HTTP（SDK の `StreamableHTTPServerTransport`）で使う時:
-  - MCP の session ごとに `Server` と `AgentMessenger` を作り、`attach` する（1 つの messenger に 1 回なので、session の間で使い回さない）。
+  - MCP の session ごとに `Server` と `AgentMessenger` を作り、`attach` する（1 つの messenger に 1 回なので、session の間で使い回さない）。同じ process で複数の session の messenger を broker に繋ぐ時は、session ごとに別の `instanceId`（1〜400）を渡す（渡さないと最後の 1 つしか broker に残らない。形120 (1)）。
   - `initialized` の直後は client の GET の SSE がまだ開いておらず、SDK は request に紐づかない知らせを黙って捨てる。既定のままだと最初の確認の出来事は届かない。
   - 確認は、client が道具を呼んだ時に、その POST の答えの stream に載って届く（上の送り直し）。client が `confirm_channel` を呼んだ後の未読・push などの知らせは、GET の SSE で、その session の client にだけ届く。
+  - HTTP では `confirm: "manual"` を勧める（既定の `"initialized"` のままだと、最初の確認が捨てられるので、give up までの猶予が stdio より 1 回少ない）。
   - 道具を待たずに確認を出したい時は `confirm: "manual"` にし、GET の SSE が開いた後に `startChannelConfirm()` を呼ぶ（SDK 1.32.1 の server の transport は、GET が開いた事を知らせる口を持たない。早すぎて捨てられても、道具の呼び出しでの送り直しで届く）。`startChannelConfirm()` は既定の `"initialized"` でも確認をもう 1 通送る。
   - SDK の `enableJsonResponse: true` では、request に紐づく知らせは答えに載らない（SDK が書かない）ので、送り直しの確認も届かない。SDK は正常に返るので attach は届いた物と見て数え、3 回で `onGiveUp`（既定は `close()`）になる。この形では使えない（SSE の答えを使う）。
 - 0.14.0 の道具の組（ToolSet）は固定なので、`notifications/tools/list_changed` は出さない（形120 (4)。capability の `tools.listChanged` は今のまま `true`）。

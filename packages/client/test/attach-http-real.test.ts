@@ -1,7 +1,8 @@
 /**
  * Form 120 (2): attach on streamable HTTP. The SDK's StreamableHTTPServerTransport and Client over real HTTP
  * (loopback, port 0), one Server and one AgentMessenger per MCP session, a loopback broker. Isolation as
- * attach-r8-real.test.ts. Only one messenger per test connects to the broker (one process, one registration).
+ * attach-r8-real.test.ts. Only one messenger per test connects to the broker (one process, one registration),
+ * except the last test: two sessions, each its own AgentMessenger with its own instanceId (form 120 (1)).
  */
 import type { ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -57,7 +58,7 @@ const send = async (to: string, text: string, mode: "pull" | "push") =>
   ).json();
 
 /** the MCP host: one Server + one AgentMessenger per session; `make` says how each session's messenger is attached */
-async function mcpHost(make: () => { name: string; connect: boolean; opts: AttachOptions }) {
+async function mcpHost(make: () => { name: string; connect: boolean; opts: AttachOptions; instanceId?: number }) {
   const sessions = new Map<string, { transport: StreamableHTTPServerTransport; m: AgentMessenger }>();
   const messengers: AgentMessenger[] = [];
   const http: HttpServer = createServer(async (req, res) => {
@@ -65,7 +66,7 @@ async function mcpHost(make: () => { name: string; connect: boolean; opts: Attac
     const found = typeof sid === "string" ? sessions.get(sid) : undefined;
     if (found) return void (await found.transport.handleRequest(req, res));
     const spec = make();
-    const m = new AgentMessenger({ env: env(spec.name), log: () => {} });
+    const m = new AgentMessenger({ env: env(spec.name), log: () => {}, ...(spec.instanceId === undefined ? {} : { instanceId: spec.instanceId }) });
     messengers.push(m);
     const server = new Server({ name: "t", version: "0" }, { capabilities: {}, instructions: m.instructions() });
     await m.attach(server, spec.opts);
@@ -196,6 +197,49 @@ describe("attach on streamable HTTP (form 120 (2))", () => {
       expect(gaveUp).toEqual([]);
       await a.client.callTool({ name: "get_broker", arguments: {} });
       expect(await until(() => gaveUp.length === 1, 2000)).toBe(true);
+    } finally {
+      await host.done();
+    }
+  });
+  it("two sessions in one process, each its own AgentMessenger and instanceId: both confirm; unread and push reach only their own client", async () => {
+    let n = 0;
+    const host = await mcpHost(() => {
+      const i = ++n;
+      return { name: `httpx${i}`, connect: true, opts: {}, instanceId: i };
+    });
+    try {
+      const a = await host.open();
+      const b = await host.open();
+      for (const s of [a, b]) {
+        const before = await s.client.callTool({ name: "get_broker", arguments: {} });
+        expect(JSON.stringify(before.content)).toContain("CHANNEL_UNCONFIRMED");
+        expect(s.lastToken()).toBeTruthy();
+        const ok = await s.client.callTool({ name: CONFIRM_TOOL_DESCRIPTOR.name, arguments: { token: s.lastToken() } });
+        expect(ok.isError).toBeUndefined();
+      }
+      // both registrations stay (different pid per instanceId)
+      const peers = await (
+        await fetch(`http://127.0.0.1:${port}/list-peers`, {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: `Bearer ${TOKEN}` },
+          body: JSON.stringify({ scope: "all" }),
+        })
+      ).text();
+      expect(peers).toContain("httpx1");
+      expect(peers).toContain("httpx2");
+      await send("httpx1", "pull for 1", "pull");
+      await send("httpx2", "pull for 2", "pull");
+      expect(await until(() => a.kinds().includes("unread") && b.kinds().includes("unread"), 5000)).toBe(true);
+      await send("httpx1", "push for 1", "push");
+      await send("httpx2", "push for 2", "push");
+      expect(await until(() => a.kinds().includes("message") && b.kinds().includes("message"), 5000)).toBe(true);
+      await sleep(200);
+      const pushed = (s: typeof a) => s.notes.filter((x) => x.params?.meta?.kind === "message").map((x) => x.params.content);
+      expect(pushed(a)).toEqual(["push for 1"]);
+      expect(pushed(b)).toEqual(["push for 2"]);
+      const unread = (s: typeof a) => JSON.stringify(s.notes.filter((x) => x.params?.meta?.kind === "unread"));
+      expect(unread(a)).not.toContain("pull for 2");
+      expect(unread(b)).not.toContain("pull for 1");
     } finally {
       await host.done();
     }
