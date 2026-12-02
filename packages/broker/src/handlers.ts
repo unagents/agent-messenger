@@ -208,6 +208,16 @@ export class BrokerHandlers {
   }
 
   /**
+   * Design 形82: `localPeer`, and when the caller sent its `pid` (with `hostname`) it must be the registration's own
+   * process. A process whose registration was taken over gets "unknown peer" and registers again.
+   */
+  private ownPeer(id: string, pid?: number, hostname?: string): Peer | undefined {
+    const p = this.localPeer(id);
+    if (!p || pid === undefined) return p;
+    return p.pid === pid && p.hostname === (hostname ?? "") ? p : undefined;
+  }
+
+  /**
    * Drop a peer. Wait ledger: entries where it waits are dropped silently (c); entries where it is waited for
    * give each watcher one `"peer_down"` notice with `reason`, then are dropped (d).
    */
@@ -318,8 +328,8 @@ export class BrokerHandlers {
   }
 
   /** `/events` opened for `id`: false for an unknown (or replicated) peer. */
-  streamOpened(id: string): boolean {
-    const p = this.localPeer(id);
+  streamOpened(id: string, pid?: number, hostname?: string): boolean {
+    const p = this.ownPeer(id, pid, hostname);
     if (!p) return false;
     p.last_seen = new Date().toISOString();
     this.disconnected.delete(id);
@@ -474,7 +484,7 @@ export class BrokerHandlers {
   }
 
   heartbeat(body: HeartbeatRequest): HeartbeatResponse {
-    const p = this.localPeer(body.id);
+    const p = this.ownPeer(body.id, typeof body.pid === "number" ? body.pid : undefined, typeof body.hostname === "string" ? body.hostname : undefined);
     if (!p) return { ok: false, error: "unknown peer (re-register)" };
     p.last_seen = new Date().toISOString();
     this.dropNameMarks(p.id);

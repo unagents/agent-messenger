@@ -205,6 +205,12 @@ export type NameConflict =
 
 export interface HeartbeatRequest {
   id: string;
+  /**
+   * The registering process's `pid` / `hostname`, as sent to `/register` (design 形82). When given and they differ from
+   * the registration, the broker answers unknown peer. Clients that omit them are checked by id only.
+   */
+  pid?: number;
+  hostname?: string;
   /** Every protocol the peer currently serves (hash only), sent on each heartbeat. */
   protocols?: ProtocolDecl[];
 }

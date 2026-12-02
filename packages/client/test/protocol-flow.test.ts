@@ -372,7 +372,7 @@ describe("a 0.9 broker (no protocol routes)", () => {
 
       await sleep(700); // a few heartbeats
       expect(seen.some((s) => s.path === "/heartbeat")).toBe(true);
-      for (const s of seen.filter((x) => x.path === "/heartbeat")) expect(s.body).toEqual({ id: "old-me" });
+      for (const s of seen.filter((x) => x.path === "/heartbeat")) expect(s.body).toEqual({ id: "old-me", pid: process.pid, hostname: expect.any(String) }); // pid@hostname: design 形82
       expect("protocols" in seen.filter((x) => x.path === "/register")[0].body).toBe(false);
       // the unfiltered listPeers() keeps the old request
       expect("protocol" in seen.filter((x) => x.path === "/list-peers").pop()!.body).toBe(false);

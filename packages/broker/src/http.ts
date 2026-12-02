@@ -62,8 +62,12 @@ export function createBrokerApp(opts: HttpAppOptions): App {
     const hub = opts.events;
     router.get(EVENTS_ROUTE, defineEventHandler(async (event) => {
       if (!authorized(event, opts.token)) return unauthorized(event);
-      const id = String(getQuery(event).id ?? "");
-      if (!id || !opts.handlers.streamOpened(id)) {
+      const q = getQuery(event);
+      const id = String(q.id ?? "");
+      // design 形82: pid / hostname of the registering process, when the client sends them
+      const pid = q.pid === undefined || q.pid === "" ? undefined : Number(q.pid);
+      const hostname = q.hostname === undefined ? undefined : String(q.hostname);
+      if (!id || (pid !== undefined && !Number.isInteger(pid)) || !opts.handlers.streamOpened(id, pid, hostname)) {
         setResponseStatus(event, 404);
         return { error: "unknown peer (re-register)" } satisfies BrokerErrorResponse;
       }

@@ -305,4 +305,25 @@ describe("name uniqueness, broker side (design 00 chapter 7)", () => {
     const r2 = h.register({ pid: 3, hostname: "h", cwd: "/c", name: "x" }) as any;
     expect(r2).toMatchObject({ code: NAME_PENDING, retry_after_ms: NAME_PENDING_RETRY_MS });
   });
+
+  test("形82: heartbeat and /events with another process's pid@hostname are unknown peer; without them, id only", () => {
+    vi.useFakeTimers();
+    const { h } = withState();
+    const a = h.register({ pid: 1, hostname: "h1", cwd: "/a", name: "x" }) as any;
+    h.register({ pid: 2, hostname: "h2", cwd: "/b", name: "x" });
+    vi.advanceTimersByTime(NAME_PENDING_RETRY_MS);
+    expect(h.register({ pid: 2, hostname: "h2", cwd: "/b", name: "x" })).toEqual({ id: a.id });
+    // the previous process (pid 1 @ h1) still holds the id
+    expect(h.heartbeat({ id: a.id, pid: 1, hostname: "h1" })).toEqual({ ok: false, error: "unknown peer (re-register)" });
+    expect(h.streamOpened(a.id, 1, "h1")).toBe(false);
+    expect(h.heartbeat({ id: a.id, pid: 2, hostname: "h2" })).toMatchObject({ ok: true });
+    expect(h.streamOpened(a.id, 2, "h2")).toBe(true);
+    // an old client without pid / hostname: id only, as before
+    expect(h.heartbeat({ id: a.id })).toMatchObject({ ok: true });
+    expect(h.streamOpened(a.id)).toBe(true);
+    // the previous process registers again: NAME_PENDING, the new holder is alive -> NAME_TAKEN (形72 stops it)
+    expect(h.register({ pid: 1, hostname: "h1", cwd: "/a", name: "x" })).toMatchObject({ code: NAME_PENDING });
+    h.heartbeat({ id: a.id, pid: 2, hostname: "h2" });
+    expect(h.register({ pid: 1, hostname: "h1", cwd: "/a", name: "x" })).toMatchObject({ code: NAME_TAKEN });
+  });
 });
