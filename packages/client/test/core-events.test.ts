@@ -188,6 +188,36 @@ describe("redeliverKept (attach's seam, form 106 (3)(4))", () => {
     expect((await m.check_messages()).messages).toEqual([]);
   });
 
+  it("called while a dispatch runs: it waits for it, then hands out what was kept (also kept during the run)", async () => {
+    const { m, acked } = await setup();
+    let confirmed = false;
+    const out: number[] = [];
+    let release = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    let pushSeen = false;
+    m.setDefaultAction("message", (e) => {
+      if (!confirmed) return "keep";
+      out.push(e.id);
+      return "ack";
+    });
+    m.on("message", (_e, next) => next());
+    m.on("push", async () => {
+      pushSeen = true;
+      await gate;
+    });
+    await m.connect();
+    await until(() => pushSeen);
+    confirmed = true;
+    let done = false;
+    const p = m.redeliverKept().then(() => (done = true));
+    await tick(50);
+    expect(done).toBe(false);
+    release();
+    await p;
+    expect(out).toEqual([1]);
+    await until(() => acked.includes(1));
+  });
+
   it("a message kept again stays unread for check_messages; no handler: nothing is handed out", async () => {
     const { m, acked } = await setup();
     let calls = 0;

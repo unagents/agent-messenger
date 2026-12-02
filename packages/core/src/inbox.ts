@@ -203,6 +203,8 @@ export function createInbox(opts: {
     }
   }
 
+  /** settles when the running dispatch ends (redeliverKept waits for it, so a handler's late "keep" is not lost) */
+  let running: Promise<void> = Promise.resolve();
   /** a dispatch was asked for while one was running: the running one goes round again */
   let dispatchAgain = false;
   /** one retry of a failed handler is booked on this timer (0.12 retried on its 1 s poll) */
@@ -235,6 +237,8 @@ export function createInbox(opts: {
       return;
     }
     dispatching = true;
+    let dispatched = () => {};
+    running = new Promise<void>((r) => (dispatched = r));
     let failed = false;
     try {
       let again = true;
@@ -270,6 +274,7 @@ export function createInbox(opts: {
       }
     } finally {
       dispatching = false;
+      dispatched();
     }
     if (failed) scheduleRetry();
     else retryDelay = RETRY_MIN_MS;
@@ -438,7 +443,9 @@ export function createInbox(opts: {
   }
 
   async function redeliverKept(): Promise<void> {
-    if (kept.size === 0) return;
+    // a running dispatch first: what it keeps meanwhile is handed out again too, and the caller's await covers it
+    while (dispatching) await running;
+    if (kept.size === 0 || handlers.length === 0 || stopped) return;
     kept.clear();
     await dispatch();
   }
