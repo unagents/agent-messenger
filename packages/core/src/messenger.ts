@@ -44,7 +44,7 @@ export interface MessengerClientOptions {
   env?: Env;
   /** Log sink (default: stderr, prefixed `[agent-messenger] `). */
   log?: Logger;
-  /** Already loaded configuration (used by startClient). Default `loadConfig(env)`. */
+  /** Already loaded configuration (used by startClient). Default `loadConfig(env, log)`. */
   config?: ClientConfig;
   /** Initial peer name (default: config name, `AGENT_MESSENGER_NAME`). */
   name?: string;
@@ -161,7 +161,7 @@ async function ensureBroker(
 export function createMessengerClient(options: MessengerClientOptions = {}): MessengerClient {
   const env: Env = options.env ?? (process.env as Env);
   const log: Logger = options.log ?? ((msg: string) => console.error(`[agent-messenger] ${msg}`));
-  const cfg: ClientConfig = options.config ?? loadConfig(env);
+  const cfg: ClientConfig = options.config ?? loadConfig(env, options.log); // 形97 (5): the caller's log, else stderr
   const autoStart = options.autoStartBroker === true;
   const notifier = options.notifier;
   const broker = options.brokerClient ?? createBrokerClient(cfg.token);

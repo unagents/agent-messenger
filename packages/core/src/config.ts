@@ -49,18 +49,21 @@ export interface ClientConfig {
 export const HEARTBEAT_INTERVAL_MAX_MS = 15_000;
 let heartbeatCapWarned = false;
 
-/** Heartbeat interval from env; above `HEARTBEAT_INTERVAL_MAX_MS` it is capped, with one warning per process (形87). */
-function heartbeatInterval(raw: string | undefined): number {
+/** Heartbeat interval from env; above `HEARTBEAT_INTERVAL_MAX_MS` it is capped, with one warning per process (形87) to `log`, or stderr without one (形97 (5)). */
+function heartbeatInterval(raw: string | undefined, log?: (msg: string) => void): number {
   const ms = parseInt(raw ?? String(HEARTBEAT_INTERVAL_MS), 10);
   if (!(ms > HEARTBEAT_INTERVAL_MAX_MS)) return ms;
   if (!heartbeatCapWarned) {
     heartbeatCapWarned = true;
-    process.stderr.write(`agent-messenger: heartbeat interval ${ms} ms is above ${HEARTBEAT_INTERVAL_MAX_MS} ms; using ${HEARTBEAT_INTERVAL_MAX_MS} ms\n`);
+    const msg = `heartbeat interval ${ms} ms is above ${HEARTBEAT_INTERVAL_MAX_MS} ms; using ${HEARTBEAT_INTERVAL_MAX_MS} ms`;
+    if (log) log(msg);
+    else process.stderr.write(`agent-messenger: ${msg}\n`);
   }
   return HEARTBEAT_INTERVAL_MAX_MS;
 }
 
-export function loadConfig(env: Env): ClientConfig {
+/** `log`: where the 形87 warning goes (design 形97 (5)); without it, stderr. */
+export function loadConfig(env: Env, log?: (msg: string) => void): ClientConfig {
   const rawHost = (env[ENV.HOST] ?? "").trim();
   const stateDir = join(homedir(), ".agent-messenger");
   return {
@@ -76,7 +79,7 @@ export function loadConfig(env: Env): ClientConfig {
     discoveryPort: parseInt(env[ENV.DISCOVERY_PORT] ?? String(DEFAULT_DISCOVERY_PORT), 10),
     discoveryAddr: env[ENV.DISCOVERY_ADDR] ?? "",
     discoveryTimeoutMs: parseInt(env[ENV.DISCOVERY_TIMEOUT_MS] ?? String(DEFAULT_DISCOVERY_TIMEOUT_MS), 10),
-    heartbeatIntervalMs: heartbeatInterval(env[ENV.HEARTBEAT_MS]),
+    heartbeatIntervalMs: heartbeatInterval(env[ENV.HEARTBEAT_MS], log),
     graceMs: parseInt(env[GRACE_MS_ENV] ?? String(DEFAULT_GRACE_MS), 10),
     brokerCmd: env[BROKER_CMD_ENV] ?? DEFAULT_BROKER_CMD,
   };

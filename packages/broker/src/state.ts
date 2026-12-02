@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import type { Message, Peer, RelayedMessage, StoredProtocol } from "@unagents/messenger-protocol";
+import type { MeshMove, Message, Peer, RelayedMessage, StoredProtocol } from "@unagents/messenger-protocol";
 import { log } from "./log.js";
 
 /**
@@ -17,6 +17,10 @@ export interface BrokerStateFile {
   protocols?: StoredProtocol[];
   /** Wait ledger: who waits for a reply from whom (absent when empty or in older files). */
   watches?: Watch[];
+  /** Design 形97 (1): name takeovers that dropped an id (形88 `moved`; absent when empty or in older files). */
+  moves?: MeshMove[];
+  /** Design 形97 (1): when a takeover gave a direct peer its current process (形88 `taken_at`; id -> ISO time). */
+  taken_at?: Record<string, string>;
 }
 
 /** One wait-ledger entry: `watcher_id` waits for a reply from `target_id`. */
@@ -49,6 +53,10 @@ export class BrokerState {
   readonly protocols = new Map<string, StoredProtocol>();
   /** Mesh: when each origin broker last synced with us (ms epoch, memory only). Replicated peers live as long as this is fresh. */
   readonly originSeen = new Map<string, number>();
+  /** Design 形88・形97: name takeovers that dropped an id (sent in the mesh sync; pruned by `BrokerHandlers`). */
+  moves: MeshMove[] = [];
+  /** Design 形88・形97: when a takeover gave a direct peer its current process (id -> ISO time). */
+  readonly takenAt = new Map<string, string>();
 
   private saveTimer: NodeJS.Timeout | null = null;
 
@@ -75,6 +83,12 @@ export class BrokerState {
           this.peers.has(w.watcher_id) &&
           this.peers.has(w.target_id)
       );
+      this.moves = (Array.isArray(raw.moves) ? raw.moves : []).filter(
+        (m) => m && typeof m.from === "string" && typeof m.to === "string" && typeof m.at === "string"
+      );
+      for (const [id, at] of Object.entries(raw.taken_at && typeof raw.taken_at === "object" ? raw.taken_at : {})) {
+        if (typeof at === "string") this.takenAt.set(id, at);
+      }
       for (const sp of raw.protocols ?? []) {
         if (sp && typeof sp.name === "string" && typeof sp.version === "string") this.protocols.set(`${sp.name}@${sp.version}`, sp);
       }
@@ -111,6 +125,8 @@ export class BrokerState {
         ...(this.pending.length ? { pending: this.pending } : {}),
         ...(this.protocols.size ? { protocols: [...this.protocols.values()] } : {}),
         ...(this.watches.length ? { watches: this.watches } : {}),
+        ...(this.moves.length ? { moves: this.moves } : {}),
+        ...(this.takenAt.size ? { taken_at: Object.fromEntries(this.takenAt) } : {}),
       };
       writeFileSync(tmp, JSON.stringify(snapshot, null, 1));
       renameSync(tmp, this.file);

@@ -333,3 +333,69 @@ describe("name uniqueness, broker side (design 00 chapter 7)", () => {
     expect(h.register({ pid: 1, hostname: "h1", cwd: "/a", name: "x" })).toMatchObject({ code: NAME_TAKEN });
   });
 });
+
+describe("takeover records (design 形97)", () => {
+  function makeAt(dir: string, meshPeerTtlMs?: number) {
+    return new BrokerHandlers(new BrokerState(join(dir, "broker.json")), { id: "me", ...(meshPeerTtlMs ? { meshPeerTtlMs } : {}) });
+  }
+  function takeOver(h: BrokerHandlers) {
+    const a = h.register({ pid: 1, hostname: "h", cwd: "/a", name: "x" }) as { id: string };
+    const b = h.register({ pid: 2, hostname: "h", cwd: "/b", name: "y" }) as { id: string };
+    expect(h.setName({ id: b.id, name: "x" })).toMatchObject({ code: NAME_PENDING });
+    vi.advanceTimersByTime(NAME_PENDING_RETRY_MS);
+    expect(h.setName({ id: b.id, name: "x" })).toEqual({ ok: true, id: a.id });
+    return { a: a.id, b: b.id };
+  }
+  function newDir() {
+    mkdirSync(ROOT, { recursive: true });
+    const dir = mkdtempSync(join(ROOT, "taken-"));
+    dirs.push(dir);
+    return dir;
+  }
+
+  test("(1) moved and taken_at survive a broker restart", () => {
+    vi.useFakeTimers();
+    const dir = newDir();
+    const h = makeAt(dir);
+    const { a, b } = takeOver(h);
+    (h as unknown as { state: BrokerState }).state.saveNow();
+    const st = new BrokerState(join(dir, "broker.json"));
+    st.load();
+    const t = new BrokerHandlers(st, { id: "me" }).meshTakeovers();
+    expect(t.moved).toEqual([{ from: b, to: a, at: expect.any(String) }]);
+    expect(Object.keys(t.taken_at ?? {})).toEqual([a]);
+  });
+
+  test("(3)(4) kept for the longer of 10 min and meshPeerTtlMs, pruned by the sweep without mesh", () => {
+    vi.useFakeTimers();
+    const h = makeAt(newDir());
+    takeOver(h);
+    const hb = () => (h as unknown as { state: BrokerState }).state.peers.forEach((p) => h.heartbeat({ id: p.id }));
+    for (let i = 0; i < 10; i++) {
+      vi.advanceTimersByTime(55_000);
+      hb();
+    }
+    h.cleanStalePeers();
+    const st = (h as unknown as { state: BrokerState }).state;
+    expect(st.moves).toHaveLength(1);
+    expect(st.takenAt.size).toBe(1);
+    for (let i = 0; i < 2; i++) {
+      vi.advanceTimersByTime(55_000);
+      hb();
+    }
+    h.cleanStalePeers();
+    expect(st.moves).toEqual([]);
+    expect(st.takenAt.size).toBe(0);
+
+    const long = makeAt(newDir(), 30 * 60_000);
+    takeOver(long);
+    const ls = (long as unknown as { state: BrokerState }).state;
+    for (let i = 0; i < 20; i++) {
+      vi.advanceTimersByTime(55_000);
+      ls.peers.forEach((p) => long.heartbeat({ id: p.id }));
+    }
+    long.cleanStalePeers();
+    expect(ls.moves).toHaveLength(1);
+    expect(long.meshTakeovers().moved).toHaveLength(1);
+  });
+});

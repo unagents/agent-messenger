@@ -66,7 +66,7 @@ export const DEFAULT_MESH_PEER_TTL_MS = 300_000;
 
 /** Upper bound of the duplicate-guard memory for forwarded mesh messages. */
 const MESH_KEY_MEMORY = 2000;
-/** Design 形88: how long a takeover's `moved` entry is sent in the mesh sync (several sync rounds, a short outage). */
+/** Design 形88・形97 (3): how long a takeover's `moved` entry is sent in the mesh sync, at least (the longer of this and `meshPeerTtlMs`). */
 const MESH_MOVED_KEEP_MS = 10 * 60 * 1000;
 /** Design 形89: `retry_after_ms` when the holder is a replica (20 s + the mesh sync interval of 5 s). */
 export const NAME_PENDING_RETRY_REPLICA_MS = NAME_PENDING_RETRY_MS + 5_000;
@@ -94,10 +94,6 @@ export class BrokerHandlers {
   private readonly warnedProtocolConflicts = new Set<string>();
   /** Disconnect flags (design channel-push.md 5.3): peer id → ms its `/events` stream closed. Memory only. */
   private readonly disconnected = new Map<string, number>();
-  /** Design 形88: name takeovers on this broker that dropped an id (sent in the mesh sync for MESH_MOVED_KEEP_MS). */
-  private moves: MeshMove[] = [];
-  /** Design 形88: when a takeover gave a direct peer its current process (id -> ISO time). */
-  private readonly takenAt = new Map<string, string>();
   /** Name marks (design 00 chapter 7): name → the waiting request and the holder. Memory only. */
   private readonly nameMarks = new Map<string, { at: number; requester: string; holderId: string; dropped: boolean; retryMs: number }>();
 
@@ -147,6 +143,7 @@ export class BrokerHandlers {
       log.info(`Cleaned ${removed} stale peer(s)`);
       this.state.scheduleSave();
     }
+    if (this.pruneTakeovers()) this.state.scheduleSave(); // 形97 (4): also without mesh
     const expiry = new Date(Date.now() - PENDING_RELAY_TTL_MS).toISOString();
     const kept = this.state.pending.filter((r) => r.queued_at >= expiry);
     if (kept.length !== this.state.pending.length) {
@@ -458,7 +455,7 @@ export class BrokerHandlers {
         last_seen: now,
       });
       this.disconnected.delete(prev.id);
-      this.takenAt.set(prev.id, now); // 形88
+      this.state.takenAt.set(prev.id, now); // 形88
       // the id stays, its process changes: the previous process's /events gets bye(replaced) (design 形80), so
       // pushes for the new process do not reach it before the new process connects its own stream
       this.opts.onPeerRemoved?.(prev.id);
@@ -543,8 +540,8 @@ export class BrokerHandlers {
       this.movePeer(p.id, prev.id);
       // 形88: other brokers move their copy of p.id to prev.id, and take prev.id as replaced by this process
       const at = new Date().toISOString();
-      this.takenAt.set(prev.id, at);
-      this.moves.push({ from: p.id, to: prev.id, at });
+      this.state.takenAt.set(prev.id, at);
+      this.state.moves.push({ from: p.id, to: prev.id, at });
       this.deliverPending(prev);
       this.gcProtocols();
       this.state.scheduleSave();
@@ -862,16 +859,23 @@ export class BrokerHandlers {
     return [...this.state.peers.values()].filter((p) => !p.origin && this.isAlive(p, cutoff));
   }
 
-  /** Design 形88: recent takeovers for the mesh sync (`moved` kept MESH_MOVED_KEEP_MS; `taken_at` of direct peers). */
+  /**
+   * Design 形97 (3)(4): drop `moved` and `taken_at` entries older than the longer of 10 min and `meshPeerTtlMs`
+   * (and `taken_at` of ids that are no longer direct peers). True when something was dropped.
+   */
+  private pruneTakeovers(): boolean {
+    const keepFrom = Date.now() - Math.max(MESH_MOVED_KEEP_MS, this.opts.meshPeerTtlMs ?? DEFAULT_MESH_PEER_TTL_MS);
+    const before = this.state.moves.length + this.state.takenAt.size;
+    this.state.moves = this.state.moves.filter((m) => Date.parse(m.at) >= keepFrom);
+    for (const [id, at] of this.state.takenAt) if (!(Date.parse(at) >= keepFrom) || !this.localPeer(id)) this.state.takenAt.delete(id);
+    return this.state.moves.length + this.state.takenAt.size !== before;
+  }
+
+  /** Design 形88: recent takeovers for the mesh sync (`moved`; `taken_at` of direct peers), pruned as in `pruneTakeovers`. */
   meshTakeovers(): { moved?: MeshMove[]; taken_at?: Record<string, string> } {
-    const keepFrom = Date.now() - MESH_MOVED_KEEP_MS;
-    this.moves = this.moves.filter((m) => Date.parse(m.at) >= keepFrom);
-    const taken_at: Record<string, string> = {};
-    for (const [id, at] of this.takenAt) {
-      if (this.localPeer(id)) taken_at[id] = at;
-      else this.takenAt.delete(id);
-    }
-    return { ...(this.moves.length ? { moved: [...this.moves] } : {}), ...(Object.keys(taken_at).length ? { taken_at } : {}) };
+    if (this.pruneTakeovers()) this.state.scheduleSave();
+    const taken_at = Object.fromEntries(this.state.takenAt);
+    return { ...(this.state.moves.length ? { moved: [...this.state.moves] } : {}), ...(Object.keys(taken_at).length ? { taken_at } : {}) };
   }
 
   /** Undelivered messages addressed to peers replicated from `origin` (to be forwarded there). */
@@ -910,10 +914,10 @@ export class BrokerHandlers {
     for (const p of peers) {
       const local = this.state.peers.get(p.id);
       const theirs = takenAt && typeof takenAt[p.id] === "string" ? Date.parse(takenAt[p.id]!) : NaN;
-      if (local && !local.origin && theirs > Date.parse(this.takenAt.get(p.id) ?? local.registered_at)) {
+      if (local && !local.origin && theirs > Date.parse(this.state.takenAt.get(p.id) ?? local.registered_at)) {
         // 形88: the origin's takeover is newer than our direct registration: ours becomes its copy (no peer_down);
         // messages queued for it go to the origin (meshOutbox), the old process's stream is closed
-        this.takenAt.delete(p.id);
+        this.state.takenAt.delete(p.id);
         this.disconnected.delete(p.id);
         this.opts.onPeerRemoved?.(p.id);
         for (const m of this.state.messages) if (m.to_id === p.id && m.acknowledged === 0) m.delivered = 0;
