@@ -486,7 +486,10 @@ export function createInbox(opts: {
     // pings carry no text worth keeping
     const keep = localBuffer.filter((m) => m.mode !== "ping");
     const ids = localBuffer.map((m) => m.id);
-    if (ids.length > 0 && peer.id) await broker.post("/acknowledge-messages", { id: peer.id, message_ids: ids }).catch(() => {});
+    // a switch like the one found in the fetch: a handler running now meets the switchCount guard in dispatch (its
+    // old id is not acknowledged on the new broker; handled, it leaves `carried`). The move to `carried` happens in
+    // the same step, before the acknowledge below awaits (form 118 (1), M6 decision 2)
+    switchCount++;
     carried.push(...keep);
     carriedNotified = false;
     localBuffer.length = 0;
@@ -495,6 +498,7 @@ export function createInbox(opts: {
     doneIds.clear(); // message ids are per broker
     ackPending.length = 0;
     if (carried.length > MAX_BUFFER) carried.splice(0, carried.length - MAX_BUFFER);
+    if (ids.length > 0 && peer.id) await broker.post("/acknowledge-messages", { id: peer.id, message_ids: ids }).catch(() => {});
   }
 
   function onMessage(handler: MessageHandler): () => void {

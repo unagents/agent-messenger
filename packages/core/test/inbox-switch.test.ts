@@ -186,4 +186,55 @@ describe("inbox: a switch found in the fetch clears the acknowledged ids (A3 dec
     expect(out.map((m) => m.text)).toEqual(["from a", "from b"]);
     s.inbox.stop();
   });
+  it("form 118 (1): a handler running across a set_broker switch (carryOver) does not ack its old id on the new broker", async () => {
+    const s = setup();
+    let release = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    s.inbox.onMessage(async (m: InboundMessage) => {
+      if (m.text === "from a") await gate;
+    });
+    s.next["http://a"] = [msg(9, "from a"), msg(10, "other a")];
+    const first = s.inbox.poll(false);
+    await new Promise((r) => setTimeout(r, 20));
+    // the set_broker path: carryOver on the old broker, then the URL moves
+    await s.inbox.carryOver();
+    s.switchTo("http://b");
+    release();
+    await first;
+    await new Promise((r) => setTimeout(r, 20));
+    s.next["http://b"] = [msg(9, "from b")];
+    await s.inbox.poll(false);
+    expect(s.seen).toEqual(["from a", "from b"]);
+    // the old broker gets carryOver's acknowledge; the new one only its own id 9 (from b), once
+    expect(s.acks).toEqual([
+      { url: "http://a", ids: [9, 10] },
+      { url: "http://b", ids: [9] },
+    ]);
+    // handled across the switch: "from a" leaves carried; "other a" stays (not handed over before the switch)
+    const out = await s.inbox.checkMessages();
+    expect(out.map((m) => m.text)).toEqual(["other a"]);
+    s.inbox.stop();
+  });
+
+  it("form 118 (1): a handler keeping across a set_broker switch (carryOver) stays carried", async () => {
+    const s = setup();
+    let release = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    s.inbox.onMessage(async (m: InboundMessage) => {
+      if (m.text === "from a") await gate;
+      return KEEP_UNREAD;
+    });
+    s.next["http://a"] = [msg(11, "from a")];
+    const first = s.inbox.poll(false);
+    await new Promise((r) => setTimeout(r, 20));
+    await s.inbox.carryOver();
+    s.switchTo("http://b");
+    release();
+    await first;
+    await new Promise((r) => setTimeout(r, 20));
+    expect(s.acks).toEqual([{ url: "http://a", ids: [11] }]);
+    const out = await s.inbox.checkMessages();
+    expect(out.map((m) => m.text)).toEqual(["from a"]);
+    s.inbox.stop();
+  });
 });
