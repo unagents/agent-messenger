@@ -68,6 +68,9 @@ function text(t: string, isError = false): ToolResult {
   return isError ? { content: [{ type: "text", text: t }], isError: true } : { content: [{ type: "text", text: t }] };
 }
 
+/** Code at the head of a tool result refused before the channel confirm (form 119 (1)). */
+export const CHANNEL_UNCONFIRMED = "CHANNEL_UNCONFIRMED";
+
 export const UNCONFIRMED_TEXT =
   "CHANNEL_UNCONFIRMED: channel の確認が済んでいない。確認の出来事（kind=confirm）が届いていれば、confirm_channel をその token で呼んでから、やり直せ。" +
   "届いていなければ、この session は channel の指定なしで起動されている。指定つき（--dangerously-load-development-channels server:<名>、plugin なら plugin:<名>@<marketplace>）で起動し直せ";

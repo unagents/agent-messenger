@@ -5,7 +5,7 @@
 
 ## 公開の形
 
-- `packages/core/package.json`: ESM だけ（`exports` の `.` と `./tools`、各 `types` と `import`）。`files` は `dist`。
+- `packages/core/package.json`: ESM だけ（`exports` の `.` と `./tools` と `./channel`、各 `types` と `import`）。`files` は `dist`。
   `dependencies` は空。`@unagents/messenger-protocol` は devDependency（build の時だけ）。
 - build（unbuild。`packages/core/build.config.ts`）は protocol を workspace の source（`packages/protocol/src`）から
   alias で取り込み、js と d.ts の中に写す（`inlineDependencies`）。出来た `dist` は `node:*` と自分の file しか import しない。

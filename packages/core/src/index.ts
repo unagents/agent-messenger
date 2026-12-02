@@ -16,7 +16,7 @@ export type { DefaultEventAction, MessageEventHandler, MessageEventName, Messeng
 export type { BrokerInfo } from "./broker-info.js";
 export type { LinkState, LinkStateEvent, MessengerClient, MessengerClientOptions, SendResult } from "./messenger.js";
 export type { PeerProtocolFilter, ProtocolDetail, ProtocolInfo, ProtocolPeer } from "./protocols.js";
-export type { InboundMessage, MessageHandler } from "./inbox.js";
+export type { InboundMessage, MessageHandler, Notifier } from "./inbox.js";
 export type { PeerState } from "./peer.js";
 export { ABORTED, CodedError } from "./peer.js";
 export { BROKER_TOO_OLD_MESSAGE } from "./event-stream.js";
@@ -28,3 +28,5 @@ export { MCP_ALREADY_CONNECTED, ALREADY_ATTACHED, LIST_CHANGED_METHOD } from "./
 export type { McpServerLike, AttachOptions } from "./attach.js";
 export { CALL_CANCELLED } from "./tools/toolset.js";
 export type { ToolSet } from "./tools/toolset.js";
+export { CHANNEL_UNCONFIRMED } from "./channel.js";
+export type { ToolRegistry } from "./tools/types.js";
