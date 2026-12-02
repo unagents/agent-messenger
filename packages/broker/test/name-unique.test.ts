@@ -109,4 +109,21 @@ describe("name uniqueness, broker side (design 00 chapter 7)", () => {
     h.meshApplyPeers("other", [replica as any]);
     expect((h.register({ pid: 2, hostname: "h", cwd: "/b", name: "x" }) as any).code).toBe(NAME_TAKEN);
   });
+
+  test("a replica taken over here stays a direct peer when its origin syncs the same id again", () => {
+    vi.useFakeTimers();
+    const h = make();
+    const now = new Date().toISOString();
+    const replica = { id: "r1", name: "x", pid: 7, hostname: "o", cwd: "/r", git_root: null, tty: null, summary: "", registered_at: now, last_seen: now };
+    h.meshApplyPeers("other", [replica as any]);
+    expect((h.register({ pid: 2, hostname: "h", cwd: "/b", name: "x" }) as any).code).toBe(NAME_PENDING);
+    vi.advanceTimersByTime(NAME_PENDING_RETRY_MS);
+    expect(h.register({ pid: 2, hostname: "h", cwd: "/b", name: "x" })).toEqual({ id: "r1" });
+    h.meshApplyPeers("other", [replica as any]);
+    const peers = (h as unknown as { state: BrokerState }).state.peers;
+    expect([...peers.values()].filter((p) => p.id === "r1")).toHaveLength(1);
+    expect(peers.get("r1")).toMatchObject({ pid: 2, hostname: "h", cwd: "/b" });
+    expect(peers.get("r1")!.origin).toBeUndefined();
+    expect(h.heartbeat({ id: "r1" })).toMatchObject({ ok: true });
+  });
 });
