@@ -337,6 +337,9 @@ export function createInbox(opts: {
     if (stopped || !peer.id) return;
     const url = broker.getUrl?.() ?? null;
     if (url !== null && fetchedUrl !== null && url !== fetchedUrl) {
+      // message ids are per broker (like carryOver): the old broker's acknowledged / held ids must not drop the new one's
+      doneIds.clear();
+      ackPending.length = 0;
       for (const fn of [...switchListeners]) {
         try {
           fn();
