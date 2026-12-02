@@ -119,7 +119,8 @@ export interface MessengerClient {
   onAcked(fn: (id: number) => void): () => void;
   /** `signal` stops a NAME_PENDING wait (ABORTED), like close() does (design 5.2, form 73). */
   connect(options?: { signal?: AbortSignal }): Promise<void>;
-  close(): Promise<void>;
+  /** `error` (@internal, attach's give up, form 124 (1)): the error of the `closed` state event. */
+  close(error?: CodedError): Promise<void>;
   /** `meta` tags the message with a protocol (both fields required, else INVALID_META). */
   send(to: string, text: string, delivery?: "pull" | "push", meta?: MessageMeta): Promise<SendResult>;
   ping(to: string, subject?: string): Promise<SendResult>;
@@ -786,9 +787,9 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     return p;
   }
 
-  async function doClose(cp: Promise<void>): Promise<void> {
+  async function doClose(cp: Promise<void>, error?: CodedError): Promise<void> {
     closed = true;
-    setLink("closed");
+    setLink("closed", error ?? null);
     closeAbort.abort();
     inbox.stop();
     try {
@@ -816,16 +817,16 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     stream.stop();
   }
 
-  function close(): Promise<void> {
+  function close(error?: CodedError): Promise<void> {
     if (closePromise) return closePromise;
     if (!connectPromise) {
       closed = true; // connect() after this rejects with CLOSED (形95)
-      setLink("closed");
+      setLink("closed", error ?? null);
       closeAbort.abort();
       inbox.stop();
       return Promise.resolve();
     }
-    closePromise = doClose(connectPromise);
+    closePromise = doClose(connectPromise, error);
     return closePromise;
   }
 

@@ -1,6 +1,6 @@
 // attach (design 5.15, form 49): put an AgentMessenger's tools and channel notices on an MCP server
 // (the official SDK's Server, or a server of our own with the same 4 members). No SDK import (form 1).
-import { CHANNEL_METHOD, createChannelGate, type ChannelGate } from "./channel.js";
+import { CHANNEL_METHOD, CHANNEL_UNCONFIRMED, createChannelGate, type ChannelGate } from "./channel.js";
 import { CodedError } from "./peer.js";
 import type { InboundMessage } from "./inbox.js";
 import type { Logger } from "./resolve.js";
@@ -29,7 +29,7 @@ export interface McpServerLike {
 export interface AttachOptions {
   /** Channel notices and the confirm round trip (default true). */
   channel?: boolean;
-  /** Called when the confirm did not come within the limit (default: close the messenger; the core does not exit). */
+  /** Called when the confirm did not come within the limit (default: close the messenger, its `closed` state event has the error code CHANNEL_UNCONFIRMED; the core does not exit). */
   onGiveUp?(reason: string): void;
   /**
    * When the channel confirm starts (form 120 (2)). "initialized" (default): right after initialized (the stdio flow).
@@ -71,7 +71,8 @@ export interface AttachTarget {
   onBrokerSwitch(fn: () => void): () => void;
   /** Called on every link state change with the receiver's own stream state (raw StreamError, like the stdio host). */
   onStreamState(fn: (state: StreamState, error: StreamError | null) => void): void;
-  close(): Promise<void>;
+  /** `error`: the error of the `closed` state event (the give up passes CHANNEL_UNCONFIRMED, form 124 (1)). */
+  close(error?: CodedError): Promise<void>;
 }
 
 export function attachTo(target: AttachTarget, server: McpServerLike, opts: AttachOptions = {}): Attached {
@@ -95,7 +96,8 @@ export function attachTo(target: AttachTarget, server: McpServerLike, opts: Atta
     const g = createChannelGate({
       send: (ev) => (detached ? Promise.resolve() : server.notification({ method: CHANNEL_METHOD, params: ev })),
       log: target.log,
-      onGiveUp: opts.onGiveUp ?? (() => void target.close().catch(() => {})),
+      // the `closed` state event carries the code, so the program can tell why it closed (form 124 (1))
+      onGiveUp: opts.onGiveUp ?? ((reason) => void target.close(new CodedError(`${CHANNEL_UNCONFIRMED}: ${reason}`, CHANNEL_UNCONFIRMED)).catch(() => {})),
       confirmOffered: !manual,
     });
     gate = g;

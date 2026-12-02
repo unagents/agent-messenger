@@ -48,6 +48,21 @@ describe("attach on the SDK Server (design 5.15)", () => {
     await client.close();
   });
 
+  it("the give up closes the messenger with a CHANNEL_UNCONFIRMED state error (form 124 (1))", async () => {
+    const { m, client } = await setup();
+    const states: { state: string; code?: string }[] = [];
+    m.on("state", (e, next) => {
+      states.push({ state: e.state, code: e.error?.code });
+      next();
+    });
+    for (let i = 0; i < 3; i++) await client.callTool({ name: "whoami", arguments: {} });
+    await tick();
+    expect(m.state().state).toBe("closed");
+    expect(m.state().error?.code).toBe("CHANNEL_UNCONFIRMED");
+    expect(states).toContainEqual({ state: "closed", code: "CHANNEL_UNCONFIRMED" });
+    await client.close();
+  });
+
   it("channel: false has no channel capability, no confirm_channel and no gate", async () => {
     const { m, client, notes } = await setup(false);
     expect(client.getServerCapabilities()?.experimental).toBeUndefined();

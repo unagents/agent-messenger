@@ -196,7 +196,7 @@ export class AgentMessenger {
             const s = this.#c.streamState();
             fn(s.state, s.error);
           }),
-        close: () => this.close(),
+        close: (error) => this.#close(error),
       },
       server,
       opts
@@ -378,10 +378,15 @@ export class AgentMessenger {
   }
 
   close(): Promise<void> {
+    return this.#close();
+  }
+
+  /** `error`: the error of the `closed` state event (attach's give up: CHANNEL_UNCONFIRMED, form 124 (1)) */
+  #close(error?: CodedError): Promise<void> {
     this.#closed = true;
     // attach's listeners go with the messenger (form 107 (2)); a second attach stays ALREADY_ATTACHED
     this.#detach?.();
-    return this.#c.close();
+    return this.#c.close(error);
   }
 
   /** Before connect: noted (the registration uses it). After: sent to the broker, like the tool. */

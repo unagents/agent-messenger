@@ -69,7 +69,7 @@ export default defineNuxtConfig({
 - `channel` の既定は `true`。MCP の client が channel を確認する（`confirm_channel` を呼ぶ）までは、`confirm_channel` の他の道具は `CHANNEL_UNCONFIRMED: …` の error の結果を返す（定数 `CHANNEL_UNCONFIRMED` は `.` から出る）。
   - channel を持たない MCP の client には `attach(server, { channel: false })` を使う（確認の往復も `CHANNEL_UNCONFIRMED` も無い）。
   - 確認は時間では切れない。確認の前に `confirm_channel` の他の道具が 3 回（`UNCONFIRMED_CALL_LIMIT`）呼ばれると、`onGiveUp(reason)` が呼ばれる（`reason` は `UNCONFIRMED_EXIT_REASON`）。
-  - `onGiveUp` の既定は messenger の `close()`（core は process を終えない）。その後の道具の呼び出しは `CLOSED`。終わらせ方を変える時は `onGiveUp` を渡す。
+  - `onGiveUp` の既定は messenger の `close()`（core は process を終えない）。この時の `state` の出来事（`closed`）の `error` は code `CHANNEL_UNCONFIRMED` を持つので、`on(state)` で閉じた訳が分かる。その後の道具の呼び出しは `CLOSED`。終わらせ方を変える時は `onGiveUp` を渡す。
 - 確認の始め方（`confirm`。形120 (2)）:
   - `"initialized"`（既定。stdio の今の流れ）: `initialized` の直後に確認の出来事（kind=confirm）を送る。
   - `"manual"`: attach は自分で送らない。呼び手が `messenger.startChannelConfirm()` で始める。道具の呼び出しの流れで確認の出来事が 1 度も出ていない間の、確認の前の道具の呼び出しは、上の 3 回に数えない（`startChannelConfirm()` で送った物は数え始めに入れない。SDK は GET の SSE が無い時に知らせを捨てても正常に返るので、届いたかが分からない）。MCP の server が `extra.sendNotification` を渡さない時は、確認は送り直すが数え始めないので、give up しない。
