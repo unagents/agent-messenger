@@ -122,6 +122,7 @@ describe("connect() with a named broker that does not answer (7 章: library →
     const c = createMessengerClient({ env, config: { ...config, brokerCmd: "false" }, brokers: ["127.0.0.1:42111"], log: () => {}, brokerClient: b as never });
     await expect(c.connect()).rejects.toMatchObject({ code: BROKER_UNREACHABLE });
     expect(b.routes()).toEqual([]);
+    expect(c.linkState().state).toBe("idle");
     await c.close();
   });
 
@@ -132,6 +133,18 @@ describe("connect() with a named broker that does not answer (7 章: library →
     const m = new AgentMessenger({ env, config: { ...config, brokerCmd: "false" }, log: () => {}, brokerClient: b as never });
     await expect(m.connect()).rejects.toMatchObject({ code: BROKER_UNREACHABLE });
     expect(current()).toBe("http://127.0.0.1:42121");
+    expect(b.routes()).toEqual([]);
+    await m.close();
+  });
+
+  it("set_broker before connect, unreachable: BROKER_UNREACHABLE (no discovery)", async () => {
+    const log: LogEntry[] = [];
+    const { env, config } = await setupEnv(42152);
+    const { b, current } = brokerFor("http://127.0.0.1:1", log, [42152]);
+    const m = new AgentMessenger({ env, config: { ...config, brokerCmd: "false" }, log: () => {}, brokerClient: b as never });
+    await m.set_broker("http://127.0.0.1:42151");
+    await expect(m.connect()).rejects.toMatchObject({ code: BROKER_UNREACHABLE });
+    expect(current()).toBe("http://127.0.0.1:42151");
     expect(b.routes()).toEqual([]);
     await m.close();
   });

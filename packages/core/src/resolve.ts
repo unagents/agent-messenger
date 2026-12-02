@@ -107,7 +107,7 @@ export async function resolveBroker(
   // options.brokers names the broker (like env and set_broker): never go on to another one (design 形122 (2), 7 章)
   if (brokers !== undefined && brokers.length > 0) {
     throw new CodedError(
-      `BROKER_UNREACHABLE: none of the named brokers (options.brokers) is reachable: ${candidates.map((c) => c.url).join(", ")}`,
+      `BROKER_UNREACHABLE: none of the named brokers (options.brokers) is reachable: ${candidates.filter((c) => c.source === "config (options)").map((c) => c.url).join(", ")}`,
       "BROKER_UNREACHABLE"
     );
   }
