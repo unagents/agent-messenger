@@ -802,7 +802,7 @@ export class BrokerHandlers {
     const incoming = new Set<string>();
     for (const p of peers) {
       const local = this.state.peers.get(p.id);
-      if (local && !local.origin) continue; // id clash with a direct peer: ours wins
+      if (local && !local.origin) continue; // id clash with a direct peer (e.g. a replica whose name was taken over here, keeping its id): ours wins
       // the same session registered here after failing over: drop the stale copy
       const moved = [...this.state.peers.values()].some((q) => !q.origin && q.pid === p.pid && q.hostname === p.hostname);
       if (moved) continue;

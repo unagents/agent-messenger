@@ -149,7 +149,8 @@ describe("name uniqueness, broker side (design 00 chapter 7)", () => {
     expect(h.register({ pid: 2, hostname: "h", cwd: "/b", name: "x" })).toEqual({ id: "r1" });
     h.meshApplyPeers("other", [replica as any]);
     const peers = (h as unknown as { state: BrokerState }).state.peers;
-    expect([...peers.values()].filter((p) => p.id === "r1")).toHaveLength(1);
+    // the origin's copy did not come back: the only holder of the name is the taken-over direct peer
+    expect([...peers.values()].filter((p) => p.name === "x").map((p) => ({ id: p.id, pid: p.pid, origin: p.origin }))).toEqual([{ id: "r1", pid: 2, origin: undefined }]);
     expect(peers.get("r1")).toMatchObject({ pid: 2, hostname: "h", cwd: "/b" });
     expect(peers.get("r1")!.origin).toBeUndefined();
     expect(h.heartbeat({ id: "r1" })).toMatchObject({ ok: true });
