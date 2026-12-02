@@ -1,6 +1,6 @@
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 
 const here = dirname(fileURLToPath(import.meta.url));
 // The toolkit's `/server` entry pulls in Nitro-only virtual modules. Unit tests only need the
@@ -15,6 +15,8 @@ export default defineConfig({
     },
   },
   test: {
+    // e2e (test/e2e) runs with vitest.e2e.config.ts
+    exclude: [...configDefaults.exclude, "test/e2e/**"],
     testTimeout: 30_000,
     hookTimeout: 30_000,
     server: { deps: { inline: [/@nuxtjs\/mcp-toolkit/] } },
