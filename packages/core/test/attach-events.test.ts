@@ -131,7 +131,22 @@ describe("attach on the events (form 109)", () => {
     expect(a.kinds().filter((k) => k === "unread").length).toBe(1);
   });
 
-  it("close (the remover) puts back oninitialized and the fallback, and cancels the confirm timer", async () => {
+  it("N pull messages kept before the confirm give one unread notice after it (form 112 (2))", async () => {
+    const a = await attached();
+    for (const id of [11, 12, 13]) await a.deliver(msg(id, "pull", `m${id}`));
+    await a.confirm();
+    const unread = a.sent.filter((n) => n.params?.meta?.kind === "unread");
+    expect(unread.length).toBe(1);
+    expect(unread[0].params.content).toBe("未読 3 件。check_messages で読む");
+    for (const id of [11, 12, 13]) expect(a.kept.has(id)).toBe(true);
+    // a later one is its own notice, and the three are not noticed again
+    await a.deliver(msg(14, "pull"));
+    expect(a.sent.filter((n) => n.params?.meta?.kind === "unread").length).toBe(2);
+    await a.target.redeliverKept();
+    expect(a.sent.filter((n) => n.params?.meta?.kind === "unread").length).toBe(2);
+  });
+
+  it("close (the remover) puts back oninitialized, keeps the fallback, and cancels the confirm timer", async () => {
     const a = await attached();
     a.server.oninitialized!();
     expect(a.initCalls.n).toBe(1); // the earlier oninitialized is wrapped and called
@@ -139,7 +154,19 @@ describe("attach on the events (form 109)", () => {
     await tick();
     expect(a.kinds()).toEqual([]); // the timer was cancelled: no confirm went out
     expect(a.server.oninitialized).toBe(a.prevInit);
-    expect(a.server.fallbackRequestHandler).toBeUndefined();
+    // form 112 (1): the fallback stays; tools/call goes to the runner without the gate
+    const r = (await a.server.fallbackRequestHandler!({ method: "tools/call", params: { name: "whoami", arguments: {} } } as any, { signal: new AbortController().signal } as any)) as any;
+    expect(r.content[0].text).toBe("ran");
+  });
+
+  it("after close, tools/call through the server is CLOSED (form 112 (1))", async () => {
+    const m = new AgentMessenger({ log: () => {} });
+    const server = new Server({ name: "t", version: "0" }, { capabilities: {} });
+    await m.attach(server);
+    await m.close();
+    const r = (await server.fallbackRequestHandler!({ method: "tools/call", params: { name: "whoami", arguments: {} } } as any, { signal: new AbortController().signal } as any)) as any;
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text.startsWith("CLOSED: ")).toBe(true);
   });
 });
 

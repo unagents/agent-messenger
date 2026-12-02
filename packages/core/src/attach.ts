@@ -100,12 +100,19 @@ export function attachTo(target: AttachTarget, server: McpServerLike, opts: Atta
       noticed.delete(e.id);
       return "ack";
     };
+    /** while the kept messages are redelivered after the confirm: the pull messages waiting for the one unread notice */
+    let batch: InboundMessage[] | null = null;
     const actions: Record<MessageEventName, DefaultAction> = {
       // unread; check_messages takes it. Before the confirm: kept, noticed after it (form 109 (2))
       message: async (e): Promise<"keep" | "ack"> => {
         if (!g.isConfirmed() || detached) return "keep";
         if (noticed.has(e.id)) return "keep";
         unread.add(e.id);
+        if (batch) {
+          // the redelivery after the confirm: one unread notice for all of them, after it (form 112 (2))
+          batch.push(e);
+          return "keep";
+        }
         const ok = await g.notifier.unread(e, unread.size);
         if (!ok) unread.delete(e.id);
         else noticed.add(e.id);
@@ -143,7 +150,25 @@ export function attachTo(target: AttachTarget, server: McpServerLike, opts: Atta
     // the confirm marks the gate confirmed, then the kept messages go through the events again (form 109 (2))
     g.notifier.bindRedeliver?.(async (first) => {
       if (first) await first();
-      if (!detached) await target.redeliverKept();
+      if (detached) return;
+      const mine: InboundMessage[] = [];
+      batch = mine;
+      try {
+        await target.redeliverKept();
+      } finally {
+        batch = null;
+      }
+      const waiting = mine.filter((e) => unread.has(e.id));
+      if (waiting.length === 0 || detached) {
+        for (const e of waiting) unread.delete(e.id);
+        return;
+      }
+      const ok = await g.notifier.unread(waiting[waiting.length - 1], unread.size);
+      for (const e of waiting) {
+        if (ok) noticed.add(e.id);
+        else unread.delete(e.id);
+      }
+      prune();
     });
     target.onStreamState((state, error) => g.onStreamState(state, error ?? undefined));
     const prevInit = server.oninitialized;
@@ -177,16 +202,15 @@ export function attachTo(target: AttachTarget, server: McpServerLike, opts: Atta
       const name = p.name ?? "";
       const args = p.arguments ?? {};
       const run = () => tools.call(name, args, { signal: extra?.signal });
-      return gate ? gate.call(name, args, run) : run();
+      // after close the runner answers CLOSED (form 112 (1)); the gate is off with the rest
+      return gate && !detached ? gate.call(name, args, run) : run();
     }
     if (prevFallback) return prevFallback(request, extra);
     throw Object.assign(new Error(`Method not found: ${request.method}`), { code: METHOD_NOT_FOUND });
   };
 
+  // the fallback stays after close: tools/call then answers CLOSED, not Method not found (form 112 (1))
   server.fallbackRequestHandler = fallback;
-  undo.push(() => {
-    if (server.fallbackRequestHandler === fallback) server.fallbackRequestHandler = prevFallback;
-  });
 
   undo.push(
     tools.onChange(() => {

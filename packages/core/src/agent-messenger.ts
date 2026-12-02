@@ -144,7 +144,7 @@ export class AgentMessenger {
    * (else MCP_ALREADY_CONNECTED) and before `connect()` (pings that arrive before attach are dropped).
    * Once per messenger (a second attach is ALREADY_ATTACHED). Do not set tools/list or tools/call handlers
    * on that server yourself. An `oninitialized` set before attach is wrapped and still called; do not assign
-   * `oninitialized` after attach (it would drop the channel confirm). close() takes off what attach put there.
+   * `oninitialized` after attach (it would drop the channel confirm). close() takes off what attach put there, but the tools/list and tools/call fallback stays (tools/call then answers CLOSED).
    */
   async attach(server: McpServerLike, opts: AttachOptions = {}): Promise<void> {
     if (this.#detach) throw new CodedError(`${ALREADY_ATTACHED}: attach was already called on this messenger`, ALREADY_ATTACHED);
