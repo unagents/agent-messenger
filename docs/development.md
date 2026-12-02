@@ -58,7 +58,7 @@ linux-x64 では GNU binutils 2.42 の `nm` / `objcopy` だけでも `[strip-ded
 
 ### 公開手順
 
-publish の順序は protocol → broker → client → platform 2 種 → cli。基本手順と broker 切替・ロールバックは [`release-0.5.0.md`](release-0.5.0.md)、各版の変更点と互換性は `release-<version>.md` を参照。
+publish の順序は protocol → core → broker → client → platform 2 種 → cli。core（`@unagents/messenger-core`）は client と同じ版を持ち、版上げでは `packages/core/package.json` と `packages/core/src/version.ts` も変える。基本手順と broker 切替・ロールバックは [`release-0.5.0.md`](release-0.5.0.md)、各版の変更点と互換性は `release-<version>.md` を参照。
 
 ## 既知の課題
 

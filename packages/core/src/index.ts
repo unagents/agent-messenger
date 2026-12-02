@@ -1,5 +1,3 @@
-export { TOOLS } from "./tools/registry.js";
-export { INSTRUCTIONS } from "./tools/defs.js";
 export { loadConfig, isLocalHost } from "./config.js";
 export * from "./constants.js";
 export type { ClientConfig, Env } from "./config.js";
@@ -10,11 +8,10 @@ export type { ResolvedBroker, DiscoveredBroker, BrokerKind, Logger } from "./res
 export { readSavedBroker, writeSavedBroker } from "./saved-broker.js";
 export { VERSION } from "./version.js";
 export { createMessengerClient } from "./messenger.js";
-export { formatBrokerInfo } from "./broker-info.js";
-export type { BrokerInfo, BrokerConnection } from "./broker-info.js";
+export type { BrokerInfo } from "./broker-info.js";
 export type { MessengerClient, MessengerClientOptions, SendResult } from "./messenger.js";
 export type { PeerProtocolFilter, ProtocolDetail, ProtocolInfo, ProtocolPeer } from "./protocols.js";
-export type { InboundMessage, Notifier, MessageHandler, Inbox } from "./inbox.js";
+export type { InboundMessage, MessageHandler } from "./inbox.js";
 export type { PeerState } from "./peer.js";
 export { BROKER_TOO_OLD_MESSAGE } from "./event-stream.js";
 export type { StreamError, StreamEvent, StreamHandlers, StreamState } from "@unagents/messenger-protocol";

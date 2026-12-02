@@ -8,7 +8,8 @@
 #   loginctl enable-linger $USER   # keep it running without a login session
 #
 # Runs through the loader: npx fetches @unagents/messenger (Verdaccio),
-# which fetches @unagents/messenger-core (Gitea Packages). Adjust the npx
+# which fetches the legacy body @agent-hand/messenger-core (Gitea Packages;
+# see legacy/loader/loader.js — not the 0.14 core package @unagents/messenger-core). Adjust the npx
 # path if it differs on the host (`which npx`).
 
 [Unit]

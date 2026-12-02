@@ -7,7 +7,8 @@ import {
   type StreamError,
   type StreamState,
 } from "@unagents/messenger-protocol";
-import type { ClientConfig, InboundMessage, Logger, Notifier } from "@unagents/messenger-core";
+import type { ClientConfig, InboundMessage, Logger } from "@unagents/messenger-core";
+import type { Notifier } from "../../../core/src/inbox.js";
 import { INSTRUCTIONS } from "@unagents/messenger-core/tools";
 import type { ToolDescriptor, ToolRegistry, ToolResult } from "@unagents/messenger-core/tools";
 import { createStdioServer } from "../mcp.js";

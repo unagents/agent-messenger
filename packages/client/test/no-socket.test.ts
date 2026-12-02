@@ -14,6 +14,10 @@ describe("no session socket", () => {
     expect(existsSync(fileURLToPath(new URL("../src/session.ts", import.meta.url)))).toBe(false);
   });
 
+  it("core/src/session.ts does not exist", () => {
+    expect(existsSync(fileURLToPath(new URL("../../core/src/session.ts", import.meta.url)))).toBe(false);
+  });
+
   it("the config has no sessionSocket / sessionToken / delivery", () => {
     const cfg = loadConfig({}) as unknown as Record<string, unknown>;
     expect(cfg).not.toHaveProperty("sessionSocket");
