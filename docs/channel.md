@@ -1,6 +1,6 @@
-# channel での受信と broker からの配信（次の版）
+# channel での受信と broker からの配信（0.13.0）
 
-次の版から、着信は Claude Code の channel だけで会話に入る。session inbox socket（`CLAUDE_CODE_MESSAGING_SOCKET`）への投入と、client の 1 秒ごとの polling は無くなった。仕様の正本は [design/channel-push.md](design/channel-push.md)。
+0.13.0 から、着信は Claude Code の channel だけで会話に入る。session inbox socket（`CLAUDE_CODE_MESSAGING_SOCKET`）への投入と、client の 1 秒ごとの polling は無くなった。仕様の正本は [design/channel-push.md](design/channel-push.md)。
 
 ## 1. 起動の仕方（必須）
 
@@ -95,9 +95,9 @@ CHANNEL_UNCONFIRMED: channel の確認が済んでいない。確認の出来事
 
 | client | broker | 振る舞い |
 |---|---|---|
-| 次の版 | 次の版 | `/events` で受信 |
-| 0.12 系 | 次の版 | `/poll-messages` で受信（今のまま） |
-| 次の版 | 0.12 系以前 | `BROKER_TOO_OLD` の error。broker の再解決を続ける |
+| 0.13.0 | 0.13.0 | `/events` で受信 |
+| 0.12 系 | 0.13.0 | `/poll-messages` で受信（今のまま） |
+| 0.13.0 | 0.12 系以前 | `BROKER_TOO_OLD` の error。broker の再解決を続ける |
 | 0.12 系 | 0.12 系 | 今のまま |
 
 ## 7. 落ちた相手の検知
@@ -120,9 +120,9 @@ CHANNEL_UNCONFIRMED: channel の確認が済んでいない。確認の出来事
 
 順番を守る（逆にすると、新しい client が古い broker で `BROKER_TOO_OLD` になる、または指定なしの session で終了する）。
 
-1. broker を次の版に上げる（常設・mesh の broker を全て）。0.12 系の client はそのまま動く。
+1. broker を0.13.0に上げる（常設・mesh の broker を全て）。0.12 系の client はそのまま動く。
 2. 起動の側を揃える: 1 節の指定を付けて起動する。3 節の allow（`confirm_channel` を含む）を足す。この時点では client が 0.12 系のままでも構わない。
-3. client（plugin・`.mcp.json` の版）を次の版に上げる。
+3. client（plugin・`.mcp.json` の版）を0.13.0に上げる。
 
 自動で session を起動する側（bantou など）が要る対応:
 
