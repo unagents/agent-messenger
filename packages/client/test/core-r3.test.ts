@@ -275,7 +275,8 @@ describe("形98: a stopped connect leaves no late work behind", () => {
   });
 
   it("(2) a stopped connect's late resolution does not move the URL of the connect called again", async () => {
-    const env = { AGENT_MESSENGER_PORT: "1", AGENT_MESSENGER_DISCOVERY: "off" };
+    // no saved broker: client.json points into a dir that does not exist
+    const env = { AGENT_MESSENGER_PORT: "1", AGENT_MESSENGER_DISCOVERY: "off", AGENT_MESSENGER_CLIENT_STATE: "/nonexistent/f98/client.json" };
     let answerFirst: (v: unknown) => void = () => {};
     let n = 0;
     const b = fakeBroker(

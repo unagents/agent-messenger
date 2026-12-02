@@ -1,11 +1,11 @@
 import { createMessengerClient } from "./messenger.js";
-import type { MessengerClient, MessengerClientOptions } from "./messenger.js";
+import type { LinkStateEvent, MessengerClient, MessengerClientOptions } from "./messenger.js";
 import type { PeerState } from "./peer.js";
 import type { BrokerInfo } from "./broker-info.js";
 import type { ProtocolInfo } from "./protocols.js";
 
 /** Options of `AgentMessenger` (design 5.2): the library options of `createMessengerClient`, plus `protocols`. */
-export type AgentMessengerOptions = Omit<MessengerClientOptions, "startup"> & {
+export type AgentMessengerOptions = Omit<MessengerClientOptions, "startup" | "onState"> & {
   /** Same as `set_protocol` before connect (design 5.6): loaded and declared by connect (step 5). */
   /** `name`: the protocol of the repo's `.protocol/protocol.json` (index) to load (決25) */
   protocols?: { repo: string; version?: string; name?: string }[];
@@ -46,7 +46,43 @@ export class AgentMessenger {
   constructor(options: AgentMessengerOptions = {}) {
     const { protocols, ...rest } = options;
     this.#startup = { checkFeatures: true, protocols: (protocols ?? []).map((p) => ({ ...p })), pin: null, persist: false };
-    this.#c = createMessengerClient({ ...rest, startup: this.#startup });
+    this.#c = createMessengerClient({ ...rest, startup: this.#startup, onState: (e) => this.#emitState(e) });
+  }
+
+  /** handlers of the `state` event (design 5.16); the latest is the outermost */
+  #stateHandlers: ((event: LinkStateEvent, next: () => void) => unknown)[] = [];
+
+  #emitState(e: LinkStateEvent): void {
+    // outermost first; next() calls the one inside, the innermost next() is the default (nothing; core logs it)
+    const call = (i: number): void => {
+      if (i < 0) return;
+      const h = this.#stateHandlers[i];
+      try {
+        const r = h({ ...e }, () => call(i - 1));
+        if (r && typeof (r as Promise<unknown>).catch === "function") (r as Promise<unknown>).catch(() => {});
+      } catch {
+        // a throwing state handler changes nothing in the link
+      }
+    };
+    call(this.#stateHandlers.length - 1);
+  }
+
+  /** The link state and its error (design 5.2). */
+  state(): LinkStateEvent {
+    return this.#c.linkState();
+  }
+
+  /** Define a handler of an event (design 5.16). Returns a function that removes it. */
+  on(name: "state", handler: (event: LinkStateEvent, next: () => void) => unknown): () => void {
+    if (name !== "state") throw new TypeError(`unknown event: ${String(name)}`);
+    this.#stateHandlers.push(handler);
+    return () => this.off(name, handler);
+  }
+
+  off(name: "state", handler: (event: LinkStateEvent, next: () => void) => unknown): void {
+    if (name !== "state") return;
+    const i = this.#stateHandlers.lastIndexOf(handler);
+    if (i !== -1) this.#stateHandlers.splice(i, 1);
   }
 
   /**
@@ -105,7 +141,7 @@ export class AgentMessenger {
     const repo = valueOf(arg, "repo");
     const version = typeof arg === "object" ? optionalOf(arg, "version") : undefined;
     const name = typeof arg === "object" ? optionalOf(arg, "name") : undefined;
-    if ((await this.#route()) === "send") return this.#c.setProtocol(repo, version);
+    if ((await this.#route()) === "send") return this.#c.setProtocol(repo, version, name);
     const note: { repo: string; version?: string; name?: string } = { repo };
     if (version !== undefined) note.version = version;
     if (name !== undefined) note.name = name;

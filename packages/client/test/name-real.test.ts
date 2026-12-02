@@ -86,8 +86,8 @@ function makeClient(name: string, heartbeatMs: number, n: string) {
         rec.states.push(s);
       },
     },
-    onFailed: (e) => {
-      rec.failed.push(e);
+    onState: (e) => {
+      if (e.state === "failed" && e.error) rec.failed.push(e.error);
     },
   });
   // every client here runs in this one process: give each its own hostname so a /register of one (same

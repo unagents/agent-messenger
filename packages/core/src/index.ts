@@ -11,7 +11,7 @@ export { createMessengerClient, BROKER_START_FAILED, BROKER_TOO_OLD, BROKER_UNRE
 export { AgentMessenger } from "./agent-messenger.js";
 export type { AgentMessengerOptions } from "./agent-messenger.js";
 export type { BrokerInfo } from "./broker-info.js";
-export type { MessengerClient, MessengerClientOptions, SendResult } from "./messenger.js";
+export type { LinkState, LinkStateEvent, MessengerClient, MessengerClientOptions, SendResult } from "./messenger.js";
 export type { PeerProtocolFilter, ProtocolDetail, ProtocolInfo, ProtocolPeer } from "./protocols.js";
 export type { InboundMessage, MessageHandler } from "./inbox.js";
 export type { PeerState } from "./peer.js";

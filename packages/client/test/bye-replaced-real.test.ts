@@ -1,7 +1,7 @@
 /**
  * bye(replaced) with a real broker (design 形80, OS-picked port, discovery off, temp state): the stream closes
  * quietly and reconnects after the next registration check with the (new) id; a process whose name was inherited
- * does not get the new holder's pushes and ends in failed (onFailed NAME_TAKEN), not in resolving.
+ * does not get the new holder's pushes and ends in failed (state failed, NAME_TAKEN), not in resolving.
  */
 import type { ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -86,8 +86,8 @@ function makeClient(name: string, heartbeatMs: number, n: string) {
         rec.states.push(s);
       },
     },
-    onFailed: (e) => {
-      rec.failed.push(e);
+    onState: (e) => {
+      if (e.state === "failed" && e.error) rec.failed.push(e.error);
     },
   });
   // every client here runs in this one process: give each its own hostname so a /register of one (same

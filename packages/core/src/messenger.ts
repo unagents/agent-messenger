@@ -69,10 +69,10 @@ export interface MessengerClientOptions {
   /** Receiver hooks (design channel-push 5.3): `message` events and stream state changes, for the host. */
   streamHandlers?: Partial<StreamHandlers>;
   /**
-   * The automatic re-registration got `NAME_TAKEN` (design 7, form 72): the client stops (no retry) and tells the
-   * host once. The stdio host exits 1; a library only gets told.
+   * The link state changed (design 5.2, 5.16 `state`). `failed`: the automatic re-registration got `NAME_TAKEN`
+   * (design 7, form 72); the client stops (no retry). The stdio host exits 1; a library only gets told.
    */
-  onFailed?: (error: CodedError) => void;
+  onState?: (event: LinkStateEvent) => void;
   /**
    * Internal (AgentMessenger): the startup steps of design 5.2 that the current stdio host does not take yet — step 3
    * (an old broker fails the start with BROKER_TOO_OLD) and step 5 (load and declare `protocols`, PROTOCOL_LOAD_FAILED).
@@ -102,7 +102,8 @@ export interface MessengerClient {
   ping(to: string, subject?: string): Promise<SendResult>;
   listPeers(scope?: PeerScope, filter?: PeerProtocolFilter): Promise<ProtocolPeer[]>;
   /** Serve the protocol of a repo (GitHub / Gitea / local path): read, check and register its definition. */
-  setProtocol(repo: string, version?: string): Promise<ProtocolInfo>;
+  /** `name` (@internal AgentMessenger): the entry of the repo's `.protocol/protocol.json` (index) to load (決25). */
+  setProtocol(repo: string, version?: string, name?: string): Promise<ProtocolInfo>;
   /** Stop serving `name`, or every protocol when omitted. */
   unsetProtocol(name?: string): Promise<void>;
   /** @internal AgentMessenger: like unsetProtocol, resolving with the number removed. */
@@ -125,6 +126,15 @@ export interface MessengerClient {
   streamState(): { state: StreamState; error: StreamError | null };
   /** An Error `<CODE>: <message>` for tools to return while the broker is too old; `null` otherwise. */
   streamError(): Error | null;
+  /** @internal AgentMessenger.state(): the link state and its error (design 5.2). */
+  linkState(): LinkStateEvent;
+}
+
+/** The link as the host sees it (design 5.2). `failed`: the automatic re-registration lost the name (形72). */
+export type LinkState = "idle" | "starting" | "connected" | "reconnecting" | "old_broker" | "failed" | "closed";
+export interface LinkStateEvent {
+  state: LinkState;
+  error: CodedError | null;
 }
 
 function abortedError(): CodedError {
@@ -233,6 +243,23 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
   let pin: string | null = null;
   /** how the current broker was found */
   let current: ResolvedBroker | null = null;
+  /** the link state (design 5.2); every change goes to options.onState */
+  let link: LinkStateEvent = { state: "idle", error: null };
+  function setLink(state: LinkState, error: CodedError | null = null) {
+    if (link.state === state && link.error?.code === error?.code && link.error?.message === error?.message) return;
+    link = { state, error };
+    log(`state: ${state}${error ? ` (${error.code}: ${error.message})` : ""}`);
+    if (options.onState) {
+      try {
+        options.onState({ state, error });
+      } catch (err) {
+        log(`onState failed: ${errorMessage(err)}`);
+      }
+    }
+  }
+  function linkErr(e: StreamError | null): CodedError | null {
+    return e ? new CodedError(`${e.code}: ${e.message}`, e.code) : null;
+  }
   /** bumped by each broker resolution; an older one (a stopped connect) does not set the URL (design 形98 (2)) */
   let resolveGen = 0;
 
@@ -285,6 +312,11 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       if (s === "backoff" && e?.code === "STREAM_LOST") noteFailure();
       else if (s === "streaming") noteOk();
       if (startWatch) startWatch(s, e);
+      // after the start: streaming → connected, old_broker → old_broker, the rest → reconnecting (design 5.2)
+      if (link.state === "connected" || link.state === "reconnecting" || link.state === "old_broker") {
+        const err = linkErr(e ?? null);
+        setLink(s === "streaming" ? "connected" : s === "old_broker" ? "old_broker" : "reconnecting", s === "streaming" ? null : err);
+      }
       if (handlers.onStreamState) handlers.onStreamState(s, e);
     },
     onUnknownPeer: () => reresolveFor(streamGen, "events: unknown peer"),
@@ -349,13 +381,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     if (heartbeatTimer) clearInterval(heartbeatTimer);
     heartbeatTimer = null;
     stream.stop();
-    if (options.onFailed) {
-      try {
-        options.onFailed(e);
-      } catch (err) {
-        log(`onFailed failed: ${errorMessage(err)}`);
-      }
-    }
+    if (!closed) setLink("failed", e);
   }
 
   /** setName and the automatic re-registration run one at a time (both may change peer.id). */
@@ -540,8 +566,17 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     // the caller's signal (and close()) stop every step of the start at once with ABORTED (design 形94); the
     // listeners go when connect is over
     const cs = connectSignal(signal);
+    setLink("starting");
     try {
       await startSteps(cs.signal);
+      if (closed) return; // close() came at the very end; it reports closed
+      // a hello already ended the start; old_broker after it is the stream's own change
+      const ss = stream.state();
+      setLink(ss === "old_broker" ? "old_broker" : ss === "backoff" ? "reconnecting" : "connected", ss === "old_broker" || ss === "backoff" ? linkErr(stream.error()) : null);
+    } catch (e) {
+      // a failed start leaves the link idle (connect may be called again), with the error
+      if (!closed) setLink("idle", e instanceof CodedError ? e : new CodedError(errorMessage(e), "UNKNOWN"));
+      throw e;
     } finally {
       cs.dispose();
     }
@@ -654,6 +689,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
 
   async function doClose(cp: Promise<void>): Promise<void> {
     closed = true;
+    setLink("closed");
     closeAbort.abort();
     inbox.stop();
     try {
@@ -685,6 +721,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     if (closePromise) return closePromise;
     if (!connectPromise) {
       closed = true; // connect() after this rejects with CLOSED (形95)
+      setLink("closed");
       closeAbort.abort();
       inbox.stop();
       return Promise.resolve();
@@ -846,8 +883,8 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       requireRegistered();
       return listPeersFiltered(protocolEnv, scope, filter);
     },
-    setProtocol(repo, version) {
-      return setProtocolDef(protocolEnv, repo, version);
+    setProtocol(repo, version, name) {
+      return setProtocolDef(protocolEnv, repo, version, name);
     },
     async unsetProtocol(name) {
       await unsetProtocolDef(protocolEnv, name);
@@ -871,6 +908,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     },
     onMessage: inbox.onMessage,
     streamState: () => ({ state: stream.state(), error: stream.error() }),
+    linkState: () => ({ ...link }),
     streamError() {
       const e = stream.error();
       if (stream.state() !== "old_broker" || !e) return null;
