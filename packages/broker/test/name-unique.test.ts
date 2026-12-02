@@ -225,4 +225,52 @@ describe("name uniqueness, broker side (design 00 chapter 7)", () => {
     expect(peers.get("r1")!.origin).toBeUndefined();
     expect(h.heartbeat({ id: "r1" })).toMatchObject({ ok: true });
   });
+
+  function withState() {
+    mkdirSync(ROOT, { recursive: true });
+    const dir = mkdtempSync(join(ROOT, "name-"));
+    dirs.push(dir);
+    const state = new BrokerState(join(dir, "broker.json"));
+    return { state, h: new BrokerHandlers(state, { id: "me" }) };
+  }
+
+  test("形81: takeover (register and set-name) re-announces the previous holder's unacked messages", () => {
+    vi.useFakeTimers();
+    for (const via of ["register", "set-name"] as const) {
+      const { state, h } = withState();
+      const a = h.register({ pid: 1, hostname: "h", cwd: "/a", name: "x" }) as any;
+      const s = h.register({ pid: 9, hostname: "h", cwd: "/s", name: "s" }) as any;
+      h.sendMessage({ from_id: s.id, to: a.id, text: "hi" } as any);
+      for (const m of h.undeliveredFor(a.id)) h.markDelivered(m);
+      expect(h.undeliveredFor(a.id)).toHaveLength(0);
+      if (via === "register") {
+        h.register({ pid: 2, hostname: "h", cwd: "/b", name: "x" });
+        vi.advanceTimersByTime(NAME_PENDING_RETRY_MS);
+        expect(h.register({ pid: 2, hostname: "h", cwd: "/b", name: "x" })).toEqual({ id: a.id });
+      } else {
+        const b = h.register({ pid: 2, hostname: "h", cwd: "/b", name: "b" }) as any;
+        h.setName({ id: b.id, name: "x" });
+        vi.advanceTimersByTime(NAME_PENDING_RETRY_MS);
+        expect(h.setName({ id: b.id, name: "x" })).toEqual({ ok: true, id: a.id });
+      }
+      expect(h.undeliveredFor(a.id).map((m) => m.text)).toEqual(["hi"]);
+      expect(state.messages.filter((m) => m.to_id === a.id)).toHaveLength(1);
+    }
+  });
+
+  test("形83: register takeover keeps watches on the holder and drops the holder's own watches", () => {
+    vi.useFakeTimers();
+    const { state, h } = withState();
+    const a = h.register({ pid: 1, hostname: "h", cwd: "/a", name: "x" }) as any;
+    const w = h.register({ pid: 3, hostname: "h", cwd: "/w", name: "w" }) as any;
+    const v = h.register({ pid: 4, hostname: "h", cwd: "/v", name: "v" }) as any;
+    h.watch({ id: a.id, target: w.id });
+    h.watch({ id: v.id, target: a.id });
+    h.register({ pid: 2, hostname: "h", cwd: "/b", name: "x" });
+    vi.advanceTimersByTime(NAME_PENDING_RETRY_MS);
+    expect(h.register({ pid: 2, hostname: "h", cwd: "/b", name: "x" })).toEqual({ id: a.id });
+    expect(state.watches).toEqual([{ watcher_id: v.id, target_id: a.id }]);
+    h.unregister({ id: w.id } as any);
+    expect(state.messages.some((m) => m.mode === "peer_down")).toBe(false);
+  });
 });

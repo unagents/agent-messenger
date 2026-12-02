@@ -260,6 +260,11 @@ export class BrokerHandlers {
     this.state.watches = kept;
   }
 
+  /** Takeover (design 形81): messages for `id` not acked by the previous process are announced again on the new stream. */
+  private resetUnacked(id: string): void {
+    for (const m of this.state.messages) if (m.to_id === id && m.acknowledged === 0) m.delivered = 0;
+  }
+
   /** Queue a `"peer_down"` notice for `watcherId` about `target` (same shape as a ping, made by the broker). */
   private notifyPeerDown(watcherId: string, target: Peer, reason: PeerDownReason): void {
     const notice: PeerDownNotice = { reason, target_id: target.id, target_name: target.name, last_seen: target.last_seen };
@@ -423,6 +428,10 @@ export class BrokerHandlers {
       // the id stays, its process changes: the previous process's /events gets bye(replaced) (design 形80), so
       // pushes for the new process do not reach it before the new process connects its own stream
       this.opts.onPeerRemoved?.(prev.id);
+      // the previous process did not ack them: the new process's stream announces them again (design 形81)
+      this.resetUnacked(prev.id);
+      // watch: entries watching prev.id stay (restarted); entries where the previous process watched are dropped (形83 = 形75)
+      if (this.state.watches.length) this.state.watches = this.state.watches.filter((w) => w.watcher_id !== prev.id);
       if (body.protocols !== undefined) this.mergeDecls(prev, sanitizeDecls(body.protocols));
       this.deliverPending(prev);
       this.gcProtocols();
@@ -496,6 +505,7 @@ export class BrokerHandlers {
       this.disconnected.delete(prev.id);
       // the previous process's /events of prev.id gets bye(replaced) before pushes move there (design 形80・形74)
       this.opts.onPeerRemoved?.(prev.id);
+      this.resetUnacked(prev.id); // design 形81
       this.movePeer(p.id, prev.id);
       this.deliverPending(prev);
       this.gcProtocols();
