@@ -376,6 +376,7 @@ export class BrokerHandlers {
       const prev = claim.takeover;
       const now = new Date().toISOString();
       delete prev.origin;
+      delete prev.protocols; // the previous holder's declarations are not this process's
       Object.assign(prev, {
         pid: body.pid,
         hostname: body.hostname ?? "",
@@ -445,6 +446,7 @@ export class BrokerHandlers {
       // the retry found the mark still there: the previous holder's registration becomes this process's
       const prev = claim.takeover;
       delete prev.origin;
+      delete prev.protocols; // the previous holder's declarations are not this process's
       Object.assign(prev, {
         pid: p.pid,
         hostname: p.hostname,
