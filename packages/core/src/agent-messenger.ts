@@ -9,6 +9,10 @@ import type { InboundMessage } from "./inbox.js";
 import { isMissingRoute, unsupportedMessage, UNWATCH_ROUTE, WATCH_ROUTE } from "./peer-watch.js";
 import type { ProtocolDetail, ProtocolInfo, ProtocolPeer } from "./protocols.js";
 import { normalizeVersion } from "./semver.js";
+import type { Logger } from "./resolve.js";
+import { ALREADY_ATTACHED, attachTo, type AttachOptions, type McpServerLike } from "./attach.js";
+import { createToolSet, type ToolSet } from "./tools/toolset.js";
+import { INSTRUCTIONS } from "./tools/defs.js";
 
 /** The events of design 5.16 that carry a received message. */
 export type MessageEventName = "message" | "push" | "ping" | "peer_down";
@@ -83,7 +87,59 @@ export class AgentMessenger {
   constructor(options: AgentMessengerOptions = {}) {
     const { protocols, ...rest } = options;
     this.#startup = { checkFeatures: true, protocols: (protocols ?? []).map((p) => ({ ...p })), pin: null, persist: false };
+    this.#log = rest.log ?? ((msg: string) => console.error(`[agent-messenger] ${msg}`));
     this.#c = createMessengerClient({ ...rest, startup: this.#startup, onState: (e) => this.#emitState(e) });
+  }
+
+  readonly #log: Logger;
+  #toolSet: (ToolSet & { changed(): void }) | null = null;
+  /** attach's own state listeners (not `on` handlers: they always run) */
+  #linkListeners: ((e: LinkStateEvent) => void)[] = [];
+  /** set once attach succeeded: removes attach's listeners (close) */
+  #detach: (() => void) | null = null;
+
+  /**
+   * The tools attach puts on an MCP server (design 5.8). 0.14.0: the default set (TOOL_DEFS).
+   * The joint with the core stage 2 methods: the runner below (today the tool registry) is the one place to change.
+   */
+  get tools(): ToolSet {
+    if (!this.#toolSet) this.#toolSet = createToolSet(this.#c.registry);
+    return this.#toolSet;
+  }
+
+  /** The instructions to pass to `new Server(info, { instructions })` (design 5.15). Today the fixed text. */
+  instructions(): string {
+    return INSTRUCTIONS;
+  }
+
+  /**
+   * Put the tools and the channel notices on an MCP server (design 5.15). Call before the server connects
+   * (else MCP_ALREADY_CONNECTED) and before `connect()` (pings that arrive before attach are dropped).
+   * Once per messenger (a second attach is ALREADY_ATTACHED). Do not set tools/list or tools/call handlers
+   * on that server yourself.
+   */
+  async attach(server: McpServerLike, opts: AttachOptions = {}): Promise<void> {
+    if (this.#detach) throw new CodedError(`${ALREADY_ATTACHED}: attach was already called on this messenger`, ALREADY_ATTACHED);
+    const offTools = attachTo(
+      {
+        tools: this.tools,
+        log: this.#log,
+        setNotifier: (n) => this.#c.setNotifier(n),
+        // the stream's own state and error (not the link's error, whose message already carries the code)
+        onStreamState: (fn) =>
+          void this.#linkListeners.push(() => {
+            const s = this.#c.streamState();
+            fn(s.state, s.error);
+          }),
+        close: () => this.close(),
+      },
+      server,
+      opts
+    );
+    this.#detach = () => {
+      offTools();
+      this.#linkListeners = [];
+    };
   }
 
   /** handlers of the `state` event (design 5.16); the latest is the outermost */
@@ -156,6 +212,13 @@ export class AgentMessenger {
   }
 
   #emitState(e: LinkStateEvent): void {
+    for (const fn of this.#linkListeners) {
+      try {
+        fn({ ...e });
+      } catch {
+        // an attach listener that throws changes nothing in the link
+      }
+    }
     // outermost first; next() calls the one inside, the innermost next() is the default (nothing; core logs it)
     const call = (i: number): void => {
       if (i < 0) return;
@@ -231,6 +294,8 @@ export class AgentMessenger {
 
   close(): Promise<void> {
     this.#closed = true;
+    // attach's listeners go with the messenger (form 107 (2)); a second attach stays ALREADY_ATTACHED
+    this.#detach?.();
     return this.#c.close();
   }
 

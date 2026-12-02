@@ -17,6 +17,10 @@
     "./tools": {
       "types": "./dist/tools/index.d.mts",
       "import": "./dist/tools/index.mjs"
+    },
+    "./channel": {
+      "types": "./dist/channel.d.mts",
+      "import": "./dist/channel.mjs"
     }
   },
   "files": [

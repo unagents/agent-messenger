@@ -2,7 +2,7 @@ import { fileURLToPath } from "node:url";
 import { defineBuildConfig } from "unbuild";
 
 export default defineBuildConfig({
-  entries: ["src/index", "src/tools/index"],
+  entries: ["src/index", "src/tools/index", "src/channel"],
   declaration: true,
   clean: true,
   // protocol is a build-time only dependency (same as the client): its constants and

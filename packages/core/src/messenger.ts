@@ -97,6 +97,8 @@ export interface MessengerClient {
   readonly peer: PeerState;
   /** For tool hosts (MCP SDK, toolkit). Context = { broker, peer, inbox }. */
   readonly registry: ToolRegistry;
+  /** Internal (attach, design 5.15/5.16): set the notifier the default behaviour notices through. */
+  setNotifier(n: Notifier): void;
   /** `signal` stops a NAME_PENDING wait (ABORTED), like close() does (design 5.2, form 73). */
   connect(options?: { signal?: AbortSignal }): Promise<void>;
   close(): Promise<void>;
@@ -905,6 +907,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
   return {
     peer,
     registry,
+    setNotifier: (n) => inbox.setNotifier(n),
     connect,
     close,
     async send(to, text, delivery, meta) {
