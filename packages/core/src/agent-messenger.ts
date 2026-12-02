@@ -142,12 +142,13 @@ export class AgentMessenger {
   /**
    * Put the tools and the channel notices on an MCP server (design 5.15). Call before the server connects
    * (else MCP_ALREADY_CONNECTED) and before `connect()` (pings that arrive before attach are dropped).
-   * Once per messenger (a second attach is ALREADY_ATTACHED). Do not set tools/list or tools/call handlers
+   * Once per messenger (a second attach, or one after close(), is ALREADY_ATTACHED). Do not set tools/list or tools/call handlers
    * on that server yourself. An `oninitialized` set before attach is wrapped and still called; do not assign
    * `oninitialized` after attach (it would drop the channel confirm). close() takes off what attach put there, but the tools/list and tools/call fallback stays (tools/call then answers CLOSED).
    */
   async attach(server: McpServerLike, opts: AttachOptions = {}): Promise<void> {
-    if (this.#detach) throw new CodedError(`${ALREADY_ATTACHED}: attach was already called on this messenger`, ALREADY_ATTACHED);
+    // a closed messenger takes no attach either (form 114 (3)): nothing is put on a server for it
+    if (this.#detach || this.#closed) throw new CodedError(`${ALREADY_ATTACHED}: attach was already called on this messenger`, ALREADY_ATTACHED);
     const offTools = attachTo(
       {
         tools: this.tools,
@@ -159,6 +160,8 @@ export class AgentMessenger {
           this.#takenListeners.add(fn);
           return () => void this.#takenListeners.delete(fn);
         },
+        onAcked: (fn) => this.#c.onAcked(fn),
+        onBrokerSwitch: (fn) => this.#c.onBrokerSwitch(fn),
         // the stream's own state and error (not the link's error, whose message already carries the code)
         onStreamState: (fn) =>
           void this.#linkListeners.push(() => {

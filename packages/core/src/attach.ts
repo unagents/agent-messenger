@@ -46,6 +46,10 @@ export interface AttachTarget {
   redeliverKept(): Promise<void>;
   /** Called after check_messages took the buffered messages (method or tool). Returns the remover. */
   onTaken(fn: () => void): () => void;
+  /** Called after the inbox acknowledged a message the events handled (form 114 (2)). Returns the remover. */
+  onAcked(fn: (id: InboundMessage["id"]) => void): () => void;
+  /** Called after the link moved to another broker: message ids are per broker (form 114 (1)). Returns the remover. */
+  onBrokerSwitch(fn: () => void): () => void;
   /** Called on every link state change with the receiver's own stream state (raw StreamError, like the stdio host). */
   onStreamState(fn: (state: StreamState, error: StreamError | null) => void): void;
   close(): Promise<void>;
@@ -87,26 +91,23 @@ export function attachTo(target: AttachTarget, server: McpServerLike, opts: Atta
       if ((await send()) === false) noticed.delete(e.id);
       prune();
     };
-    // bounded (the set lives as long as the process): the oldest go first
+    // bounded (the set lives as long as the process): the oldest go first. The unread ones stay in `unread` (their
+    // count is what the next notice says; check_messages or a broker switch clears them, form 114 (4))
     const prune = () => {
       for (const old of noticed) {
         if (noticed.size <= NOTICED_LIMIT) break;
         noticed.delete(old);
-        unread.delete(old);
       }
     };
-    /** acknowledged ones are not handed out again (the inbox's done ids): drop them, so a later broker's same id is new */
-    const acked = (e: InboundMessage): "ack" => {
-      noticed.delete(e.id);
-      return "ack";
-    };
+    /** the ids leave `noticed` once the inbox acknowledged them (onAcked below), not before (form 114 (2)) */
+    const acked = (_e: InboundMessage): "ack" => "ack";
     /** while the kept messages are redelivered after the confirm: the pull messages waiting for the one unread notice */
     let batch: InboundMessage[] | null = null;
     const actions: Record<MessageEventName, DefaultAction> = {
       // unread; check_messages takes it. Before the confirm: kept, noticed after it (form 109 (2))
       message: async (e): Promise<"keep" | "ack"> => {
         if (!g.isConfirmed() || detached) return "keep";
-        if (noticed.has(e.id)) return "keep";
+        if (noticed.has(e.id) || unread.has(e.id)) return "keep";
         unread.add(e.id);
         if (batch) {
           // the redelivery after the confirm: one unread notice for all of them, after it (form 112 (2))
@@ -147,6 +148,15 @@ export function attachTo(target: AttachTarget, server: McpServerLike, opts: Atta
         unread.clear();
       })
     );
+    // acknowledged ones are not handed out again (the inbox's done ids)
+    undo.push(target.onAcked((id) => void noticed.delete(id)));
+    // a new broker numbers its messages anew: what was noticed on the old one says nothing there (form 114 (1))
+    undo.push(
+      target.onBrokerSwitch(() => {
+        noticed.clear();
+        unread.clear();
+      })
+    );
     // the confirm marks the gate confirmed, then the kept messages go through the events again (form 109 (2))
     g.notifier.bindRedeliver?.(async (first) => {
       // batched from before first(): a pull that comes while the held notices go out joins the one notice
@@ -172,9 +182,12 @@ export function attachTo(target: AttachTarget, server: McpServerLike, opts: Atta
     });
     target.onStreamState((state, error) => g.onStreamState(state, error ?? undefined));
     const prevInit = server.oninitialized;
+    /** one confirm per attach, however many times initialized comes (form 114 (5)) */
+    let started = false;
     const init = () => {
       prevInit?.();
-      if (detached) return;
+      if (detached || started) return;
+      started = true;
       // the confirm event goes out after initialized (same as the stdio host)
       timer = setTimeout(() => {
         timer = null;

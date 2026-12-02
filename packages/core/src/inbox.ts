@@ -68,8 +68,13 @@ export interface Inbox {
   redeliverKept(): Promise<void>;
   /** Stop polling and dispatching (the client is closing). Pending work ends at its next step. */
   stop(): void;
-  /** Set the notifier after creation (attach, design 5.15/5.16). Same as passing it to createInbox. */
-  setNotifier(n: Notifier): void;
+  /**
+   * @internal (the check_messages tool, form 114 (6)): put back messages a cancelled check_messages took, as unread
+   * (they were acknowledged at the broker already, like the carried ones).
+   */
+  restore(messages: InboundMessage[]): void;
+  /** @internal (attach, form 114 (2)): called after a message the handlers took was acknowledged. Returns the remover. */
+  onAcked(fn: (id: number) => void): () => void;
 }
 
 const MAX_BUFFER = 200;
@@ -91,13 +96,14 @@ export function createInbox(opts: {
   protocols?: ProtocolState;
 }): Inbox {
   const { broker, peer, log, protocols } = opts;
-  /** set at creation (stdio host) or later by attach (setNotifier) */
-  let notifier = opts.notifier;
+  /** set at creation (stdio host) */
+  const notifier = opts.notifier;
   /** messages received but not yet acknowledged */
   const localBuffer: InboundMessage[] = [];
   /** ids already covered by an unread notice (cleared by checkMessages) */
   const notifiedIds = new Set<number>();
   const handlers: MessageHandler[] = [];
+  const ackListeners = new Set<(id: number) => void>();
   /** buffered ids a handler left unread (KEEP_UNREAD): dispatch skips them; checkMessages takes them */
   const kept = new Set<number>();
   /** messages carried over from a previous broker (see `carryOver`); already acknowledged there */
@@ -277,6 +283,13 @@ export function createInbox(opts: {
           }
           if (stopped) break;
           await acknowledge(entry.id);
+          for (const fn of [...ackListeners]) {
+            try {
+              fn(entry.id);
+            } catch {
+              // a listener that throws changes nothing in the dispatch
+            }
+          }
         }
         again = dispatchAgain && !stopped && handlers.length > 0;
       }
@@ -380,10 +393,6 @@ export function createInbox(opts: {
     });
   }
   if (notifier?.bindRedeliver) notifier.bindRedeliver(redeliver);
-  function setNotifier(n: Notifier): void {
-    notifier = n;
-    if (n.bindRedeliver) n.bindRedeliver(redeliver);
-  }
 
   async function checkMessages(): Promise<InboundMessage[]> {
     await fetchForHandlers();
@@ -467,5 +476,17 @@ export function createInbox(opts: {
     clearRetry();
   }
 
-  return { poll, checkMessages, onMessage, carryOver, redeliverKept, stop, setNotifier };
+  function restore(messages: InboundMessage[]): void {
+    if (messages.length === 0) return;
+    carried.unshift(...messages);
+    carriedNotified = false;
+    if (carried.length > MAX_BUFFER) carried.splice(0, carried.length - MAX_BUFFER);
+  }
+
+  function onAcked(fn: (id: number) => void): () => void {
+    ackListeners.add(fn);
+    return () => void ackListeners.delete(fn);
+  }
+
+  return { poll, checkMessages, onMessage, carryOver, redeliverKept, stop, restore, onAcked };
 }

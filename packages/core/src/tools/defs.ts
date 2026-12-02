@@ -8,6 +8,7 @@ import { normalizeVersion } from "../semver.js";
 import { pushBodyError } from "../constants.js";
 import { VERSION } from "../version.js";
 import type { ToolDef, ToolResult } from "./types.js";
+import { CALL_CANCELLED_TEXT } from "./toolset.js";
 
 export const INSTRUCTIONS = `agent-messenger v${VERSION}
 On start the server sends one <channel ... kind="confirm" token="...">. When a kind="confirm" event arrives, call confirm_channel(token) first, before any other messenger tool.
@@ -265,6 +266,11 @@ export const TOOL_DEFS: readonly ToolDef[] = [
     requiresRegistration: true,
     async handler(_args, ctx) {
       const list = await ctx.inbox.checkMessages();
+      if (ctx.signal?.aborted) {
+        // the call was cancelled while it took them: nobody reads this answer, so they stay unread (form 114 (6))
+        ctx.inbox.restore(list);
+        return text(CALL_CANCELLED_TEXT, true);
+      }
       if (list.length === 0) return text("No new messages.");
       return text(`${list.length} message(s):\n\n${list.map(formatMessage).join("\n\n---\n\n")}`);
     },

@@ -23,6 +23,8 @@ function fakeTarget() {
   const kept = new Map<number, InboundMessage>();
   const acked: number[] = [];
   const taken: (() => void)[] = [];
+  const ackFns: ((id: number) => void)[] = [];
+  const switchFns: (() => void)[] = [];
   const nameOf = (m: InboundMessage): Name => (m.mode === "push" ? "push" : m.mode === "ping" ? "ping" : m.mode === "peer_down" ? "peer_down" : "message");
   async function deliver(m: InboundMessage) {
     const name = nameOf(m);
@@ -39,6 +41,7 @@ function fakeTarget() {
     else {
       kept.delete(m.id);
       acked.push(m.id);
+      for (const fn of ackFns) fn(m.id);
     }
   }
   const target: AttachTarget = {
@@ -60,10 +63,18 @@ function fakeTarget() {
       taken.push(fn);
       return () => {};
     },
+    onAcked: (fn) => {
+      ackFns.push(fn);
+      return () => {};
+    },
+    onBrokerSwitch: (fn) => {
+      switchFns.push(fn);
+      return () => {};
+    },
     onStreamState: () => {},
     close: async () => {},
   };
-  return { target, handlers, deliver, kept, acked, taken };
+  return { target, handlers, deliver, kept, acked, taken, switchFns };
 }
 
 async function attached() {
@@ -198,5 +209,29 @@ describe("the ToolSet's runner (form 109 (4), form 107 (1))", () => {
     ac2.abort();
     const r = await reg.call("t", {}, { signal: ac2.signal });
     expect(r.content[0].text).toBe(CALL_CANCELLED_TEXT);
+  });
+});
+
+describe("attach fixes of form 114 (4)(5)", () => {
+  it("(4) pruning the noticed ids keeps the unread count", async () => {
+    const a = await attached();
+    await a.confirm();
+    const n = 1005; // past the noticed limit (1000)
+    for (let i = 1; i <= n; i++) await a.deliver(msg(i, "pull"));
+    const unread = a.sent.filter((x) => x.params?.meta?.kind === "unread");
+    expect(unread.length).toBe(n);
+    expect(unread[unread.length - 1].params.meta.count).toBe(String(n));
+    // a pruned one redelivered is not noticed again
+    await a.target.redeliverKept();
+    expect(a.sent.filter((x) => x.params?.meta?.kind === "unread").length).toBe(n);
+  });
+
+  it("(5) initialized twice gives one confirm", async () => {
+    const a = await attached();
+    a.server.oninitialized!();
+    a.server.oninitialized!();
+    await tick();
+    expect(a.kinds().filter((k) => k === "confirm")).toEqual(["confirm"]);
+    expect(a.initCalls.n).toBe(2);
   });
 });
