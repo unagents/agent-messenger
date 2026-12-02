@@ -42,7 +42,7 @@
 | 出来事 | `on(name, handler)`・`off`。`message`・`push`・`ping`・`peer_down` の handler は `(event, next) => …`、`state` は `(event, next) => …`。後から足した handler が外側。`next()` を呼ばないと program が受け取った物として ack、`next()` は内側（一番内側は既定の動作）。handler が投げたら残して今の時計で配り直す。handler の中で遅れて呼んだ `next()` も待ってから ack する。attach を使う時、channel の確認の後に keep した物の配り直しで、handler が同じ id を 2 度見る事がある（channel への知らせは二度出さない。形110 (3)）。型 `MessageEventName`・`MessengerEventName`・`MessageEventHandler`・`StateEventHandler`・`DefaultEventAction` を `.` から出す |
 | `attach(server, { channel?, onGiveUp? })` | MCP の server（公式 SDK の `Server`、または同じ 4 つの member を持つ物）に道具と channel の知らせを載せる。server の connect の前、messenger の `connect()` の前に呼ぶ（後だと、それまでに届いた ping は捨てられる。messenger の connect の後の attach を code では拒まない。形114 (9)）。1 つの messenger に 1 回（2 回目と、`close()` の後は attach していなくても `ALREADY_ATTACHED`）。attach は 4 つの出来事に `(e, next) => next()` を足し、既定の動作（`setDefaultAction`）で channel に知らせる。channel の確認の前に届いた物は残し、確認の後に 1 度だけ知らせる（同じ id は二度知らせない）。attach の前に置いた `oninitialized` は包んで呼ぶ。**attach の後に `oninitialized`・tools/list・tools/call の handler を代入しない**。`close()` で attach が置いた listener・timer・`oninitialized` を外す。tools/list・tools/call の受け口（fallback）は残し、`close()` の後の tools/call は `CLOSED` を返す |
 | `tools`（ToolSet） | `list()`・`call(name, args, { signal })`・`onChange(fn)`。0.14.0 は既定の道具（TOOL_DEFS）だけ。`call` は method と同じ判定（connect の前は `NOT_CONNECTED`、close の後は `CLOSED`）を通り、取り消しの signal は道具の処理（`ctx.signal`）まで渡る。取り消した呼び出しは `CALL_CANCELLED` |
-| `./channel` | `createChannelGate`・`CHANNEL_METHOD`・`confirmEvent`・`unreadEvent`・`messageEvent`・`pingEvent`・`peerDownEvent`・`CONFIRM_CONTENT`・`CONFIRM_TOOL_DESCRIPTOR`・`UNCONFIRMED_TEXT`・`TOKEN_MISMATCH_TEXT`・`UNCONFIRMED_EXIT_REASON`・`HELD_LIMIT`、型 `ChannelEvent`・`ChannelGate`・`ChannelGateOptions` |
+| `./channel` | `createChannelGate`・`CHANNEL_METHOD`・`confirmEvent`・`unreadEvent`・`messageEvent`・`pingEvent`・`peerDownEvent`・`CONFIRM_CONTENT`・`CONFIRM_TOOL_DESCRIPTOR`・`UNCONFIRMED_TEXT`・`TOKEN_MISMATCH_TEXT`・`UNCONFIRMED_EXIT_REASON`・`HELD_LIMIT`・`CHANNEL_UNCONFIRMED`、型 `ChannelEvent`・`ChannelGate`・`ChannelGateOptions` |
 | error の code | `ABORTED`・`ALREADY_ATTACHED`・`BROKER_START_FAILED`・`BROKER_TOO_OLD`・`BROKER_UNREACHABLE`・`CALL_CANCELLED`・`CHANNEL_UNCONFIRMED`（attach の `channel: true` で、channel の確認の前に `confirm_channel` 以外の道具を呼んだ時。道具の結果だけ）・`CLOSED`・`MCP_ALREADY_CONNECTED`・`NOT_CONNECTED`・`PROTOCOL_LOAD_FAILED`（`CodedError` の `code`。道具の結果では本文の頭に `CODE: `）。他に `LIST_CHANGED_METHOD` |
 
 ## 互換
@@ -60,9 +60,9 @@
 
 - `undoStart` の `/unregister` は今の broker へ送る。再解決で行き先が変わった後に起動が失敗すると、古い broker に古い id が残り得る（引き金が unknown peer なら古い broker は既にその id を忘れている）。登録した broker の URL へ送り直す事はしない（形110 (4)）。
 - 取り消しの signal は道具の処理（`ctx.signal`）まで渡り、broker への post までは渡らない（形112 (3)）。
-- 前の peer が close せずに居なくなり、同じ名前で起き直した時、前の peer の heartbeat が切れるまで、その名前宛ての送信が `Name "…" is ambiguous: …` の素の `Error`（`CodedError` でない）で失敗する。broker 0.13.1 の動き（`packages/broker/src/handlers.ts`）。broker の名前の直しは 0.14.0 の外（形119 (4)）。
+- 前の peer が close せずに居なくなり、同じ名前で起き直した時、前の peer の heartbeat が切れるまで、その名前宛ての送信が `Failed to send: Name "…" is ambiguous: …` の素の `Error`（`code` が無い）で失敗する（同じ名前の解決を通る `watch_peer` と `await_reply` の watch も同じ様に失敗し得る）。broker 0.13.1 の動き（`packages/broker/src/handlers.ts`）。broker の名前の直しは 0.14.0 の外（形119 (4)）。
 - 公開の d.ts に `@internal` と書いた名前（`onBrokerSwitch` など）が見える。使わない事（版の間で変わり得る）。
-- `connect()` の `BROKER_TOO_OLD` の error の文は英語（`BROKER_TOO_OLD: broker at … does not serve /events (upgrade it)`）、定数 `BROKER_TOO_OLD_MESSAGE` は日本語（`broker が古い（/events が無い）。broker を上げよ`）。文でなく `code`（`BROKER_TOO_OLD`）で見分ける。
+- `AgentMessenger` の `connect()` の `BROKER_TOO_OLD` の error の文は英語（`BROKER_TOO_OLD: broker at … does not serve /events (upgrade it)`）、定数 `BROKER_TOO_OLD_MESSAGE` は日本語（`broker が古い（/events が無い）。broker を上げよ`）。`createMessengerClient` の道では文に `BROKER_TOO_OLD_MESSAGE` が入る。文でなく `code`（`BROKER_TOO_OLD`）で見分ける。
 - library（`AgentMessenger`・`createMessengerClient`）でも、既定の log は `[agent-messenger] …` を stderr（`console.error`）に出す。止める・差し替える時は option の `log` を渡す。
 
 ## 確かめ方
