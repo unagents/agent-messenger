@@ -4,7 +4,7 @@
  * every step with ABORTED, and connect() after close() rejects with CLOSED. A fake broker client (no process, no socket).
  */
 import { createServer } from "node:net";
-import type { AddressInfo } from "node:net";
+import type { AddressInfo, Socket } from "node:net";
 import { describe, expect, it } from "vitest";
 import { AgentMessenger, CLOSED, createMessengerClient, loadConfig } from "../../core/src/index.js";
 
@@ -135,13 +135,19 @@ describe("形94: connect's signal stops every step", () => {
     expect(b.calls.filter((x) => x.route === "/register")).toHaveLength(0);
   });
 
-  it("an abort during the protocol load undoes the registration", async () => {
-    const b = fakeBroker((route) => (route === "/register" ? { id: "a" } : { ok: true }));
-    const m = new AgentMessenger({ env: cfgEnv, log: noLog, brokerClient: b as never, protocols: [{ repo: "/nonexistent/never" }] });
+  it("an abort while /register is answered undoes the registration (no protocol load, no stream)", async () => {
     const ac = new AbortController();
-    ac.abort();
+    const b = fakeBroker((route) => {
+      if (route === "/register") {
+        ac.abort(); // the abort lands while the registration is on the wire
+        return { id: "a" };
+      }
+      return { ok: true };
+    });
+    const m = new AgentMessenger({ env: cfgEnv, log: noLog, brokerClient: b as never, protocols: [{ repo: "/nonexistent/never" }] });
     await expect(m.connect({ signal: ac.signal })).rejects.toMatchObject({ code: "ABORTED" });
-    expect(b.calls.filter((x) => x.route === "/register")).toHaveLength(0);
+    expect(b.calls.map((x) => x.route)).toEqual(["/register", "/unregister"]);
+    expect(m.peer.id).toBeNull();
   });
 
   it("a connect called again uses its own signal (the first, aborted one does not stop it)", async () => {
@@ -185,7 +191,9 @@ describe("形95: connect() after close() rejects with CLOSED", () => {
 
 describe("形96: startup step 6 (hello) and the noted persist", () => {
   async function eventsServer(sendHello: boolean) {
+    const socks = new Set<Socket>();
     const server = createServer((s) => {
+      socks.add(s);
       s.on("error", () => {});
       s.once("data", () => {
         s.write("HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n");
@@ -195,7 +203,12 @@ describe("形96: startup step 6 (hello) and the noted persist", () => {
     });
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
     const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-    return { url, close: () => new Promise<void>((r) => (server.closeAllConnections?.(), server.close(() => r()))) };
+    return { url, close: () =>
+        new Promise<void>((r) => {
+          for (const x of socks) x.destroy();
+          server.close(() => r());
+        }),
+    };
   }
 
   it("connect resolves after hello", async () => {

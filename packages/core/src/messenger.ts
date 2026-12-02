@@ -504,9 +504,14 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
   }
 
   /** Step 5 (design 5.2): load and declare the noted protocols in order; on a failure undo the start and throw. */
-  async function loadStartupProtocols(list: { repo: string; version?: string }[]): Promise<void> {
+  async function loadStartupProtocols(list: { repo: string; version?: string }[], sig: AbortSignal): Promise<void> {
     for (const p of list) {
       if (closed) return;
+      // a load in progress is waited out (cutting it loose would leave a declaration behind): check between loads
+      if (sig.aborted) {
+        await undoStart();
+        throw abortedError();
+      }
       try {
         await setProtocolDef(protocolEnv, p.repo, p.version);
       } catch (e) {
@@ -564,14 +569,12 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       throw abortedError();
     }
     if (options.startup?.protocols?.length) {
-      try {
-        await abortable(loadStartupProtocols(options.startup.protocols), sig);
-      } catch (e) {
-        if (closed) return;
-        if (e instanceof CodedError && e.code === ABORTED) await undoStart();
-        throw e;
-      }
+      await loadStartupProtocols(options.startup.protocols, sig);
       if (closed) return;
+      if (sig.aborted) {
+        await undoStart();
+        throw abortedError();
+      }
     }
 
     // Messages arrive on the /events stream (no polling timer). The heartbeat stays: a safety net for a silent
