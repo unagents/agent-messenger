@@ -11,7 +11,7 @@ import {
   type H3Event,
 } from "h3";
 import type { BrokerErrorResponse, BrokerPostRoute, HealthResponse, ProtocolRoute, RelayMessagesRequest, WatchRoute } from "@unagents/messenger-protocol";
-import { BROKER_POST_ROUTES, EVENTS_ROUTE, FEATURE_ENVELOPE, FEATURE_EVENTS,HEALTH_ROUTE, MESH_SYNC_ROUTE, PROTOCOL_ROUTES, RELAY_ROUTE, WATCH_ROUTES } from "@unagents/messenger-protocol";
+import { BROKER_POST_ROUTES, EVENTS_ROUTE, FEATURE_ENVELOPE, FEATURE_EVENTS, HEALTH_ROUTE, MESH_SYNC_ROUTE, PROTOCOL_ROUTES, RELAY_ROUTE, WATCH_ROUTES } from "@unagents/messenger-protocol";
 import { BadRequestError } from "./handlers.js";
 import type { EventHub } from "./events.js";
 import type { BrokerHandlers } from "./handlers.js";

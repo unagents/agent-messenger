@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   ENVELOPE_ID_PATTERN,
-  ENVELOPE_KINDS,
   ENVELOPE_MAX_BYTES,
   ENVELOPE_TOOL_PATTERN,
   ENVELOPE_VERSION,
@@ -18,7 +17,6 @@ import {
 describe("envelope (0.14.0)", () => {
   it("exports the constants of the design 5.18", () => {
     expect(ENVELOPE_VERSION).toBe(1);
-    expect(ENVELOPE_KINDS).toEqual(["list", "list_result", "call", "call_result", "event"]);
     expect(ENVELOPE_MAX_BYTES).toBe(1024);
     expect(FEATURE_ENVELOPE).toBe("envelope");
     expect(INVALID_ENVELOPE).toBe("INVALID_ENVELOPE");

@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import type { Envelope, MessageMeta, ProtocolDecl, ProtocolDefinition } from "@unagents/messenger-protocol";
 import {
   ENVELOPE_ID_PATTERN,
-  ENVELOPE_KINDS,
   ENVELOPE_MAX_BYTES,
   ENVELOPE_TOOL_PATTERN,
   ENVELOPE_VERSION,
@@ -96,6 +95,9 @@ export function checkMeta(meta: unknown): MessageMeta | null {
   return { protocol, version };
 }
 
+/** Envelope kinds (design 5.18). Internal: not a public name of the protocol package. */
+const ENVELOPE_KINDS: readonly string[] = ["list", "list_result", "call", "call_result", "event"];
+
 /**
  * Check an envelope (design 5.18). Returns the copy with only the known keys, or an error text.
  * `list_result` / `call_result` need `reply_to`; `call` / `call_result` need `tool`.
@@ -103,9 +105,17 @@ export function checkMeta(meta: unknown): MessageMeta | null {
 export function checkEnvelope(envelope: unknown): { ok: true; envelope: Envelope } | { ok: false; error: string } {
   const bad = (why: string) => ({ ok: false as const, error: `${INVALID_ENVELOPE}: ${why}` });
   if (!isPlainObject(envelope)) return bad("expected an object");
+  // the size is measured on the envelope as received (before unknown keys are dropped)
+  let raw: string;
+  try {
+    raw = JSON.stringify(envelope);
+  } catch {
+    return bad("not JSON");
+  }
+  if (Buffer.byteLength(raw, "utf8") > ENVELOPE_MAX_BYTES) return bad(`over ${ENVELOPE_MAX_BYTES} bytes`);
   const { v, kind, id, reply_to, protocol, version, tool, error } = envelope;
   if (v !== ENVELOPE_VERSION) return bad(`v must be ${ENVELOPE_VERSION}`);
-  if (typeof kind !== "string" || !(ENVELOPE_KINDS as readonly string[]).includes(kind)) return bad("unknown kind");
+  if (typeof kind !== "string" || !ENVELOPE_KINDS.includes(kind)) return bad("unknown kind");
   if (typeof id !== "string" || !ENVELOPE_ID_PATTERN.test(id)) return bad("invalid id");
   if (reply_to !== undefined && (typeof reply_to !== "string" || !ENVELOPE_ID_PATTERN.test(reply_to))) return bad("invalid reply_to");
   if (typeof protocol !== "string" || !PROTOCOL_NAME_PATTERN.test(protocol)) return bad("invalid protocol");
@@ -124,7 +134,6 @@ export function checkEnvelope(envelope: unknown): { ok: true; envelope: Envelope
     ...(tool !== undefined ? { tool: tool as string } : {}),
     ...(error === true ? { error: true as const } : {}),
   };
-  if (Buffer.byteLength(JSON.stringify(out), "utf8") > ENVELOPE_MAX_BYTES) return bad(`over ${ENVELOPE_MAX_BYTES} bytes`);
   return { ok: true, envelope: out };
 }
 

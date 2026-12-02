@@ -131,7 +131,11 @@ export async function startBroker(options: BrokerOptions & { keepaliveMs?: numbe
     });
     mesh.start();
     if (!cfg.discovery && !fixed.length) {
-      log.warn("mesh: AGENT_MESSENGER_MESH=on but AGENT_MESSENGER_DISCOVERY=off; no other mesh broker can be found");
+      log.warn(
+        cfg.fallback
+          ? "mesh: fallback broker (mesh always on) but AGENT_MESSENGER_DISCOVERY=off; no other mesh broker can be found, running isolated"
+          : "mesh: AGENT_MESSENGER_MESH=on but AGENT_MESSENGER_DISCOVERY=off; no other mesh broker can be found",
+      );
     }
     if (cfg.discovery && disco && !fixed.length) {
       const sock = disco;

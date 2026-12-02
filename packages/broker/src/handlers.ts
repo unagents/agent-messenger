@@ -613,6 +613,7 @@ export class BrokerHandlers {
     // a bad envelope is dropped (like a bad meta); the message itself is still queued
     const env = m.envelope === undefined ? null : checkEnvelope(m.envelope);
     const envelope = env?.ok ? env.envelope : undefined;
+    if (env && !env.ok) log.warn(`relay: dropped the envelope of a message from ${m.from_id} (message kept): ${env.error}`);
     this.queue({
       id: this.state.nextMsgId++,
       from_id: m.from_id,
@@ -782,6 +783,7 @@ export class BrokerHandlers {
         // envelope (design 5.18): the same check as /send-message; a bad one is dropped and the message is queued without it
         const { envelope: rawEnvelope, ...rest } = m;
         const env = rawEnvelope === undefined ? null : checkEnvelope(rawEnvelope);
+        if (env && !env.ok) log.warn(`mesh: dropped the envelope of message ${key} (message kept): ${env.error}`);
         this.queue({ ...rest, ...(env?.ok ? { envelope: env.envelope } : {}), id: this.state.nextMsgId++, delivered: 0, acknowledged: 0, mesh_key: key });
         this.recentMeshKeys.add(key);
         this.clearWatchOnReply(m.to_id, m.from_id, m.mode);

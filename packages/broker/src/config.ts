@@ -105,5 +105,8 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): BrokerConfi
 
 /** `options` over environment over built-in defaults. */
 export function resolveConfig(options: BrokerOptions = {}): BrokerConfig {
-  return defu(options, configFromEnv()) as BrokerConfig;
+  const cfg = defu(options, configFromEnv()) as BrokerConfig;
+  // a fallback broker always joins the mesh (0.14.0, design 5.17 form 55), also when `fallback` comes as an option
+  if (cfg.fallback) cfg.mesh = true;
+  return cfg;
 }

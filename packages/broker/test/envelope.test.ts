@@ -3,7 +3,10 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { FEATURE_ENVELOPE, INVALID_ENVELOPE } from "@unagents/messenger-protocol";
-import { configFromEnv } from "../src/config.js";
+import { configFromEnv, resolveConfig } from "../src/config.js";
+import { BrokerHandlers } from "../src/handlers.js";
+import { relayUndelivered } from "../src/relay.js";
+import { BrokerState } from "../src/state.js";
 import { startBroker, type BrokerHandle } from "../src/index.js";
 import { checkEnvelope } from "../src/protocol.js";
 
@@ -166,5 +169,77 @@ describe("fallback joins the mesh (form 55)", () => {
     expect(configFromEnv({ AGENT_MESSENGER_FALLBACK: "1", AGENT_MESSENGER_MESH: "off" }).mesh).toBe(true);
     expect(configFromEnv({}).mesh).toBe(false);
     expect(configFromEnv({ AGENT_MESSENGER_MESH: "on" }).mesh).toBe(true);
+  });
+
+  test("startBroker({fallback:true}) turns mesh on also through the option", () => {
+    expect(resolveConfig({ fallback: true, mesh: false }).mesh).toBe(true);
+    expect(resolveConfig({ fallback: false, mesh: false }).mesh).toBe(false);
+  });
+});
+
+describe("envelope review fixes", () => {
+  test("the 1024 byte limit is measured on the envelope as received (unknown keys included)", () => {
+    const r = checkEnvelope({ ...call, junk: "x".repeat(1100) });
+    expect(r.ok).toBe(false);
+  });
+
+  test("0.12 / 0.13 clients (no envelope) work next to a 0.14 client", async () => {
+    const { post, a } = await boot();
+    const old = (await post("/register", { pid: 3, hostname: "h", cwd: "/o", name: "old" })).json;
+    expect((await post("/send-message", { from_id: old.id, to: "alpha", text: "plain" })).json.ok).toBe(true);
+    expect((await post("/send-message", { from_id: a.id, to: "old", text: "with env", envelope: call })).json.ok).toBe(true);
+    expect((await post("/send-message", { from_id: a.id, to: "old", text: "push", mode: "push" })).json.ok).toBe(true);
+    const toAlpha = (await post("/poll-messages", { id: a.id })).json.messages;
+    expect(toAlpha).toHaveLength(1);
+    expect("envelope" in toAlpha[0]).toBe(false);
+    const toOld = (await post("/poll-messages", { id: old.id })).json.messages;
+    expect(toOld.map((m: any) => m.text)).toEqual(["with env", "push"]);
+    expect(toOld[0].envelope).toEqual(call);
+  });
+
+  test("mesh: a bad envelope is dropped, the message is kept", () => {
+    mkdirSync(ROOT, { recursive: true });
+    const dir = mkdtempSync(join(ROOT, "meshacc-"));
+    dirs.push(dir);
+    const h = new BrokerHandlers(new BrokerState(join(dir, "broker.json")), { id: "me" });
+    const bob = h.register({ pid: 1, hostname: "h", cwd: "/b", name: "bob" } as any) as any;
+    const base = { from_id: "x", from_name: "x", to_id: bob.id, text: "t", sent_at: new Date().toISOString(), delivered: 0, acknowledged: 0 };
+    const taken = h.meshAccept("other", [
+      { ...base, id: 1, envelope: { ...call, kind: "bad" } } as any,
+      { ...base, id: 2, envelope: call } as any,
+    ]);
+    expect(taken).toEqual([1, 2]);
+    const got = h.undeliveredFor(bob.id);
+    expect(got).toHaveLength(2);
+    expect(got[0].envelope).toBeUndefined();
+    expect(got[1].envelope).toEqual(call);
+  });
+
+  test("relayUndelivered copies the envelope", async () => {
+    const { post, a } = await boot();
+    const dir = mkdtempSync(join(ROOT, "relay-"));
+    dirs.push(dir);
+    const state = new BrokerState(join(dir, "broker.json"));
+    const h = new BrokerHandlers(state, { id: "fb" });
+    h.register({ pid: 9, hostname: "h", cwd: "/a", name: "alpha" } as any);
+    expect(h.sendMessage({ to: "alpha", text: "relayed", envelope: call } as any).ok).toBe(true);
+    const r = await relayUndelivered(state, `http://127.0.0.1:${brokers[0]!.port}`, TOKEN);
+    expect(r.sent).toBe(1);
+    const polled = (await post("/poll-messages", { id: a.id })).json.messages;
+    expect(polled[0].text).toBe("relayed");
+    expect(polled[0].envelope).toEqual(call);
+  });
+
+  test("/get-buffered-messages returns the envelope", async () => {
+    mkdirSync(ROOT, { recursive: true });
+    const dir = mkdtempSync(join(ROOT, "buf-"));
+    dirs.push(dir);
+    const h = new BrokerHandlers(new BrokerState(join(dir, "broker.json")), { id: "me" });
+    const bob = h.register({ pid: 1, hostname: "h", cwd: "/b", name: "bob" } as any) as any;
+    expect(h.sendMessage({ to: "bob", text: "t", envelope: call } as any).ok).toBe(true);
+    for (const m of h.undeliveredFor(bob.id)) h.markDelivered(m);
+    const buf = h.getBufferedMessages({ id: bob.id } as any).messages;
+    expect(buf).toHaveLength(1);
+    expect(buf[0]!.envelope).toEqual(call);
   });
 });

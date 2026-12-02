@@ -135,7 +135,6 @@ export interface Envelope {
 }
 
 export const ENVELOPE_VERSION = 1;
-export const ENVELOPE_KINDS = ["list", "list_result", "call", "call_result", "event"] as const;
 export const ENVELOPE_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 export const ENVELOPE_TOOL_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 /** Max size of the envelope as JSON (UTF-8 bytes). */
