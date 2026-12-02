@@ -220,16 +220,20 @@ async function listTags(r: Remote, fetcher: Fetcher): Promise<string[]> {
 }
 
 async function headSha(r: Remote, fetcher: Fetcher): Promise<string> {
-  const api = apiBase(r);
-  const info = (await getJson(fetcher, `${api}/repos/${r.owner}/${r.repo}`)) as { default_branch?: unknown } | null;
+  const info = (await getJson(fetcher, `${apiBase(r)}/repos/${r.owner}/${r.repo}`)) as { default_branch?: unknown } | null;
   const branch = info?.default_branch;
   if (typeof branch !== "string" || branch === "") {
     throw protocolError("REPO_UNREACHABLE", `${r.source}: the repository info has no default_branch`);
   }
-  const commit = (await getJson(fetcher, `${api}/repos/${r.owner}/${r.repo}/commits/${encodeURIComponent(branch)}`)) as { sha?: unknown } | null;
+  return commitSha(r, branch, fetcher);
+}
+
+/** The commit sha a git ref (branch, tag or sha) points at (決25 (6): the read ref is pinned to a sha). */
+async function commitSha(r: Remote, ref: string, fetcher: Fetcher): Promise<string> {
+  const commit = (await getJson(fetcher, `${apiBase(r)}/repos/${r.owner}/${r.repo}/commits/${encodeURIComponent(ref)}`)) as { sha?: unknown } | null;
   const sha = commit?.sha;
   if (typeof sha !== "string" || !/^[0-9a-f]{7,64}$/.test(sha)) {
-    throw protocolError("REPO_UNREACHABLE", `${r.source}: no commit sha for branch ${branch}`);
+    throw protocolError("REPO_UNREACHABLE", `${r.source}: no commit sha for ref ${ref}`);
   }
   return sha;
 }
@@ -266,7 +270,7 @@ type VersionMode =
   | { mode: "tagless"; version: string }
   | { mode: "local"; requested: string | undefined }
   /** `.protocol/protocol.json` (index) repo: protocol.json "version" is the version, no tag check */
-  | { mode: "manifest" };
+  | { mode: "manifest"; requested: string | undefined };
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
@@ -313,6 +317,10 @@ function buildLoaded(manifestText: string, doc: string, source: string, ref: str
       throw invalid('protocol.json "version" is missing or not a semver (e.g. 1.2.0)');
     }
     if (ver.mode === "manifest") {
+      // 決25 (2): with the index, `version` only checks the definition's version (it is not a ref)
+      if (ver.requested !== undefined && normalizeVersion(ver.requested) !== mv) {
+        throw protocolError("VERSION_MISMATCH", `version ${ver.requested} was requested but protocol.json says ${mv}`);
+      }
       version = mv;
     } else if (ver.mode === "tag") {
       if (mv !== ver.version) throw protocolError("VERSION_MISMATCH", `protocol.json version is ${mv} but the tag is ${ver.version}`);
@@ -443,42 +451,57 @@ function loadLocal(r: Extract<RepoRef, { kind: "local" }>, requested: string | u
   return listed === undefined ? loaded : checkIndexedName(loaded, listed);
 }
 
-/** Probe for the index: at `requested` as a git ref, or at the default branch. `null` when the repo has none. */
-async function probeIndex(r: Remote, requested: string | undefined, fetcher: Fetcher): Promise<string | null> {
-  if (requested !== undefined) return fetchFile(r, requested, PROTOCOL_INDEX_FILE, fetcher);
-  const url =
-    r.kind === "github"
-      ? `https://raw.githubusercontent.com/${r.owner}/${r.repo}/HEAD/${PROTOCOL_INDEX_FILE}`
-      : `${r.base}/api/v1/repos/${r.owner}/${r.repo}/raw/${PROTOCOL_INDEX_FILE}`;
-  const res = await fetchText(fetcher, url);
-  if (res.status === 404) return null;
-  if (res.status < 200 || res.status >= 300) throw httpFail(url, res.status);
-  return res.text;
-}
-
-/** Index repo: read the commit of `requested` (a ref) or the default branch head; version from protocol.json. */
+/** Index repo (決25): pin `gitRef` (default: the default branch) to a commit sha and read the index there. */
 async function loadIndexed(
   r: Remote,
   requested: string | undefined,
   name: string | undefined,
-  probed: string,
+  sha: string,
+  indexText: string,
   fetcher: Fetcher
 ): Promise<LoadedProtocol> {
-  // with a ref the probe already read the index at that ref; without one, pin the default branch head first
-  const ref = requested ?? (await headSha(r, fetcher));
-  const indexText = requested !== undefined ? probed : await fetchFile(r, ref, PROTOCOL_INDEX_FILE, fetcher);
-  if (indexText === null) throw invalid(`${PROTOCOL_INDEX_FILE} not found in ${r.source} at ${ref}`);
-  const hit = resolveIndex(indexText, `${r.source} at ${ref}`, name);
+  const hit = resolveIndex(indexText, `${r.source} at ${sha}`, name);
   const prefix = hit.path === "" ? "" : `${hit.path.split("/").map(encodeURIComponent).join("/")}/`;
-  const manifestText = await fetchFile(r, ref, `${prefix}protocol.json`, fetcher);
-  if (manifestText === null) throw invalid(`${prefix}protocol.json not found in ${r.source} at ${ref}`);
-  const doc = (await fetchFile(r, ref, `${prefix}PROTOCOL.md`, fetcher)) ?? "";
-  return checkIndexedName(buildLoaded(manifestText, doc, r.source, ref, { mode: "manifest" }), hit.name);
+  const manifestText = await fetchFile(r, sha, `${prefix}protocol.json`, fetcher);
+  if (manifestText === null) throw invalid(`${prefix}protocol.json not found in ${r.source} at ${sha}`);
+  const doc = (await fetchFile(r, sha, `${prefix}PROTOCOL.md`, fetcher)) ?? "";
+  return checkIndexedName(buildLoaded(manifestText, doc, r.source, sha, { mode: "manifest", requested }), hit.name);
 }
 
-async function loadRemote(r: Remote, requested: string | undefined, name: string | undefined, fetcher: Fetcher): Promise<LoadedProtocol> {
-  const probed = await probeIndex(r, requested, fetcher);
-  if (probed !== null) return loadIndexed(r, requested, name, probed, fetcher);
+async function loadRemote(
+  r: Remote,
+  requested: string | undefined,
+  name: string | undefined,
+  gitRef: string | undefined,
+  fetcher: Fetcher
+): Promise<LoadedProtocol> {
+  if (gitRef !== undefined) {
+    // 決25 (3): at the given ref, the index when it has one, else the root protocol.json; version only checks
+    const sha = await commitSha(r, gitRef, fetcher);
+    const indexText = await fetchFile(r, sha, PROTOCOL_INDEX_FILE, fetcher);
+    if (indexText !== null) return loadIndexed(r, requested, name, sha, indexText, fetcher);
+    if (name !== undefined) throw invalid(`${PROTOCOL_INDEX_FILE} not found in ${r.source} at ${sha} (name "${name}" needs it)`);
+    const manifestText = await fetchFile(r, sha, "protocol.json", fetcher);
+    if (manifestText === null) throw invalid(`protocol.json not found in ${r.source} at ${sha}`);
+    const doc = (await fetchFile(r, sha, "PROTOCOL.md", fetcher)) ?? "";
+    return buildLoaded(manifestText, doc, r.source, sha, { mode: "manifest", requested });
+  }
+  {
+    // the default branch: probe for the index (404 = none; another failure is REPO_UNREACHABLE, 決25 (4))
+    const url =
+      r.kind === "github"
+        ? `https://raw.githubusercontent.com/${r.owner}/${r.repo}/HEAD/${PROTOCOL_INDEX_FILE}`
+        : `${r.base}/api/v1/repos/${r.owner}/${r.repo}/raw/${PROTOCOL_INDEX_FILE}`;
+    const res = await fetchText(fetcher, url);
+    if (res.status !== 404) {
+      if (res.status < 200 || res.status >= 300) throw httpFail(url, res.status);
+      const sha = await headSha(r, fetcher);
+      const indexText = await fetchFile(r, sha, PROTOCOL_INDEX_FILE, fetcher);
+      if (indexText === null) throw invalid(`${PROTOCOL_INDEX_FILE} not found in ${r.source} at ${sha}`);
+      return loadIndexed(r, requested, name, sha, indexText, fetcher);
+    }
+  }
+  if (name !== undefined) throw invalid(`${r.source} has no ${PROTOCOL_INDEX_FILE} (name "${name}" needs it)`);
   const tags: { name: string; version: string; sv: Semver }[] = [];
   for (const name of await listTags(r, fetcher)) {
     const version = normalizeVersion(name);
@@ -522,21 +545,27 @@ async function loadRemote(r: Remote, requested: string | undefined, name: string
 /**
  * Resolve `repoArg` / `requested` version to a validated definition: classify the repo (6.1), pick the version
  * (6.2), read `protocol.json` / `PROTOCOL.md`, check them (3, 5.4) and hash them.
- * A repo (or local dir) with `.protocol/protocol.json` is read through that index: `name` picks the entry (may be
- * omitted when it lists one protocol), `requested` is the git ref to read (default: the default branch), and the
- * version is protocol.json's "version" (no tag check). Without the index the rules above apply unchanged.
+ * A repo (or local dir) with `.protocol/protocol.json` is read through that index (決25): `name` picks the entry (may
+ * be omitted when it lists one protocol), `gitRef` is the git ref to read (default: the default branch), pinned to
+ * its commit sha, and `requested` only checks protocol.json's "version" (no tag). Without the index and without
+ * `gitRef` the tag rules above apply unchanged. `gitRef` is for remote repos only.
  */
 export async function loadProtocol(
   repoArg: string,
   requested: string | undefined,
   cwd: string,
   fetcher: Fetcher,
-  name?: string
+  name?: string,
+  gitRef?: string
 ): Promise<LoadedProtocol> {
   const nm = name === undefined || name.trim() === "" ? undefined : name.trim();
   const req = requested === undefined || requested.trim() === "" ? undefined : requested.trim();
+  const gr = gitRef === undefined || gitRef.trim() === "" ? undefined : gitRef.trim();
   const ref = parseRepoArg(repoArg, cwd);
-  if (ref.kind === "local") return loadLocal(ref, req, nm);
+  if (ref.kind === "local") {
+    if (gr !== undefined) throw unsupported(repoArg, "ref is for remote repos (a local path has no git ref)");
+    return loadLocal(ref, req, nm);
+  }
   if (ref.kind === "gitea" && !ref.verified) await verifyGitea(ref, repoArg, fetcher);
-  return loadRemote(ref, req, nm, fetcher);
+  return loadRemote(ref, req, nm, gr, fetcher);
 }

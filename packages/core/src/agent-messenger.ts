@@ -8,6 +8,7 @@ import { KEEP_UNREAD } from "./inbox.js";
 import type { InboundMessage } from "./inbox.js";
 import { isMissingRoute, unsupportedMessage, UNWATCH_ROUTE, WATCH_ROUTE } from "./peer-watch.js";
 import type { ProtocolDetail, ProtocolInfo, ProtocolPeer } from "./protocols.js";
+import type { LoadedDefinition } from "./load.js";
 import { normalizeVersion } from "./semver.js";
 import type { Logger } from "./resolve.js";
 import { ALREADY_ATTACHED, attachTo, type AttachOptions, type McpServerLike } from "./attach.js";
@@ -50,12 +51,12 @@ export type SendMessageResult = SendResult & { watch?: WatchResult | { error: st
 /** Options of `AgentMessenger` (design 5.2): the library options of `createMessengerClient`, plus `protocols`. */
 export type AgentMessengerOptions = Omit<MessengerClientOptions, "startup" | "onState"> & {
   /** Same as `set_protocol` before connect (design 5.6): loaded and declared by connect (step 5). */
-  /** `name`: the protocol of the repo's `.protocol/protocol.json` (index) to load (決25) */
-  protocols?: { repo: string; version?: string; name?: string }[];
+  /** `name`: the protocol of the repo's `.protocol/protocol.json` (index) to load; `ref`: the git ref to read (決25) */
+  protocols?: { repo: string; version?: string; name?: string; ref?: string }[];
 };
 
 /** The startup notes `connect` uses (design 5.2, step 1 pin and step 5 protocols). */
-type StartupNotes = { checkFeatures: boolean; protocols: { repo: string; version?: string; name?: string }[]; pin: string | null; persist: boolean };
+type StartupNotes = { checkFeatures: boolean; protocols: { repo: string; version?: string; name?: string; ref?: string }[]; pin: string | null; persist: boolean };
 
 function fieldOf(arg: unknown, key: string): unknown {
   return typeof arg === "string" ? arg : arg !== null && typeof arg === "object" ? (arg as Record<string, unknown>)[key] : undefined;
@@ -356,15 +357,17 @@ export class AgentMessenger {
 
   /** Before connect: noted (connect loads and declares it, step 5). After: loaded and declared, like the tool. */
   async set_protocol(
-    arg: string | { repo: string; version?: string; name?: string }
-  ): Promise<ProtocolInfo | { repo: string; version?: string; name?: string }> {
+    arg: string | { repo: string; version?: string; name?: string; ref?: string }
+  ): Promise<ProtocolInfo | { repo: string; version?: string; name?: string; ref?: string }> {
     const repo = valueOf(arg, "repo");
     const version = typeof arg === "object" ? optionalOf(arg, "version") : undefined;
     const name = typeof arg === "object" ? optionalOf(arg, "name") : undefined;
-    if ((await this.#route()) === "send") return this.#c.setProtocol(repo, version, name);
-    const note: { repo: string; version?: string; name?: string } = { repo };
+    const ref = typeof arg === "object" ? optionalOf(arg, "ref") : undefined;
+    if ((await this.#route()) === "send") return this.#c.setProtocol(repo, version, name, ref);
+    const note: { repo: string; version?: string; name?: string; ref?: string } = { repo };
     if (version !== undefined) note.version = version;
     if (name !== undefined) note.name = name;
+    if (ref !== undefined) note.ref = ref;
     const i = this.#startup.protocols.findIndex((p) => p.repo === repo && p.name === name);
     if (i === -1) this.#startup.protocols.push(note);
     else this.#startup.protocols[i] = note;
@@ -387,6 +390,14 @@ export class AgentMessenger {
             p.name !== undefined ? p.name !== name : p.repo !== name && !p.repo.endsWith(`/${name}`)
           );
     return { removed: before - this.#startup.protocols.length };
+  }
+
+  /**
+   * The definitions connect loaded from `protocols` / the noted `set_protocol` (決25 の段 (3)), in order: `{ name,
+   * version, ref (commit sha, or "local"), json, markdown }`. Not reloaded (read at connect only); [] before connect.
+   */
+  protocols(): LoadedDefinition[] {
+    return this.#c.startupProtocols();
   }
 
   /** Before connect: notes the pin (first in the resolution order; `set_broker()` drops it). After: like the tool. */

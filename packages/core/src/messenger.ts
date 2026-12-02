@@ -33,6 +33,8 @@ import type { Logger, ResolvedBroker } from "./resolve.js";
 import { createToolRegistry } from "./tools/registry.js";
 import type { ToolRegistry } from "./tools/types.js";
 import { VERSION } from "./version.js";
+import { toLoadedDefinition } from "./load.js";
+import type { LoadedDefinition } from "./load.js";
 
 /** connect() step 2 codes (design 5.2) */
 export const BROKER_UNREACHABLE = "BROKER_UNREACHABLE";
@@ -80,7 +82,7 @@ export interface MessengerClientOptions {
    * Internal (AgentMessenger): the startup steps of design 5.2 that the current stdio host does not take yet — step 3
    * (an old broker fails the start with BROKER_TOO_OLD) and step 5 (load and declare `protocols`, PROTOCOL_LOAD_FAILED).
    */
-  startup?: { checkFeatures?: boolean; protocols?: { repo: string; version?: string; name?: string }[]; pin?: string | null; persist?: boolean };
+  startup?: { checkFeatures?: boolean; protocols?: { repo: string; version?: string; name?: string; ref?: string }[]; pin?: string | null; persist?: boolean };
   /** Test seam: shorter stream timings. Not part of the public API. */
   streamTiming?: { keepaliveTimeoutMs?: number; reconnectMinMs?: number; reconnectMaxMs?: number };
 }
@@ -108,9 +110,11 @@ export interface MessengerClient {
   listPeers(scope?: PeerScope, filter?: PeerProtocolFilter): Promise<ProtocolPeer[]>;
   /** Serve the protocol of a repo (GitHub / Gitea / local path): read, check and register its definition. */
   /** `name` (@internal AgentMessenger): the entry of the repo's `.protocol/protocol.json` (index) to load (決25). */
-  setProtocol(repo: string, version?: string, name?: string): Promise<ProtocolInfo>;
+  setProtocol(repo: string, version?: string, name?: string, ref?: string): Promise<ProtocolInfo>;
   /** Stop serving `name`, or every protocol when omitted. */
   unsetProtocol(name?: string): Promise<void>;
+  /** @internal AgentMessenger: the definitions the last connect loaded (step 5), in order. */
+  startupProtocols(): LoadedDefinition[];
   /** @internal AgentMessenger: like unsetProtocol, resolving with the number removed. */
   unsetProtocolCount(name?: string): Promise<number>;
   /** The definition the broker holds for `name` (latest version when omitted). */
@@ -562,8 +566,12 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     };
   }
 
+  /** The definitions step 5 of the last connect loaded (read by AgentMessenger.protocols(); not reloaded). */
+  let startupLoaded: LoadedDefinition[] = [];
+
   /** Step 5 (design 5.2): load and declare the noted protocols in order; on a failure undo the start and throw. */
-  async function loadStartupProtocols(list: { repo: string; version?: string; name?: string }[], sig: AbortSignal): Promise<void> {
+  async function loadStartupProtocols(list: { repo: string; version?: string; name?: string; ref?: string }[], sig: AbortSignal): Promise<void> {
+    startupLoaded = [];
     for (const p of list) {
       if (closed) return;
       // a load in progress is waited out (cutting it loose would leave a declaration behind): check between loads
@@ -572,7 +580,9 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
         throw abortedError();
       }
       try {
-        await setProtocolDef(protocolEnv, p.repo, p.version, p.name);
+        const info = await setProtocolDef(protocolEnv, p.repo, p.version, p.name, p.ref);
+        const d = protocolEnv.protocols.declared.find((x) => x.decl.name === info.name);
+        if (d) startupLoaded.push(toLoadedDefinition(info.name, info.version, d.definition));
       } catch (e) {
         await undoStart();
         const err = new CodedError(`${PROTOCOL_LOAD_FAILED}: ${p.repo}: ${errorMessage(e)}`, PROTOCOL_LOAD_FAILED);
@@ -924,12 +934,13 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       requireRegistered();
       return listPeersFiltered(protocolEnv, scope, filter);
     },
-    setProtocol(repo, version, name) {
-      return setProtocolDef(protocolEnv, repo, version, name);
+    setProtocol(repo, version, name, ref) {
+      return setProtocolDef(protocolEnv, repo, version, name, ref);
     },
     async unsetProtocol(name) {
       await unsetProtocolDef(protocolEnv, name);
     },
+    startupProtocols: () => startupLoaded.map((d) => ({ ...d })),
     unsetProtocolCount: (name) => unsetProtocolDef(protocolEnv, name),
     getProtocol(name, version) {
       return getProtocolDef(protocolEnv, name, version);

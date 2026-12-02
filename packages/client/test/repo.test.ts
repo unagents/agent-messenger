@@ -449,17 +449,41 @@ describe(".protocol/protocol.json (index: name -> dir of the definition)", () =>
     expect(calls.some((u) => u.includes("/tags"))).toBe(false);
   });
 
-  it("remote: a given version is the git ref to read, and tags are not matched against protocol.json", async () => {
+  it("remote: ref is the git ref to read, pinned to its commit sha; version only checks protocol.json (決25 (2)(6))", async () => {
     const m = manifest({ name: "bantou", version: "9.9.9" });
+    const pin = "1111111111111111111111111111111111111111";
     const routes: Record<string, Reply> = {
-      [`${RAW}/v1.0.0/${IDX}`]: { status: 200, body: index({ name: "bantou", path: "./p/" }) },
-      [`${RAW}/v1.0.0/p/protocol.json`]: { status: 200, body: m },
-      [`${RAW}/v1.0.0/p/PROTOCOL.md`]: { status: 404, body: "" },
+      [`${GH}/commits/feature%2Fx`]: { status: 200, body: { sha: pin } },
+      [`${RAW}/${pin}/${IDX}`]: { status: 200, body: index({ name: "bantou", path: "./p/" }) },
+      [`${RAW}/${pin}/p/protocol.json`]: { status: 200, body: m },
+      [`${RAW}/${pin}/p/PROTOCOL.md`]: { status: 404, body: "" },
     };
     const { fetcher, calls } = fakeFetch(routes);
-    const r = await loadProtocol("o/r", "v1.0.0", "/w", fetcher);
-    expect([r.version, r.definition.ref]).toEqual(["9.9.9", "v1.0.0"]);
-    expect(calls).toEqual([`${RAW}/v1.0.0/p/protocol.json`, `${RAW}/v1.0.0/p/PROTOCOL.md`]);
+    const r = await loadProtocol("o/r", "9.9.9", "/w", fetcher, undefined, "feature/x");
+    expect([r.version, r.definition.ref]).toEqual(["9.9.9", pin]);
+    expect(calls.some((u) => u.includes("/tags"))).toBe(false);
+    const e = await fail(loadProtocol("o/r", "1.0.0", "/w", fakeFetch(routes).fetcher, undefined, "feature/x"));
+    expect(e.code).toBe("VERSION_MISMATCH");
+    // without ref the version is not a ref either: the default branch head is read and the version checked
+    const d = ghIndexed(index({ name: "bantou", path: "p" }), {
+      [`${RAW}/${sha}/p/protocol.json`]: { status: 200, body: m },
+      [`${RAW}/${sha}/p/PROTOCOL.md`]: { status: 200, body: "" },
+    });
+    expect((await loadProtocol("o/r", "v9.9.9", "/w", fakeFetch(d).fetcher, "bantou")).definition.ref).toBe(sha);
+    expect((await fail(loadProtocol("o/r", "9.9.8", "/w", fakeFetch(d).fetcher, "bantou"))).code).toBe("VERSION_MISMATCH");
+  });
+
+  it("remote: ref without the index reads the root protocol.json at the sha; name then fails; local path refuses ref", async () => {
+    const pin = "2222222222222222222222222222222222222222";
+    const routes: Record<string, Reply> = {
+      [`${GH}/commits/dev`]: { status: 200, body: { sha: pin } },
+      [`${RAW}/${pin}/protocol.json`]: { status: 200, body: manifest({ version: "3.0.0" }) },
+      [`${RAW}/${pin}/PROTOCOL.md`]: { status: 200, body: "" },
+    };
+    const r = await loadProtocol("o/r", undefined, "/w", fakeFetch(routes).fetcher, undefined, "dev");
+    expect([r.version, r.definition.ref]).toEqual(["3.0.0", pin]);
+    expect((await fail(loadProtocol("o/r", undefined, "/w", fakeFetch(routes).fetcher, "x", "dev"))).code).toBe("INVALID_DEFINITION");
+    expect((await fail(loadProtocol("/abs/dir", undefined, "/w", fakeFetch({}).fetcher, undefined, "dev"))).code).toBe("UNSUPPORTED_REPO");
   });
 
   it("remote: several protocols, each with its own version; the name picks one; no name is a load failure", async () => {

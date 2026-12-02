@@ -134,6 +134,19 @@ describe("AgentMessenger: unit 1 rest (design 5.2, forms 47/90/91)", () => {
   });
 });
 
+describe("決25 (1): set_protocol / options.protocols take name and ref", () => {
+  it("notes name and ref before connect; the same repo with another name is another note", async () => {
+    const b = fakeBroker(() => ({ ok: true }));
+    const m = make(b, { protocols: [{ repo: "org/defs", name: "alpha", ref: "main" }] });
+    expect(await m.set_protocol({ repo: "org/defs", name: "beta", ref: "v2", version: "2.0.0" })).toEqual({ repo: "org/defs", version: "2.0.0", name: "beta", ref: "v2" });
+    expect(await m.set_protocol({ repo: "org/defs", name: "alpha", ref: "dev" })).toEqual({ repo: "org/defs", name: "alpha", ref: "dev" });
+    expect(m.protocols()).toEqual([]);
+    expect(await m.unset_protocol("alpha")).toEqual({ removed: 1 });
+    expect(await m.unset_protocol("beta")).toEqual({ removed: 1 });
+    expect(b.calls).toHaveLength(0);
+  });
+});
+
 describe("形96 (1): unset_protocol before connect matches a note naming an index entry by that name", () => {
   it("drops only the note whose index name matches; a named note is not matched by its repo", async () => {
     const b = fakeBroker(() => ({ ok: true }));
@@ -167,6 +180,12 @@ describe("形96 (1): unset_protocol before connect matches a note naming an inde
     while (!b.calls.some((x) => x.route === "/set-protocol") && Date.now() - t0 < 3000) await new Promise((r) => setTimeout(r, 10));
     const sp = b.calls.find((x) => x.route === "/set-protocol");
     expect((sp?.body as { name?: string } | undefined)?.name).toBe("two");
+    // connect does not finish against this fake broker (no event stream): wait for step 5 instead
+    while (m.protocols().length === 0 && Date.now() - t0 < 3000) await new Promise((r) => setTimeout(r, 10));
+    // 決25 の段 (3): what connect loaded is read back, in the shape of loadProtocol; not reloaded
+    expect(m.protocols()).toEqual([{ name: "two", version: "1.0.0", ref: "local", json: { name: "two", description: "two", version: "1.0.0" }, markdown: "" }]);
+    writeFileSync(join(dir, "p", "two", "protocol.json"), JSON.stringify({ name: "two", description: "changed", version: "1.0.0" }));
+    expect(m.protocols()[0].json.description).toBe("two");
     await m.close();
   });
 });
