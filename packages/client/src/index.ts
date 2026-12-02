@@ -57,11 +57,11 @@ export { formatBrokerInfo } from "@unagents/messenger-core/tools";
 export type { BrokerInfo } from "@unagents/messenger-core";
 // BrokerConnection, Notifier and Inbox are not public in the core (6.1); copied from the
 // core's internal modules for 0.14.x only.
-export type { BrokerConnection } from "../../core/src/broker-info.js";
+export type { BrokerConnection } from "@unagents/messenger-core/tools";
 export type { MessengerClient, MessengerClientOptions, SendResult } from "@unagents/messenger-core";
 export type { PeerProtocolFilter, ProtocolDetail, ProtocolInfo, ProtocolPeer } from "@unagents/messenger-core";
 export type { InboundMessage, MessageHandler } from "@unagents/messenger-core";
-export type { Notifier, Inbox } from "../../core/src/inbox.js";
+export type { Notifier, Inbox } from "@unagents/messenger-core/tools";
 export type { PeerState } from "@unagents/messenger-core";
 export { BROKER_TOO_OLD_MESSAGE } from "@unagents/messenger-core";
 export type { StreamError, StreamEvent, StreamHandlers, StreamState } from "@unagents/messenger-protocol";
