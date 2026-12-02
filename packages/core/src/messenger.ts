@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { mkdirSync, openSync } from "node:fs";
 import { NAME_TAKEN } from "@unagents/messenger-protocol";
-import type { MessageMeta, PeerScope, StreamError, StreamHandlers, StreamState } from "@unagents/messenger-protocol";
+import type { MessageMeta, PeerScope, StreamError, StreamHandlers, StreamState, UnwatchResponse, WatchResponse } from "@unagents/messenger-protocol";
 import { createBrokerClient } from "./broker.js";
 import type { BrokerInfo } from "./broker-info.js";
 import type { BrokerClient } from "./broker.js";
@@ -10,6 +10,7 @@ import { isLocalHost, loadConfig } from "./config.js";
 import type { ClientConfig, Env } from "./config.js";
 import { createEventStream } from "./event-stream.js";
 import { createInbox } from "./inbox.js";
+import { postUnwatch, postWatch } from "./peer-watch.js";
 import type { InboundMessage, MessageHandler, Notifier } from "./inbox.js";
 import { ABORTED, brokerErrorText, CodedError, createPeerState, detectGitRoot, detectTty, postWithNameRetry, registerPeer } from "./peer.js";
 import type { PeerState } from "./peer.js";
@@ -40,6 +41,8 @@ export const BROKER_TOO_OLD = "BROKER_TOO_OLD";
 export const PROTOCOL_LOAD_FAILED = "PROTOCOL_LOAD_FAILED";
 /** connect() after close() (design 形95) */
 export const CLOSED = "CLOSED";
+/** A send / read method of AgentMessenger called before connect (design 5.2, 5.10). */
+export const NOT_CONNECTED = "NOT_CONNECTED";
 
 /**
  * Library API: connect one peer to the broker (resolution, heartbeat, re-resolution) and
@@ -127,6 +130,9 @@ export interface MessengerClient {
   streamError(): Error | null;
   /** @internal AgentMessenger.state(): the link state and its error (design 5.2). */
   linkState(): LinkStateEvent;
+  /** @internal AgentMessenger.watch_peer / unwatch_peer: the broker's answer as is (a missing route throws). */
+  watchPeer(to: string): Promise<WatchResponse>;
+  unwatchPeer(to: string): Promise<UnwatchResponse>;
 }
 
 /** The link as the host sees it (design 5.2). `failed`: the automatic re-registration lost the name (形72). */
@@ -932,6 +938,8 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     onMessage: inbox.onMessage,
     streamState: () => ({ state: stream.state(), error: stream.error() }),
     linkState: () => ({ ...link }),
+    watchPeer: (to) => postWatch(broker, { id: requireRegistered(), target: to }),
+    unwatchPeer: (to) => postUnwatch(broker, { id: requireRegistered(), target: to }),
     streamError() {
       const e = stream.error();
       if (stream.state() !== "old_broker" || !e) return null;

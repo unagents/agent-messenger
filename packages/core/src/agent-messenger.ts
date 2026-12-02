@@ -1,8 +1,20 @@
-import { createMessengerClient } from "./messenger.js";
-import type { LinkStateEvent, MessengerClient, MessengerClientOptions } from "./messenger.js";
+import type { MessageMeta, PeerScope } from "@unagents/messenger-protocol";
+import { CLOSED, createMessengerClient, NOT_CONNECTED } from "./messenger.js";
+import type { LinkStateEvent, MessengerClient, MessengerClientOptions, SendResult } from "./messenger.js";
+import { CodedError } from "./peer.js";
 import type { PeerState } from "./peer.js";
 import type { BrokerInfo } from "./broker-info.js";
-import type { ProtocolInfo } from "./protocols.js";
+import type { InboundMessage } from "./inbox.js";
+import { isMissingRoute, unsupportedMessage, UNWATCH_ROUTE, WATCH_ROUTE } from "./peer-watch.js";
+import type { ProtocolDetail, ProtocolInfo, ProtocolPeer } from "./protocols.js";
+import { normalizeVersion } from "./semver.js";
+
+/** watch_peer's data: the peer the broker watches for this session (design 5.4). */
+export type WatchResult = { target_id: string; target_name: string };
+/** unwatch_peer's data: how many watches were removed. */
+export type UnwatchResult = { removed: number };
+/** send_message's data; `watch` only with `await_reply` (the watch's result, or why it failed; the message was sent). */
+export type SendMessageResult = SendResult & { watch?: WatchResult | { error: string } };
 
 /** Options of `AgentMessenger` (design 5.2): the library options of `createMessengerClient`, plus `protocols`. */
 export type AgentMessengerOptions = Omit<MessengerClientOptions, "startup" | "onState"> & {
@@ -166,6 +178,81 @@ export class AgentMessenger {
     this.#startup.pin = url ?? null;
     this.#startup.persist = persist; // saved once connect is over (形96 (2)); the last call wins
     return { url: url ?? null };
+  }
+
+  /** The other methods before connect: NOT_CONNECTED, nothing sent (design 5.2); after close: CLOSED; old broker: BROKER_TOO_OLD. */
+  #ready(): void {
+    if (this.#closed) throw new CodedError(`${CLOSED}: client closed`, CLOSED);
+    if (!this.#connected) throw new CodedError(`${NOT_CONNECTED}: call connect() first`, NOT_CONNECTED);
+    const old = this.#c.streamError();
+    if (old) throw old;
+  }
+
+  // --- the methods named like the tools (design 5.3〜5.6, form 45): the tool's arguments, the tool's result as data ---
+
+  async list_peers(args: { scope?: PeerScope; protocol?: string; version?: string } = {}): Promise<ProtocolPeer[]> {
+    this.#ready();
+    const scope = args.scope ?? "all";
+    const protocol = args.protocol === undefined || args.protocol === "" ? undefined : String(args.protocol);
+    const version = protocol === undefined || args.version === undefined || args.version === "" ? undefined : normalizeVersion(String(args.version));
+    return this.#c.listPeers(scope, { protocol, version });
+  }
+
+  async send_message(args: { to: string; message: string; delivery?: "pull" | "push"; meta?: MessageMeta; await_reply?: boolean }): Promise<SendMessageResult> {
+    this.#ready();
+    const r: SendMessageResult = await this.#c.send(String(args.to), String(args.message), args.delivery, args.meta);
+    if (args.await_reply !== true) return r;
+    try {
+      r.watch = await this.watch_peer({ to: r.to_id ?? args.to });
+    } catch (e) {
+      r.watch = { error: e instanceof Error ? e.message : String(e) };
+    }
+    return r;
+  }
+
+  async send_ping(args: { to: string; subject?: string }): Promise<SendResult> {
+    this.#ready();
+    return this.#c.ping(String(args.to), args.subject);
+  }
+
+  async check_messages(): Promise<{ messages: InboundMessage[] }> {
+    this.#ready();
+    return { messages: await this.#c.checkMessages() };
+  }
+
+  async get_protocol(args: { name: string; version?: string }): Promise<ProtocolDetail> {
+    this.#ready();
+    return this.#c.getProtocol(String(args.name), args.version);
+  }
+
+  async get_broker(): Promise<BrokerInfo> {
+    this.#ready();
+    return this.#c.getBroker();
+  }
+
+  /** The broker watches `to` for this session (a peer down notice follows if it goes first). A refusal throws. */
+  async watch_peer(args: { to: string }): Promise<WatchResult> {
+    this.#ready();
+    try {
+      const r = await this.#c.watchPeer(String(args.to));
+      if (!r.ok) throw new Error(`Failed to watch: ${r.error ?? "unknown error"}`);
+      return { target_id: r.target_id, target_name: r.target_name };
+    } catch (e) {
+      if (isMissingRoute(e, WATCH_ROUTE)) throw new Error(unsupportedMessage(WATCH_ROUTE));
+      throw e;
+    }
+  }
+
+  async unwatch_peer(args: { to: string }): Promise<UnwatchResult> {
+    this.#ready();
+    try {
+      const r = await this.#c.unwatchPeer(String(args.to));
+      if (!r.ok) throw new Error(`Failed to unwatch: ${r.error ?? "unknown error"}`);
+      return { removed: r.removed ?? 0 };
+    } catch (e) {
+      if (isMissingRoute(e, UNWATCH_ROUTE)) throw new Error(unsupportedMessage(UNWATCH_ROUTE));
+      throw e;
+    }
   }
 
   // --- copies of the current library API (0.14.x; removed in 0.15.0) ---
