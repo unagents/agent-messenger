@@ -156,6 +156,15 @@ describe("6.5 set_name during close() (form 110 (1))", () => {
     expect(b.routes().filter((r) => ["/register", "/set-name", "/unregister"].includes(r))).toEqual(["/register", "/set-name", "/unregister"]);
     expect(b.bodies("/unregister")).toEqual([{ id: "me" }]);
   });
+
+  it("after a takeover finished, close() unregisters the inherited id", async () => {
+    const { b, m } = await setup({ "/set-name": { ok: true, id: "held" } }, { name: "x" });
+    await m.connect();
+    expect(await m.set_name("y")).toEqual({ name: "y" });
+    expect(m.peer.id).toBe("held");
+    await m.close();
+    expect(b.bodies("/unregister")).toEqual([{ id: "held" }]);
+  });
 });
 
 describe("6.5 the order of close() (form 110 (1))", () => {
