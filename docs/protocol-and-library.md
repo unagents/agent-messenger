@@ -29,7 +29,7 @@
 - `@unagents/messenger-client/tools`: `TOOL_DEFS` / `INSTRUCTIONS` / `toolDescriptors()` / `createToolRegistry(ctx)`（`list()` と `call(name, args)`）/ `formatPeer` / `formatMessage`
 - `@unagents/messenger-client`（`"."`）の `createMessengerClient(options?)`。`connect()` / `close()` / `send` / `ping` / `listPeers` / `setName` / `setSummary` / `checkMessages` / `onMessage(handler)` / `getBroker()` / `setBroker(url?, { persist? })`。`autoStartBroker` の既定は `false`
 - 受信 handler の再配信は同一プロセス・同一 peer id の範囲のみ（約 1 s 後に再投入）。プロセス再起動や再登録（新 id）を跨いだ再配信はしない。handler は冪等にし、恒久的に失敗する入力は自分で握りつぶす（失敗し続ける handler は無制限に再試行される）
-- 1 プロセスに `createMessengerClient` を複数作らない（broker は同じ pid + hostname を 1 peer として扱う）
+- 1 プロセスに `createMessengerClient` を複数作らない（broker は同じ pid + hostname を 1 peer として扱う）。0.14.0〜は、下の `instanceId` を名前ごとに別の値にすれば複数作れる
   - 0.14.0〜: 1 プロセスで複数の名前を持つ時は、`createMessengerClient` / `AgentMessenger` の option `instanceId`（1〜400 の整数）を名前ごとに別の値にする。`/register` の `pid` が整数の `process.pid + instanceId × 10,000,000`（例: pid 1234・`instanceId` 2 → `20001234`）になり、broker（0.13.1 以前も）は別の登録として全てを残す。pid は整数のまま（u32 に収まる）。本物の pid（Linux の上限 4,194,304、macOS の 99,998）より大きい桁なので他の process の登録を外さない。本物の pid は `pid % 10,000,000`。broker は pid で生存を確かめない（`last_seen` だけ）。`list_peers` の `PID` にはこの値が出る。同じ process で同じ値を 2 つに渡すと外し合う。範囲の外は `RangeError`。渡さない時は今のまま（`process.pid`）
 
 `@unagents/messenger-nuxt`（`packages/nuxt/`）は上記ライブラリを使う Nuxt 4 module。導入手順・runtimeConfig・`useMessenger()`・`messenger:message` hook・`/mcp` のセキュリティ注意は [`packages/nuxt/README.md`](../packages/nuxt/README.md) を参照。
@@ -68,9 +68,9 @@ export default defineNuxtConfig({
 - 確認の始め方（`confirm`。形120 (2)）:
   - `"initialized"`（既定。stdio の今の流れ）: `initialized` の直後に確認の出来事（kind=confirm）を送る。
   - `"manual"`: attach は自分で送らない。呼び手が `messenger.startChannelConfirm()` で始める。道具の呼び出しの流れで確認の出来事が 1 度も出ていない間の、確認の前の道具の呼び出しは、上の 3 回に数えない（`startChannelConfirm()` で送った物は数え始めに入れない。SDK は GET の SSE が無い時に知らせを捨てても正常に返るので、届いたかが分からない）。MCP の server が `extra.sendNotification` を渡さない時は、確認は送り直すが数え始めないので、give up しない。
-  - どちらでも、確認の前に `confirm_channel` の他の道具が呼ばれると、確認の出来事をその呼び出しの流れ（SDK の `extra.sendNotification`。`relatedRequestId` つき）で送り直す。stdio では今と同じ知らせになる。
+  - どちらでも、確認の前に `confirm_channel` の他の道具が呼ばれると、確認の出来事をその呼び出しの流れ（SDK の `extra.sendNotification`。`relatedRequestId` つき）で送り直す。stdio では今と同じ知らせになる。stdio でも送り直しはこの道（`extra.sendNotification`）を通る。取り消された呼び出しでは送らず（SDK が何もしない）、次の呼び出しで送り直す。
 - streamable HTTP（SDK の `StreamableHTTPServerTransport`）で使う時:
-  - MCP の session ごとに `Server` と `AgentMessenger` を作り、`attach` する（1 つの messenger に 1 回なので、session の間で使い回さない）。同じ process で複数の session の messenger を broker に繋ぐ時は、session ごとに別の `instanceId`（1〜400）を渡す（渡さないと最後の 1 つしか broker に残らない。形120 (1)）。
+  - MCP の session ごとに `Server` と `AgentMessenger` を作り、`attach` する（1 つの messenger に 1 回なので、session の間で使い回さない）。同じ process で複数の session の messenger を broker に繋ぐ時は、session ごとに別の `instanceId`（1〜400）を渡す（渡さないと最後の 1 つしか broker に残らない。形120 (1)）。`instanceId` は 1〜400 の整数で、番号は呼び手が名前ごとに重ならない様に振る（自動で振る仕組みは無い）。
   - `initialized` の直後は client の GET の SSE がまだ開いておらず、SDK は request に紐づかない知らせを黙って捨てる。既定のままだと最初の確認の出来事は届かない。
   - 確認は、client が道具を呼んだ時に、その POST の答えの stream に載って届く（上の送り直し）。client が `confirm_channel` を呼んだ後の未読・push などの知らせは、GET の SSE で、その session の client にだけ届く。
   - HTTP では `confirm: "manual"` を勧める（既定の `"initialized"` のままだと、最初の確認が捨てられるので、give up までの猶予が stdio より 1 回少ない）。
