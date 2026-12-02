@@ -42,7 +42,7 @@ export default defineEventHandler(async () => {
 |---|---|
 | `name` | `set_name({ name })` before connect |
 | `summary` | `set_summary({ summary })` before connect |
-| `protocols` (`[{ protocol, version?, name?, ref? }]`) | `set_protocol({ repo: protocol, version?, name?, ref? })` before connect, one by one (loaded and declared by connect). The method takes `repo` (core 0.14.0); the config key is `protocol` |
+| `protocols` (`[{ protocol, version?, name?, ref? }]`) | `set_protocol({ protocol, version?, name?, ref? })` before connect, one by one (loaded and declared by connect). Both the method and the config key take `protocol` (`repo` is its alias) |
 | `brokers` | the named brokers (see below) |
 | `autoStartBroker` | constructor option `autoStartBroker` (default `false`) |
 | (the module's Nitro plugin) | `connect()` once; Nitro `close` calls `close()` |

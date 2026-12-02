@@ -32,7 +32,7 @@ function toBrokers(v: unknown): string[] | undefined {
 /**
  * `messenger.protocols` (array, or a JSON string from `NUXT_MESSENGER_PROTOCOLS`) to core `protocols`.
  * Each entry is `{ protocol, version?, name?, ref? }` (or a plain string = `protocol`); `repo` is accepted as `protocol`.
- * Passed to core under `repo` (the key core 0.14.0 reads; `protocol` is its new name, design 形121 (1)).
+ * Passed to core under `protocol` as is (core reads `protocol`; `repo` is its alias, design 形121 (1)).
  */
 export function toProtocols(v: unknown): CoreProtocol[] | undefined {
   let list: unknown = v
@@ -51,9 +51,9 @@ export function toProtocols(v: unknown): CoreProtocol[] | undefined {
   for (const e of list) {
     const o = (typeof e === 'string' ? { protocol: e } : e) as Record<string, unknown> | null
     if (!o || typeof o !== 'object') continue
-    const repo = str(o.protocol) ?? str(o.repo)
-    if (!repo) continue
-    const p: CoreProtocol = { repo }
+    const protocol = str(o.protocol) ?? str(o.repo)
+    if (!protocol) continue
+    const p: CoreProtocol = { protocol }
     const version = str(o.version)
     const name = str(o.name)
     const ref = str(o.ref)

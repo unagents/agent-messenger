@@ -57,19 +57,19 @@ describe('toClientOptions', () => {
 })
 
 describe('toMessengerOptions: protocols (= set_protocol before connect, design 6.2 / UC3 reading 7)', () => {
-  it('maps { protocol, version, name, ref } to core protocols (repo key)', () => {
+  it('maps { protocol, version, name, ref } to core protocols (protocol key)', () => {
     expect(toMessengerOptions({ protocols: [{ protocol: 'repo/bantou', version: '3.0.0', name: 'b', ref: 'main' }] }).protocols).toEqual([
-      { repo: 'repo/bantou', version: '3.0.0', name: 'b', ref: 'main' },
+      { protocol: 'repo/bantou', version: '3.0.0', name: 'b', ref: 'main' },
     ])
   })
 
   it('accepts repo as the older key and plain strings', () => {
-    expect(toMessengerOptions({ protocols: [{ repo: 'a' }, 'b'] }).protocols).toEqual([{ repo: 'a' }, { repo: 'b' }])
+    expect(toMessengerOptions({ protocols: [{ repo: 'a' }, 'b'] }).protocols).toEqual([{ protocol: 'a' }, { protocol: 'b' }])
   })
 
   it('reads a JSON string (NUXT_MESSENGER_PROTOCOLS) and a comma list', () => {
-    expect(toMessengerOptions({ protocols: '[{"protocol":"a","version":"1.0.0"}]' }).protocols).toEqual([{ repo: 'a', version: '1.0.0' }])
-    expect(toMessengerOptions({ protocols: 'a, b' }).protocols).toEqual([{ repo: 'a' }, { repo: 'b' }])
+    expect(toMessengerOptions({ protocols: '[{"protocol":"a","version":"1.0.0"}]' }).protocols).toEqual([{ protocol: 'a', version: '1.0.0' }])
+    expect(toMessengerOptions({ protocols: 'a, b' }).protocols).toEqual([{ protocol: 'a' }, { protocol: 'b' }])
   })
 
   it('drops entries without protocol and leaves protocols out when empty', () => {
