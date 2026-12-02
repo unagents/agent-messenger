@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { HEARTBEAT_TIMEOUT_MS, NAME_PENDING, NAME_PENDING_RETRY_MS, NAME_TAKEN } from "@unagents/messenger-protocol";
-import { BrokerHandlers } from "../src/handlers.js";
+import { BrokerHandlers, NAME_PENDING_RETRY_REPLICA_MS } from "../src/handlers.js";
 import { BrokerState } from "../src/state.js";
 
 const ROOT = fileURLToPath(new URL("../.test-tmp/", import.meta.url));
@@ -197,14 +197,18 @@ describe("name uniqueness, broker side (design 00 chapter 7)", () => {
     expect(h.setName({ id: a.id, name: "x" })).toEqual({ ok: true });
   });
 
-  test("a mesh replica counts; its origin's sync drops the mark", () => {
+  test("a mesh replica counts; the holder's heartbeat time its origin syncs drops the mark (形89)", () => {
     vi.useFakeTimers();
     const h = make();
     const now = new Date().toISOString();
     const replica = { id: "r1", name: "x", pid: 7, hostname: "o", cwd: "/r", git_root: null, tty: null, summary: "", registered_at: now, last_seen: now };
     h.meshApplyPeers("other", [replica as any]);
-    expect((h.register({ pid: 2, hostname: "h", cwd: "/b", name: "x" }) as any).code).toBe(NAME_PENDING);
+    expect(h.register({ pid: 2, hostname: "h", cwd: "/b", name: "x" })).toMatchObject({ code: NAME_PENDING, retry_after_ms: NAME_PENDING_RETRY_REPLICA_MS });
+    // a sync alone (heartbeat time not after the mark) does not drop it
+    vi.advanceTimersByTime(1000);
     h.meshApplyPeers("other", [replica as any]);
+    expect(h.register({ pid: 2, hostname: "h", cwd: "/b", name: "x" })).toMatchObject({ code: NAME_PENDING });
+    h.meshApplyPeers("other", [{ ...replica, last_seen: new Date().toISOString() } as any]);
     expect((h.register({ pid: 2, hostname: "h", cwd: "/b", name: "x" }) as any).code).toBe(NAME_TAKEN);
   });
 
@@ -215,7 +219,7 @@ describe("name uniqueness, broker side (design 00 chapter 7)", () => {
     const replica = { id: "r1", name: "x", pid: 7, hostname: "o", cwd: "/r", git_root: null, tty: null, summary: "", registered_at: now, last_seen: now };
     h.meshApplyPeers("other", [replica as any]);
     expect((h.register({ pid: 2, hostname: "h", cwd: "/b", name: "x" }) as any).code).toBe(NAME_PENDING);
-    vi.advanceTimersByTime(NAME_PENDING_RETRY_MS);
+    vi.advanceTimersByTime(NAME_PENDING_RETRY_REPLICA_MS);
     expect(h.register({ pid: 2, hostname: "h", cwd: "/b", name: "x" })).toEqual({ id: "r1" });
     h.meshApplyPeers("other", [replica as any]);
     const peers = (h as unknown as { state: BrokerState }).state.peers;

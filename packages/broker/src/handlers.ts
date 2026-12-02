@@ -68,6 +68,8 @@ export const DEFAULT_MESH_PEER_TTL_MS = 300_000;
 const MESH_KEY_MEMORY = 2000;
 /** Design 形88: how long a takeover's `moved` entry is sent in the mesh sync (several sync rounds, a short outage). */
 const MESH_MOVED_KEEP_MS = 10 * 60 * 1000;
+/** Design 形89: `retry_after_ms` when the holder is a replica (20 s + the mesh sync interval of 5 s). */
+export const NAME_PENDING_RETRY_REPLICA_MS = NAME_PENDING_RETRY_MS + 5_000;
 
 export interface HandlerOptions {
   /** This broker's id (mesh: `origin` of the peers it hands out). */
@@ -97,7 +99,7 @@ export class BrokerHandlers {
   /** Design 形88: when a takeover gave a direct peer its current process (id -> ISO time). */
   private readonly takenAt = new Map<string, string>();
   /** Name marks (design 00 chapter 7): name → the waiting request and the holder. Memory only. */
-  private readonly nameMarks = new Map<string, { at: number; requester: string; holderId: string; dropped: boolean }>();
+  private readonly nameMarks = new Map<string, { at: number; requester: string; holderId: string; dropped: boolean; retryMs: number }>();
 
   constructor(
     private readonly state: BrokerState,
@@ -382,7 +384,7 @@ export class BrokerHandlers {
     const now = Date.now();
     let mark = this.nameMarks.get(name);
     // 形86: a mark lives while its request may retry (twice retry_after_ms); an older one is dropped here (no timer)
-    if (mark && now - mark.at > 2 * NAME_PENDING_RETRY_MS) {
+    if (mark && now - mark.at > 2 * mark.retryMs) {
       this.nameMarks.delete(name);
       mark = undefined;
     }
@@ -404,7 +406,7 @@ export class BrokerHandlers {
         this.nameMarks.delete(name);
         return null;
       }
-      const left = mark.at + NAME_PENDING_RETRY_MS - now;
+      const left = mark.at + mark.retryMs - now;
       if (left > 0) return { conflict: this.pending(name, left) };
       this.nameMarks.delete(name);
       return { takeover: holder };
@@ -415,18 +417,20 @@ export class BrokerHandlers {
       return null;
     }
     // another request already waits on this name: it keeps the mark until it is dropped; this one waits out the mark's life (形86)
-    if (mark && !mark.dropped && mark.holderId === holder.id) return { conflict: this.pending(name, Math.max(1, mark.at + 2 * NAME_PENDING_RETRY_MS - now)) };
-    this.nameMarks.set(name, { at: now, requester, holderId: holder.id, dropped: false });
-    return { conflict: this.pending(name, NAME_PENDING_RETRY_MS) };
+    if (mark && !mark.dropped && mark.holderId === holder.id) return { conflict: this.pending(name, Math.max(1, mark.at + 2 * mark.retryMs - now)) };
+    // 形89: a replica's heartbeat reaches here with the next sync, so its holder gets one sync interval more
+    const retryMs = holder.origin ? NAME_PENDING_RETRY_REPLICA_MS : NAME_PENDING_RETRY_MS;
+    this.nameMarks.set(name, { at: now, requester, holderId: holder.id, dropped: false, retryMs });
+    return { conflict: this.pending(name, retryMs) };
   }
 
   private pending(name: string, ms: number): NameConflict {
     return { ok: false, code: NAME_PENDING, retry_after_ms: ms, error: `${NAME_PENDING}: the name "${name}" is in use; retry after ${ms} ms` };
   }
 
-  /** The holder `id` showed it is alive: drop the marks on its name. */
-  private dropNameMarks(id: string): void {
-    for (const m of this.nameMarks.values()) if (m.holderId === id) m.dropped = true;
+  /** The holder `id` showed it is alive: drop the marks on its name. `seenAt` (形89, a replica): only marks set before that heartbeat. */
+  private dropNameMarks(id: string, seenAt?: number): void {
+    for (const m of this.nameMarks.values()) if (m.holderId === id && (seenAt === undefined || seenAt > m.at)) m.dropped = true;
   }
 
   register(body: RegisterRequest): RegisterResponse {
@@ -890,8 +894,11 @@ export class BrokerHandlers {
   meshApplyPeers(origin: string, peers: Peer[], moved?: MeshMove[], takenAt?: Record<string, string>): void {
     const now = new Date().toISOString();
     this.state.originSeen.set(origin, Date.now());
-    // a replica's sign of life is its origin's sync (design 00 chapter 7)
-    for (const p of peers) this.dropNameMarks(p.id);
+    // 形89: a replica's sign of life is its holder's heartbeat time the origin carries (`last_seen`), not the sync itself
+    for (const p of peers) {
+      const seen = typeof p.last_seen === "string" ? Date.parse(p.last_seen) : NaN;
+      if (Number.isFinite(seen)) this.dropNameMarks(p.id, seen);
+    }
     // 形88: an id the origin dropped by a name takeover moves (no peer_down; watches and unsent messages follow)
     const listed = new Set(peers.map((p) => p.id));
     for (const m of Array.isArray(moved) ? moved : []) {

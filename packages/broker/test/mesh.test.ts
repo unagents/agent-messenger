@@ -7,6 +7,7 @@ import { join } from "node:path";
 import type { Message, Peer } from "@unagents/messenger-protocol";
 import { NAME_PENDING_RETRY_MS } from "@unagents/messenger-protocol";
 import { startBroker, type BrokerHandle } from "../src/index.js";
+import { NAME_PENDING_RETRY_REPLICA_MS } from "../src/handlers.js";
 
 const TOKEN = "mesh-token";
 const INTERVAL = 80;
@@ -422,7 +423,7 @@ describe("mesh: a name takeover crosses brokers (design 形88)", () => {
     vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
     const reg = { pid: 301, hostname: "broker-b", cwd: "/work/b", name: "boss" };
     expect((await b.post("/register", reg)).json).toMatchObject({ code: "NAME_PENDING" });
-    vi.setSystemTime(Date.now() + NAME_PENDING_RETRY_MS + 1);
+    vi.setSystemTime(Date.now() + NAME_PENDING_RETRY_REPLICA_MS + 1);
     expect((await b.post("/register", reg)).json).toEqual({ id: q });
 
     await a.start();
@@ -444,5 +445,41 @@ describe("mesh: a name takeover crosses brokers (design 形88)", () => {
       return r.json.messages.length ? (r.json.messages as Message[]) : false;
     }, "q on B receives");
     expect(got.map((m) => m.text)).toEqual(["via A"]);
+  });
+
+  test("R2 scene 2-i: a holder on A that stopped its heartbeat is taken over by its restart on B (形89)", async () => {
+    const [a, b] = (await meshNodes(["broker-a", "broker-b"])) as [Node, Node];
+    const q = await a.join("boss", 101);
+    await until(async () => (await b.peers()).length === 1, "q visible on B");
+
+    vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
+    const reg = { pid: 301, hostname: "broker-b", cwd: "/work/b", name: "boss" };
+    expect((await b.post("/register", reg)).json).toMatchObject({ code: "NAME_PENDING", retry_after_ms: NAME_PENDING_RETRY_REPLICA_MS });
+    // A keeps q in its sync (within the heartbeat timeout), but q's heartbeat time is older than the mark
+    await new Promise((r) => setTimeout(r, INTERVAL * 4));
+    vi.setSystemTime(Date.now() + NAME_PENDING_RETRY_REPLICA_MS + 1);
+    await new Promise((r) => setTimeout(r, INTERVAL * 4));
+    expect((await b.post("/register", reg)).json).toEqual({ id: q });
+    await until(async () => {
+      const l = await a.peers();
+      return l.length === 1 && l[0]!.pid === 301 && l;
+    }, "A holds q as B's process");
+  });
+
+  test("R2 scene 2-i: a holder on A that keeps its heartbeat keeps the name (NAME_TAKEN on B, 形89)", async () => {
+    const [a, b] = (await meshNodes(["broker-a", "broker-b"])) as [Node, Node];
+    const q = await a.join("boss", 101);
+    await until(async () => (await b.peers()).length === 1, "q visible on B");
+
+    vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
+    const reg = { pid: 301, hostname: "broker-b", cwd: "/work/b", name: "boss" };
+    expect((await b.post("/register", reg)).json).toMatchObject({ code: "NAME_PENDING", retry_after_ms: NAME_PENDING_RETRY_REPLICA_MS });
+    vi.setSystemTime(Date.now() + 1000); // q's heartbeat comes after the mark
+    expect((await a.post("/heartbeat", { id: q })).json).toMatchObject({ ok: true });
+    await new Promise((r) => setTimeout(r, INTERVAL * 4));
+    vi.setSystemTime(Date.now() + NAME_PENDING_RETRY_REPLICA_MS + 1);
+    expect((await b.post("/register", reg)).json).toMatchObject({ ok: false, code: "NAME_TAKEN" });
+    const l = await a.peers();
+    expect(l.map((p) => [p.id, p.pid])).toEqual([[q, 101]]);
   });
 });
