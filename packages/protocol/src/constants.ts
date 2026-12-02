@@ -149,6 +149,14 @@ export const PUSH_BODY_MAX_CHARS = 50;
 /** Error `code` when a push text is longer than `PUSH_BODY_MAX_CHARS`. */
 export const PUSH_BODY_TOO_LONG = "PUSH_BODY_TOO_LONG" as const;
 
+// --- Name uniqueness (0.14.0. Codes only; the broker side is not in yet) ---
+
+/** Error `code` from `/register` / `/set-name` while the same name is held: wait `retry_after_ms` and retry. */
+export const NAME_PENDING = "NAME_PENDING" as const;
+
+/** Error `code` when the name is held by a live peer after the retry. */
+export const NAME_TAKEN = "NAME_TAKEN" as const;
+
 /** Length of a text in Unicode code points (a surrogate-pair emoji counts as 1). */
 export function countChars(text: string): number {
   return [...text].length;

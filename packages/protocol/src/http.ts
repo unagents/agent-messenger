@@ -109,7 +109,41 @@ export interface Message {
   mesh_key?: string;
   /** Protocol tag given to `/send-message`; returned by `/poll-messages` and kept across relay / mesh forwarding. */
   meta?: MessageMeta;
+  /** Envelope given to `/send-message` (0.14.0); returned as is and kept across relay / mesh forwarding. */
+  envelope?: Envelope;
 }
+
+// --- Envelope (0.14.0) ---
+
+/** Envelope of a protocol message (list / call / event). Checked by the broker; unknown keys are dropped. */
+export interface Envelope {
+  /** Envelope version (`ENVELOPE_VERSION`). */
+  v: 1;
+  kind: "list" | "list_result" | "call" | "call_result" | "event";
+  /** Set by the sending core. `ENVELOPE_ID_PATTERN`. */
+  id: string;
+  /** On a reply, the id of the request. `ENVELOPE_ID_PATTERN`. Required for `list_result` and `call_result`. */
+  reply_to?: string;
+  /** Protocol name. `PROTOCOL_NAME_PATTERN`. */
+  protocol: string;
+  /** semver, at most `PROTOCOL_META_MAX_LENGTH` characters. */
+  version?: string;
+  /** Tool name for `call` / `call_result` (required there). `ENVELOPE_TOOL_PATTERN`. */
+  tool?: string;
+  /** Present (`true`) only when a `call_result` is an error. */
+  error?: true;
+}
+
+export const ENVELOPE_VERSION = 1;
+export const ENVELOPE_KINDS = ["list", "list_result", "call", "call_result", "event"] as const;
+export const ENVELOPE_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+export const ENVELOPE_TOOL_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+/** Max size of the envelope as JSON (UTF-8 bytes). */
+export const ENVELOPE_MAX_BYTES = 1024;
+/** `features` entry in `/health` of a broker that carries envelopes. */
+export const FEATURE_ENVELOPE = "envelope";
+/** Error `code` when `/send-message` has a bad envelope. */
+export const INVALID_ENVELOPE = "INVALID_ENVELOPE" as const;
 
 /** `/list-peers` scope filter. Unknown values behave as `"all"`. */
 export type PeerScope = "all" | "host" | "directory" | "repo";
@@ -226,11 +260,13 @@ export interface SendMessageRequest {
   mode?: MessageMode;
   /** Protocol tag. Both fields must be strings of at most `PROTOCOL_META_MAX_LENGTH` characters. */
   meta?: MessageMeta;
+  /** Envelope (0.14.0). Checked by the broker; a bad one is refused with `INVALID_ENVELOPE`. Not allowed with `mode: "push"`. */
+  envelope?: Envelope;
 }
 
 export type SendMessageResponse =
   | { ok: true; to_id: string; to_name: string; message_id: number }
-  | { ok: false; error: string; code?: "PUSH_BODY_TOO_LONG" };
+  | { ok: false; error: string; code?: "PUSH_BODY_TOO_LONG" | "INVALID_ENVELOPE" };
 
 // --- POST /poll-messages ---
 
@@ -285,6 +321,7 @@ export interface RelayedMessage {
   mode?: MessageMode;
   sent_at: string;
   meta?: MessageMeta;
+  envelope?: Envelope;
 }
 
 export interface RelayMessagesRequest {
