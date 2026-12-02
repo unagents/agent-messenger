@@ -14,10 +14,43 @@ export interface PeerState {
   cwd: string;
   gitRoot: string | null;
   tty: string | null;
+  /**
+   * The `pid` sent in `/register` (design 形120 (1)). Absent: `process.pid`. With the option `instanceId`:
+   * `registrationPid(instanceId)`, so several messengers of one process do not replace each other's registration.
+   */
+  pid?: number;
 }
 
-export function createPeerState(init: { name: string; summary?: string; hostname?: string; cwd?: string }): PeerState {
+/** Largest `instanceId` (`process.pid + 400 × 10,000,000` still fits a u32). */
+export const MAX_INSTANCE_ID = 400;
+
+/** The step of `registrationPid`: above every real pid (Linux at most 4,194,304, macOS 99,998). */
+export const INSTANCE_PID_STEP = 10_000_000;
+
+/**
+ * The `pid` this process registers under with the option `instanceId` (design 形120 (1)): the integer
+ * `process.pid + instanceId × 10,000,000` (e.g. pid 1234, instanceId 2 → `20001234`). A broker replaces an earlier
+ * registration of the same `pid` and `hostname`; this pid is above every real pid, so it cannot match another process's
+ * registration, and `pid % 10,000,000` is still this process's pid. It stays an integer that fits a u32, because readers
+ * of `/list-peers` (bantou's desktop) read the pid as `u32`. The broker does not use the pid to check liveness (that is
+ * `last_seen`).
+ */
+export function registrationPid(instanceId: number, pid: number = process.pid): number {
+  if (!Number.isInteger(instanceId) || instanceId < 1 || instanceId > MAX_INSTANCE_ID) {
+    throw new RangeError(`instanceId must be an integer from 1 to ${MAX_INSTANCE_ID}: ${String(instanceId)}`);
+  }
+  return pid + instanceId * INSTANCE_PID_STEP;
+}
+
+export function createPeerState(init: {
+  name: string;
+  summary?: string;
+  hostname?: string;
+  cwd?: string;
+  instanceId?: number;
+}): PeerState {
   return {
+    ...(init.instanceId === undefined ? {} : { pid: registrationPid(init.instanceId) }),
     id: null,
     name: init.name,
     summary: init.summary ?? "",
@@ -132,7 +165,7 @@ export async function registerPeer(
   signal?: AbortSignal
 ): Promise<void> {
   const body = {
-    pid: process.pid,
+    pid: peer.pid ?? process.pid,
     hostname: peer.hostname,
     cwd: peer.cwd,
     git_root: peer.gitRoot,

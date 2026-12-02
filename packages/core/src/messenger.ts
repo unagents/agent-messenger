@@ -63,6 +63,14 @@ export interface MessengerClientOptions {
   name?: string;
   /** Initial peer summary (default empty). */
   summary?: string;
+  /**
+   * Several names in one process (design 形120 (1)): give each messenger of the process its own integer from 1 to
+   * 400. Its registration is sent with the integer `pid` = `process.pid + instanceId × 10,000,000` (the real pid is
+   * `pid % 10,000,000`), so the broker
+   * (which replaces an earlier registration of the same pid and hostname) keeps all of them. Default: none, the
+   * registration is sent with `process.pid` and a second messenger of the process replaces the first one's registration.
+   */
+  instanceId?: number;
   /** Broker URLs to try instead of the config file's `brokers` (second step of the resolution order). */
   brokers?: string[];
   /** Spawn a local broker when none is running (default false; startClient passes true). */
@@ -235,7 +243,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
   const autoStart = options.autoStartBroker === true;
   const notifier = options.notifier;
   const broker = options.brokerClient ?? createBrokerClient(cfg.token);
-  const peer = createPeerState({ name: options.name ?? cfg.name, summary: options.summary });
+  const peer = createPeerState({ name: options.name ?? cfg.name, summary: options.summary, instanceId: options.instanceId });
   const protocols = createProtocolState();
   const inbox = createInbox({ broker, peer, log, notifier, protocols });
   const registry = createToolRegistry({
