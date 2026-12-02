@@ -17,7 +17,7 @@
 
 ## 配信の仕組み
 
-次の版から（詳細は [channel.md](channel.md)、正本は [design/channel-push.md](design/channel-push.md)）:
+0.13.0 から（詳細は [channel.md](channel.md)、正本は [design/channel-push.md](design/channel-push.md)）:
 
 1. mcp は broker に `GET /events` の接続を 1 本張りっぱなしにし、broker が出来事（新着・keepalive 15 秒ごと）を流す。切れたら 0.5 秒から最大 10 秒で張り直し、張り直しのたびに取りこぼしを回収する。定期の polling はしない。
 2. 新着の出来事を受けたら、本文を `/get-buffered-messages` で取る。

@@ -36,7 +36,7 @@ broker は UDP 自動発見で見つかる。発見が使えない環境（broad
 
 ### 3. Claude Code の起動
 
-channel の指定つきで起動する（次の版から必須）。着信は channel（`<channel source="…" kind="…" …>`）だけで会話に入る。内容は送信側が決める: `send_message` の既定（`delivery: "pull"`）は未読の知らせ（本文は `check_messages` で取得）、`delivery: "push"` は本文そのもの、`send_ping` は ping の知らせ。
+channel の指定つきで起動する（0.13.0 から必須）。着信は channel（`<channel source="…" kind="…" …>`）だけで会話に入る。内容は送信側が決める: `send_message` の既定（`delivery: "pull"`）は未読の知らせ（本文は `check_messages` で取得）、`delivery: "push"` は本文そのもの、`send_ping` は ping の知らせ。
 
 ```bash
 # .mcp.json・claude mcp add で server（設定名 agent-messenger）として入れた時

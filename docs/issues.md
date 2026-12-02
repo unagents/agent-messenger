@@ -3,7 +3,7 @@
 ## 1. 全セッションが stdio で MCP サーバーを起動する必要がある（緩和済み、未解決）
 
 - Claude Code の MCP は stdio 方式だとセッションごとに `agent-messenger mcp` プロセスが 1 つ立つ。`npx` 経由だと起動のたびに Gitea へ問い合わせが走る。
-- 次の版から、受信配信は channel だけになった（session inbox socket による緩和は廃止）。起動は `--dangerously-load-development-channels` の指定つきが必須で、起動のたびに全画面の警告に答える必要が在る（[channel.md](channel.md)）。
+- 0.13.0 から、受信配信は channel だけになった（session inbox socket による緩和は廃止）。起動は `--dangerously-load-development-channels` の指定つきが必須で、起動のたびに全画面の警告に答える必要が在る（[channel.md](channel.md)）。
 - 残る課題:
   - セッションごとのプロセスそのものは残る。channel は stdio transport が必須なので、broker 側の Streamable HTTP の MCP エンドポイントには移せない。stdio のままが妥当。
   - `claude -p`・Agent SDK では channel が登録されないので messenger を使えない。送る内容は出力で返し、起動した側が送る。
