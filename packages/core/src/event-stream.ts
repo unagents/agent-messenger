@@ -266,6 +266,8 @@ export interface EventStreamOptions {
   onState(state: StreamState, error?: StreamError): void;
   /** `/events` answered 404 unknown peer: register again (the stream reconnects afterwards). */
   onUnknownPeer(): Promise<void>;
+  /** `bye(replaced)` closed the stream quietly; the owner reconnects after its next registration check (design 形80). */
+  onReplaced?(): void;
   /** Called before every (re)connect attempt; the host may re-resolve the broker here. */
   beforeConnect?(): Promise<void>;
   /** Timing (tests shorten them). */
@@ -471,11 +473,12 @@ export function createEventStream(opts: EventStreamOptions): EventStream {
             }
           } else if (ev.type === "bye") {
             if (ev.reason === "replaced") {
-              // this id's stream was taken over (name inherited / unregistered): close quietly, no
-              // STREAM_LOST, no backoff, no reconnect. A new id reconnects through restart();
-              // a peer unregistered by someone else re-registers through the heartbeat's unknown peer.
+              // this id's registration was removed (name inherited / sweep / unregister / same pid register):
+              // close quietly, no STREAM_LOST, no backoff, no reconnect here. The owner reconnects after its
+              // next registration check (heartbeat / re-register) through restart() (design 形80).
               drop();
               setState("resolving");
+              if (opts.onReplaced) opts.onReplaced();
               return;
             }
             opts.log(`Broker said bye (${ev.reason}) — reconnecting`);

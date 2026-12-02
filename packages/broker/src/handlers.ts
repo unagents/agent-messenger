@@ -420,6 +420,9 @@ export class BrokerHandlers {
         last_seen: now,
       });
       this.disconnected.delete(prev.id);
+      // the id stays, its process changes: the previous process's /events gets bye(replaced) (design 形80), so
+      // pushes for the new process do not reach it before the new process connects its own stream
+      this.opts.onPeerRemoved?.(prev.id);
       if (body.protocols !== undefined) this.mergeDecls(prev, sanitizeDecls(body.protocols));
       this.deliverPending(prev);
       this.gcProtocols();

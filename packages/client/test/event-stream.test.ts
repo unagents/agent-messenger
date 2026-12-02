@@ -302,6 +302,31 @@ describe("event stream receiver", () => {
     await until(() => rec.hellos === 2);
   });
 
+  it("bye(replaced) on an old stream (after restart) does not touch the current one: it stays streaming and gets messages (form 80)", async () => {
+    fb = await fakeBroker();
+    const rec = start();
+    await until(() => fb!.sockets.length === 1);
+    chunk(fb.sockets[0], HELLO);
+    await until(() => rec.hellos === 1);
+    es!.restart(); // e.g. a re-registration gave a new id
+    await until(() => fb!.sockets.length === 2);
+    chunk(fb.sockets[1], HELLO);
+    await until(() => rec.hellos === 2);
+    const old = fb.sockets[0];
+    old.on("error", () => {});
+    try {
+      chunk(old, '{"type":"bye","reason":"replaced"}\n'); // the broker removed the old id late
+    } catch {
+      // the client already closed it
+    }
+    await sleep(100);
+    chunk(fb.sockets[1], msgLine(7));
+    await until(() => rec.messages.length === 1);
+    expect(es!.state()).toBe("streaming");
+    expect(rec.messages[0].message_id).toBe(7);
+    expect(fb.sockets.length).toBe(2);
+  });
+
   it("old broker (no features / not ndjson) → old_broker BROKER_TOO_OLD, no polling", async () => {
     for (const mode of ["features", "json"] as const) {
       fb = await fakeBroker();

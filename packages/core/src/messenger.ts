@@ -202,6 +202,8 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
   /** the re-resolution in progress (close() waits for it) */
   let inflightReresolve: Promise<void> | null = null;
   let streamRestartPending = false;
+  /** the stream was closed by bye(replaced): reconnect after the next registration check (design 形80) */
+  let streamReplaced = false;
   /** a fetch was skipped while resolving: run it when the resolution is over */
   let fetchPending = false;
   /** registration generation: +1 on every successful /register; a failure seen under an older one is already handled */
@@ -237,6 +239,9 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       if (handlers.onStreamState) handlers.onStreamState(s, e);
     },
     onUnknownPeer: () => reresolveFor(streamGen, "events: unknown peer"),
+    onReplaced: () => {
+      streamReplaced = true;
+    },
     beforeConnect: () => recoverLoop(),
     ...options.streamTiming,
   });
@@ -258,6 +263,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     lastResolveAttempt = Date.now();
     try {
       const prev = broker.getUrl();
+      const prevId = peer.id;
       log(`Re-resolving broker (${reason})`);
       const r = await resolveBroker(cfg, broker, log, options.brokers, pin);
       current = r;
@@ -270,7 +276,8 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       await resendDefinitions(protocolEnv, log);
       log(`broker=${broker.getUrl()} (${r.isLocal ? "local" : "remote"}, via ${r.source})${prev === broker.getUrl() ? "" : ` — was ${prev}`}`);
       failSince = null;
-      if (prev !== broker.getUrl()) streamRestartPending = true;
+      // a new broker, a new id (the stream still holds the old one) or a stream closed by bye(replaced): reconnect
+      if (prev !== broker.getUrl() || prevId !== peer.id || streamReplaced) streamRestartPending = true;
     } catch (e) {
       if (e instanceof CodedError && e.code === NAME_TAKEN && !closed) {
         // the name is someone else's now: stop here, no retry (agent-messenger does not act on its own)
@@ -340,8 +347,9 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
 
   /** The broker changed (fallback → real, set_broker): connect the stream to the new one. */
   function restartStreamIfPending() {
-    if (!streamRestartPending || closed) return;
+    if (!streamRestartPending || closed || failed) return;
     streamRestartPending = false;
+    streamReplaced = false;
     stream.restart();
   }
 
@@ -385,6 +393,12 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
   async function heartbeat() {
     if (resolving || closed || failed) return;
     const seen = regGen;
+    if (streamReplaced) {
+      // bye(replaced): the id may now be another process's (name inherited; its heartbeat would still succeed), so
+      // check by registering again: a new id → the stream reconnects with it; NAME_TAKEN → failed (design 形80・形72)
+      await reresolveFor(seen, "events: bye(replaced)");
+      return;
+    }
     try {
       const decls = wireDecls(protocols);
       const r = await broker.post("/heartbeat", decls === undefined ? { id: peer.id as string } : { id: peer.id as string, protocols: decls });
@@ -674,7 +688,10 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
         peer.id = r.id;
         // a new id is a new registration: the stream must reconnect with it (pushes go to the new id)
         regGen = regGen + 1;
-        if (!closed) stream.restart();
+        if (!closed) {
+          streamReplaced = false;
+          stream.restart();
+        }
       }
       peer.name = name;
     }
