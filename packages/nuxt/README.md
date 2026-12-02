@@ -42,7 +42,7 @@ export default defineEventHandler(async () => {
 |---|---|
 | `name` | `set_name({ name })` before connect |
 | `summary` | `set_summary({ summary })` before connect |
-| `protocols` (`[{ protocol, version?, name?, ref? }]`) | `set_protocol({ protocol, version?, name?, ref? })` before connect, one by one (loaded and declared by connect) |
+| `protocols` (`[{ protocol, version?, name?, ref? }]`) | `set_protocol({ repo: protocol, version?, name?, ref? })` before connect, one by one (loaded and declared by connect). The method takes `repo` (core 0.14.0); the config key is `protocol` |
 | `brokers` | the named brokers (see below) |
 | `autoStartBroker` | constructor option `autoStartBroker` (default `false`) |
 | (the module's Nitro plugin) | `connect()` once; Nitro `close` calls `close()` |
@@ -124,20 +124,20 @@ export default defineNitroPlugin((nitroApp) => {
 })
 ```
 
-How a message is delivered depends on whether `messenger:message` has a listener **at that moment** (it is re-evaluated
-whenever a listener is added or removed, so plugin order does not matter):
+How a message is delivered depends on whether `messenger:message` has a listener **at the moment it is delivered** (checked
+for every delivery, so plugin order does not matter):
 
 - Listener present: the message goes to the hook. It is acknowledged only after **all** listeners succeeded. If any
-  listener throws, the message stays buffered and is handed to **all** listeners again about 1 s later.
+  listener throws, the message stays buffered and is handed to **all** listeners again by the retry timer (1 s, doubling up to 30 s).
 - No listener: nothing is consumed. Messages stay on the broker / in the client buffer and are read with
   `useMessenger().checkMessages()`.
-- The check is made for every delivery. When a listener appears later, the unread backlog (messages that arrived while
-  nobody listened and were not pulled) is handed to the hook together with the next message.
+- When a listener appears later, the unread backlog (messages that arrived while nobody listened and were not pulled)
+  is handed to the hook right after the next message the hook takes.
 
 Rules:
 
 - **Handlers must be idempotent.** A listener that already succeeded sees the message again when a later listener fails.
-- Catch errors for input that can never succeed. A permanently failing listener is retried, without limit, each time the client fetches messages again (the next message event or reconnect of the `/events` stream; there is no retry timer).
+- Catch errors for input that can never succeed. A permanently failing listener is retried without limit (the retry timer above, and each time the client fetches messages again).
 - `ping` messages also reach the hook (`m.mode === 'ping'`); ignore them if you do not need them.
 - Use either the hook or `checkMessages()`, not both: while a message is being processed it can be seen by both.
 - Redelivery works only inside one process and one peer id. After a dev reload or a restart the server registers with a

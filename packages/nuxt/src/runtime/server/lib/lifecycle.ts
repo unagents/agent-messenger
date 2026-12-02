@@ -68,9 +68,25 @@ function serial(list: ((...a: unknown[]) => unknown)[], args: unknown[]): Promis
   }), Promise.resolve())
 }
 
-export function hookRelay(hooks: HookCaller) {
-  return (event: InboundMessage, next: () => Promise<void>): Promise<unknown> =>
-    Promise.resolve(hooks.callHookWith((list, args) => (list.length === 0 ? next() : serial(list, args)), 'messenger:message', event))
+export function hookRelay(hooks: HookCaller, onBacklog?: () => void) {
+  // a message the default action kept while nobody listened: handed to the hook after the next one it takes
+  let backlog = false
+  return async (event: InboundMessage, next: () => Promise<void>): Promise<unknown> => {
+    let took = false
+    const r = await hooks.callHookWith((list, args) => {
+      if (list.length === 0) {
+        backlog = true
+        return next()
+      }
+      took = true
+      return serial(list, args)
+    }, 'messenger:message', event)
+    if (took && backlog && onBacklog) {
+      backlog = false
+      onBacklog()
+    }
+    return r
+  }
 }
 
 /**
@@ -105,7 +121,12 @@ export function startMessenger(deps: StartDeps): MessengerEntry {
   const messenger = create(deps.options)
   const offs: (() => void)[] = []
   if (deps.hooks) {
-    const relay = hookRelay(deps.hooks)
+    // redeliverKept runs after this delivery (one dispatch at a time in core); kept again = still unread
+    const relay = hookRelay(deps.hooks, () => {
+      setTimeout(() => {
+        if (!stopPromise) messenger.redeliverKept().catch((e: unknown) => log(`redeliver failed: ${errText(e)}`))
+      }, 0)
+    })
     for (const n of HOOK_EVENTS) offs.push(messenger.on(n, relay))
   }
   let stopPromise: Promise<void> | undefined

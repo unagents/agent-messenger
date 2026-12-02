@@ -14,12 +14,15 @@ const msg = (id: number) => ({ id, from_id: 'x', text: `m${id}` }) as unknown as
 
 function setup() {
   const hooks = createHooks<Hooks>()
-  const relay = hookRelay(hooks as unknown as HookCaller)
+  let backlogs = 0
+  const relay = hookRelay(hooks as unknown as HookCaller, () => {
+    backlogs++
+  })
   let nexts = 0
   const next = async () => {
     nexts++
   }
-  return { hooks, relay, next, nexts: () => nexts }
+  return { hooks, relay, next, nexts: () => nexts, backlogs: () => backlogs }
 }
 
 describe('messenger:message relay (hook vs default action per delivery)', () => {
@@ -50,6 +53,10 @@ describe('messenger:message relay (hook vs default action per delivery)', () => 
     await s.relay(msg(2), s.next)
     expect(got).toEqual([msg(2)])
     expect(s.nexts()).toBe(1)
+    // the kept backlog (msg 1) is handed again after the hook took msg 2 (redeliverKept), once
+    expect(s.backlogs()).toBe(1)
+    await s.relay(msg(3), s.next)
+    expect(s.backlogs()).toBe(1)
   })
 
   it('removing the last listener returns to the default action', async () => {
