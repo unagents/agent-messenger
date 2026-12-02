@@ -6,16 +6,6 @@
 
 - protocol repo は、ルートに `protocol.json`（必須。`name` / `version` / `description` / `messages`）と `PROTOCOL.md`（任意。運用説明）を置いた Git repo、またはそのローカルディレクトリ。`set_protocol` が受け付けるのは **public** の GitHub / Gitea repo とローカル path のみ（private repo は `REPO_UNREACHABLE`）。
 - `set_protocol(repo, version?)` は tag（`1.2.0` / `v1.2.0`）の `protocol.json` と `PROTOCOL.md` を取得し、hash を付けて broker に登録する。1 セッションに複数の protocol を宣言でき、同じ name は版を置き換える。
-- 定義を repo の root 以外（monorepo の下の dir など）に置く時は、repo の root に `.protocol/protocol.json` を置き、protocol の名前と定義の dir（repo の root からの相対 path）を紐付ける（0.14.0〜）。この file は紐付けだけを持つ。
-  ```json
-  { "protocols": [{ "name": "bantou", "path": "protocols/bantou" }] }
-  ```
-  - 紐付けの先の dir に `protocol.json`（と任意の `PROTOCOL.md`）を置く。版はその `protocol.json` の `version`（semver 必須）で、tag とは照らさない。1 つの repo に複数の protocol を並べれば、それぞれの `protocol.json` が自分の版を持つ。
-  - 読む commit は、`version` に渡した ref（tag・branch・commit）。省けば既定の branch の先頭。紐付けの有無はその ref の時点で調べ、その ref に `.protocol/protocol.json` が無ければ今のまま（tag）で読む。
-  - 紐付けの `name` と、先の `protocol.json` の `name` が違えば `INVALID_DEFINITION`。`path` が repo の外を指す（`..`・絶対 path。local では symlink の先も）物、同じ `name` の重複、形の崩れた file も `INVALID_DEFINITION`（大き過ぎる file は `TOO_LARGE`）。
-  - 名前の指定はロードの関数（`loadProtocol` の `name`）が受ける。紐付けが 1 件だけなら名前は省ける。`set_protocol` の道具はまだ名前を渡さないので、道具から使えるのは 1 件だけの紐付け。
-  - local の path も同じ: その dir に `.protocol/protocol.json` が在れば紐付けで引き（`version` は今と同じく `protocol.json` との照合だけ）、無ければ今のまま直下を読む。
-  - `.protocol/protocol.json` が無い repo は今のまま（root の `protocol.json`、版は tag）。
 - 同じ `name@version` で中身が違う定義は `PROTOCOL_CONFLICT` で拒否される。宣言者がいなくなった定義は broker から消える。定義は `broker.json` に保存され、broker の再起動後も heartbeat で復旧する。
 - `list_peers(protocol, version?)` で話せる相手を探し、`get_protocol(name)` で定義を読み、`send_message(meta: {protocol, version})` で従う protocol を付けて送る。受け側の表示に `Protocol: name@version` が付き、自分の宣言と版が違えば mismatch が示され、返信の結果に警告が付く。
 - 0.9 の broker では `set_protocol` / `list_peers(protocol)` が `BROKER_UNSUPPORTED` になる（0.10.0 以上が必要）。meta 無しの送受信は従来どおり。

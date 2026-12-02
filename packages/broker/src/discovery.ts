@@ -41,7 +41,7 @@ export function startDiscoveryResponder(opts: DiscoveryResponderOptions): Promis
     if (m[DISCOVERY_KEY] !== DISCOVERY_PROBE_VALUE) return;
     const nonce = typeof m.n === "string" && m.n.length > 0 && m.n.length <= 128 ? m.n : undefined;
     const reply = Buffer.from(JSON.stringify(opts.reply(nonce)));
-    disco.send(reply, rinfo.port, rinfo.address, () => {});
+    sendResendingRefused(disco, reply, [{ host: rinfo.address, port: rinfo.port }]);
   });
   // bind to the discovery address when one is pinned (tests use 127.0.0.1), else all interfaces
   const bindAddr = opts.addr && !opts.addr.endsWith(".255") ? opts.addr : "0.0.0.0";
@@ -115,14 +115,29 @@ export function buildAnnounce(a: { token: string; id: string; port: number; vers
 
 /** Send one announce through `sock` (the responder socket) to every target. */
 export function sendAnnounce(sock: Socket, packet: DiscoveryAnnounce, targets: UdpTarget[]): void {
-  const buf = Buffer.from(JSON.stringify(packet));
-  for (const t of targets) {
+  sendResendingRefused(sock, Buffer.from(JSON.stringify(packet)), targets);
+}
+
+/**
+ * Send `buf` to every target. bun reports a refused earlier send as the error of the next send and drops that
+ * packet: resend to the same target while ECONNREFUSED comes back, at most `targets.length` resends in all
+ * (one refusal per closed target). Other errors are dropped; node never reports ECONNREFUSED here.
+ */
+export function sendResendingRefused(sock: Socket, buf: Buffer, targets: UdpTarget[], alive: () => boolean = () => true): void {
+  let resends = targets.length;
+  const send = (t: UdpTarget): void => {
     try {
-      sock.send(buf, t.port, t.host, () => {});
+      sock.send(buf, t.port, t.host, (err) => {
+        if ((err as NodeJS.ErrnoException | null)?.code === "ECONNREFUSED" && resends > 0 && alive()) {
+          resends--;
+          send(t);
+        }
+      });
     } catch {
       // socket closing
     }
-  }
+  };
+  for (const t of targets) send(t);
 }
 
 /** 16 random bytes as hex, the `n` of a mesh probe. */
@@ -201,7 +216,7 @@ export function probeBrokers(opts: { port: number; addr: string; timeoutMs: numb
         // directed sends still work
       }
       const probe = Buffer.from(JSON.stringify({ [DISCOVERY_KEY]: DISCOVERY_PROBE_VALUE, ...(opts.nonce ? { n: opts.nonce } : {}) }));
-      for (const t of sendTargets(opts)) sock.send(probe, t.port, t.host, () => {});
+      sendResendingRefused(sock, probe, sendTargets(opts), () => !settled);
     });
   });
 }

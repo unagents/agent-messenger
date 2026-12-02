@@ -302,3 +302,89 @@ describe("形98: a stopped connect leaves no late work behind", () => {
     await m.close();
   });
 });
+
+describe("形100: a re-resolve during the start stops with connect's signal", () => {
+  it("(3) an unknown peer on /events during the hello wait re-resolves; an abort then leaves no /register behind", async () => {
+    let hang = false;
+    let release: (v: unknown) => void = () => {};
+    let hungCalls = 0;
+    const socks = new Set<Socket>();
+    const server = createServer((s) => {
+      socks.add(s);
+      s.on("error", () => {});
+      s.once("data", () => {
+        const body = '{"error":"unknown peer"}';
+        hang = true; // from here on /health waits: the re-resolve stands in the resolution
+        s.end(`HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n${body}`);
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const b = fakeBroker(
+      (route) => (route === "/register" ? { id: "a" } : { ok: true }),
+      async () => {
+        if (!hang) return { status: "ok", features: ["events"] };
+        hungCalls++;
+        return new Promise((r) => (release = r));
+      }
+    );
+    b.setUrl = () => {};
+    b.getUrl = () => url;
+    const m = new AgentMessenger({ env: cfgEnv, log: noLog, brokerClient: b as never, streamTiming: { keepaliveTimeoutMs: 5000, reconnectMinMs: 60_000, reconnectMaxMs: 60_000 } });
+    try {
+      const ac = new AbortController();
+      const p = m.connect({ signal: ac.signal });
+      p.catch(() => {});
+      await until(() => hungCalls > 0); // the path is taken: the re-resolve runs inside the start
+      ac.abort();
+      await expect(p).rejects.toMatchObject({ code: "ABORTED" });
+      const registers = b.calls.filter((x) => x.route === "/register").length;
+      release({ status: "ok", features: ["events"] });
+      await tick(100);
+      expect(b.calls.filter((x) => x.route === "/register")).toHaveLength(registers);
+      expect(m.state().state).not.toBe("connected");
+    } finally {
+      release({ status: "ok", features: ["events"] });
+      await m.close();
+      for (const x of socks) x.destroy();
+      await new Promise<void>((r) => server.close(() => r()));
+    }
+  });
+
+  it("(3) an abort while the re-resolve's /register is answered takes that registration back", async () => {
+    let n = 0;
+    let answerReg: (v: unknown) => void = () => {};
+    const server = createServer((s) => {
+      s.on("error", () => {});
+      s.once("data", () => {
+        const body = '{"error":"unknown peer"}';
+        s.end(`HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n${body}`);
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const b = fakeBroker((route) => {
+      if (route !== "/register") return { ok: true };
+      if (++n === 1) return { id: "a" };
+      return new Promise((r) => (answerReg = r)); // the re-resolve's /register waits
+    });
+    b.setUrl = () => {};
+    b.getUrl = () => url;
+    const m = new AgentMessenger({ env: cfgEnv, log: noLog, brokerClient: b as never, streamTiming: { keepaliveTimeoutMs: 5000, reconnectMinMs: 60_000, reconnectMaxMs: 60_000 } });
+    try {
+      const ac = new AbortController();
+      const p = m.connect({ signal: ac.signal });
+      p.catch(() => {});
+      await until(() => n === 2);
+      ac.abort();
+      await expect(p).rejects.toMatchObject({ code: "ABORTED" });
+      answerReg({ id: "b" });
+      await tick(100);
+      expect(b.calls.some((x) => x.route === "/unregister" && (x.body as { id?: string }).id === "b")).toBe(true);
+    } finally {
+      answerReg({ id: "b" });
+      await m.close();
+      await new Promise<void>((r) => server.close(() => r()));
+    }
+  });
+});
