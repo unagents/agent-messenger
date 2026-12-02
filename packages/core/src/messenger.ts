@@ -369,7 +369,11 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       if (stale()) return;
       // register into a copy: the id is taken over only while this resolution is still current (形108 (2))
       const reg = { ...peer, id: null as string | null };
-      await registerPeer(broker, reg, log, wireDecls(protocols), undefined, stop);
+      // "Registered as peer" only for a registration taken over below (a taken-back one is not the session's)
+      const regLog = (m: string) => {
+        if (!m.startsWith("Registered as peer ")) log(m);
+      };
+      await registerPeer(broker, reg, regLog, wireDecls(protocols), undefined, stop);
       if (closed || stale()) {
         // stopped (a failed / stopped start, close(), or a newer resolution) while /register was answered: take this
         // registration back. The id the session holds now (the start's own, which undoStart takes back, or a newer
@@ -379,7 +383,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       }
       peer.id = reg.id;
       regGen = regGen + 1;
-      if (closed) return; // closed during the NAME_PENDING wait: no definitions resent (close() unregisters)
+      log(`Registered as peer ${peer.id}`);
       // a re-registered peer starts without bodies at the broker: send every definition again (design 5.5)
       await resendDefinitions(protocolEnv, log);
       log(`broker=${broker.getUrl()} (${r.isLocal ? "local" : "remote"}, via ${r.source})${prev === broker.getUrl() ? "" : ` — was ${prev}`}`);

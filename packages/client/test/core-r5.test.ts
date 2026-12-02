@@ -74,10 +74,10 @@ function fakeBroker(url: string, answer: (route: string, body: unknown) => unkno
   };
 }
 
-const client = (b: ReturnType<typeof fakeBroker>, keepaliveTimeoutMs: number) =>
+const client = (b: ReturnType<typeof fakeBroker>, keepaliveTimeoutMs: number, log: (m: string) => void = noLog) =>
   createMessengerClient({
     env: cfgEnv,
-    log: noLog,
+    log,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     brokerClient: b as any,
     config: loadConfig(cfgEnv),
@@ -249,7 +249,8 @@ describe("形108 (3): undoStart, then the re-resolve's /register: no id is left 
       if (++n === 1) return { id: "a" };
       return new Promise((r) => (answerLate = r));
     });
-    const c = client(b, HELLO_MS);
+    const logs: string[] = [];
+    const c = client(b, HELLO_MS, (m) => logs.push(m));
     try {
       const p = c.connect();
       p.catch(() => {});
@@ -260,6 +261,8 @@ describe("形108 (3): undoStart, then the re-resolve's /register: no id is left 
       const r = routes(b);
       expect(r.indexOf("/unregister:a")).toBeLessThan(r.indexOf("/unregister:b"));
       expect(c.peer.id).toBe(null);
+      expect(logs).toContain("Registered as peer a"); // the start's own
+      expect(logs).not.toContain("Registered as peer b"); // taken back: never the session's
     } finally {
       answerLate({ id: "b" });
       await c.close();
