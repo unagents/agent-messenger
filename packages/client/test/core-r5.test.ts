@@ -127,6 +127,49 @@ describe("形108 (1): a failed start stops the re-resolve it began, before its /
   }
 });
 
+describe("形108 (1): a re-resolve queued behind setName keeps the start's signal", () => {
+  it("asked for in the hello wait, waiting behind a NAME_PENDING setName: no /register after the failed start", async () => {
+    const srv = await eventsServer("hold");
+    let n = 0;
+    let pending = true;
+    const b = fakeBroker(srv.url, (route) => {
+      if (route === "/register") return { id: `id${++n}` };
+      if (route === "/set-name") {
+        return pending ? { ok: false, code: "NAME_PENDING", error: "NAME_PENDING: held", retry_after_ms: 20 } : { ok: true };
+      }
+      // a protocol call the broker answers `unknown peer`: asks for a re-resolve inside the start
+      if (route === "/unset-protocol") return { ok: false, error: "unknown peer" };
+      return { ok: true };
+    });
+    const c = client(b, 60_000);
+    try {
+      const p = c.connect();
+      p.catch(() => {});
+      await until(() => n === 1 && srv.held.length === 1); // registered, the stream waits for hello
+      const s = c.setName("x"); // holds the serial turn in its NAME_PENDING wait
+      s.catch(() => {});
+      await until(() => routes(b).includes("/set-name:id1"));
+      const u = c.unsetProtocol();
+      u.catch(() => {});
+      await until(() => routes(b).includes("/unset-protocol:id1"));
+      await tick(50); // the re-resolve now waits for its turn behind setName
+      srv.answerOld(); // the start fails (BROKER_TOO_OLD) while the re-resolve waits
+      await expect(p).rejects.toMatchObject({ code: "BROKER_TOO_OLD" });
+      expect(routes(b)).toContain("/unregister:id1"); // undoStart
+      pending = false; // setName ends: the queued re-resolve gets its turn
+      await s;
+      await tick(200);
+      expect(n).toBe(1);
+      expect(routes(b).filter((r) => r.startsWith("/register"))).toEqual(["/register:"]);
+      expect(c.peer.id).toBe(null);
+    } finally {
+      pending = false;
+      await c.close();
+      await srv.close();
+    }
+  });
+});
+
 describe("形108 (2): a /register answered after the resolution went stale is taken back", () => {
   it("a new connect registered meanwhile: the late id is unregistered, the new connect's id stays", async () => {
     const srv = await eventsServer("unknown");
