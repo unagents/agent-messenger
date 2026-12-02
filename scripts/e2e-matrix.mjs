@@ -19,7 +19,7 @@
  * far from the resident brokers (7900 range). Override the base with E2E_MATRIX_PORT_BASE.
  */
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -44,6 +44,7 @@ const oldPaths = (v) => {
   const o = join(oldDir(v), "node_modules", "@unagents");
   return {
     broker: join(o, "messenger-broker", "dist", "main.mjs"),
+    brokerDir: join(o, "messenger-broker"),
     clientDir: join(o, "messenger-client"),
     protocolDir: join(o, "messenger-protocol"),
     cli: join(o, "messenger", "dist", "main.mjs"),
@@ -96,16 +97,21 @@ function oldRows(v) {
   return [
     {
       id: `new-client-old-broker@${v}`,
-      what: `new client (node) ↔ broker ${v} (direct and both mesh brokers)`,
+      what: `new client (node) ↔ broker ${v} (direct, both mesh brokers, agent-messenger broker)`,
       needs: need,
-      env: () => ({ E2E_BROKER_MAIN: o.broker }),
+      // decision 6: the direct broker, both mesh brokers and the broker `agent-messenger broker` installs (scene 6) are all old
+      // the old broker pins its protocol package to its own version, so the mock registry serves that one too
+      // (the new client has no protocol dependency; only the installed broker uses it)
+      env: () => ({ E2E_BROKER_MAIN: o.broker, E2E_BROKER_PKG_DIR: o.brokerDir, E2E_PROTOCOL_PKG_DIR: o.protocolDir }),
       flags: ["--no-native"],
       // 8.3: 0.14 × 0.13 = outside the protocol works, protocol tools BROKER_UNSUPPORTED (core stage 2+), no name refusal.
       //      0.14 × 0.12 = does not start (BROKER_TOO_OLD, core stage 2+).
+      // 0.12: master-cap decision (round 3) = count "works as today" until core stage 2 is merged, so regressions show.
+      // SWITCH HERE when core stage 2 (design 8.5 step 4) lands: expect the row to fail as the spec says, e.g.
+      //   { spec: [[/BROKER_TOO_OLD/, "8.3: 0.14 client refuses a 0.12 broker"]] } (and treat a non-starting driver as spec).
       expect: is012(v)
-        ? { pendingRow: "core stage 2 (design 8.5 step 4): client refuses a 0.12 broker with BROKER_TOO_OLD (today it connects)" }
+        ? {}
         : { pending: [[/BROKER_UNSUPPORTED/, "core stage 3 (design 8.5 step 6): protocol tools answer BROKER_UNSUPPORTED"]] },
-      note: "`agent-messenger broker` (scene 6) and the --broker cli broker still come from this tree (not switched to the old broker)",
     },
     {
       id: `old-client-new-broker@${v}`,
@@ -115,14 +121,9 @@ function oldRows(v) {
       flags: ["--no-native"],
       expect: {}, // 8.3: works as today
     },
-    {
-      id: `old-protocol@${v}`,
-      what: `protocol package ${v} for the protocol scene (E2E_PROTOCOL_PKG_DIR) ↔ new client and broker`,
-      needs: need,
-      env: () => ({ E2E_PROTOCOL_PKG_DIR: o.protocolDir }),
-      flags: ["--no-native"],
-      expect: {},
-    },
+    // No old-protocol row: the served protocol package is only the broker's dependency (pinned to the broker's own
+    // version), so "new broker + old protocol" does not happen in a release; with this tree still numbered 0.13.1
+    // it made the --broker cli / scene 6 broker load the published 0.13.1 protocol and fail (round 3).
     ...(is012(v)
       ? []
       : [
@@ -135,6 +136,16 @@ function oldRows(v) {
             expect: {}, // 8.3: cli 0.13 × client package 0.14 works (6.3)
           },
         ]),
+    {
+      id: `fallback-old-new@${v}`,
+      what: `fallback scenario: fallback F2 ${v}; fallback F1 and the resident mesh broker new (the other scenes all new)`,
+      needs: need,
+      env: () => ({ E2E_FALLBACK_BROKER_MAIN_B: o.broker }),
+      flags: ["--no-native"],
+      // 8.3: a fallback of 0.13 or older does not join the mesh (no announce, no `mesh` in the discovery reply);
+      //      it still hands over and exits when a resident broker is found (fallback 3 = works).
+      expect: { spec: [[/^FAIL fallback (1: F2 |2: )/, "8.3: a 0.13-or-older fallback does not join the mesh"]] },
+    },
     {
       id: `mesh-old-new@${v}`,
       what: `mesh: broker A new, brokers B/C ${v}; the rest new`,
@@ -221,8 +232,8 @@ function runRow(row, i) {
     });
     p.on("close", (code) => {
       const m = out.match(/E2E (?:OK|FAILED): (\d+) passed, (\d+) failed/);
-      // skipped scenes: log lines of e2e-mcp.mjs that say "<scene> skipped" (not FAIL details that quote the word)
-      const skipped = out.split("\n").filter((l) => !/^FAIL /.test(l) && /\bskipped\b/.test(l)).length;
+      // skipped scenes: only e2e-mcp.mjs log lines ("[e2e] <scene> skipped: ..."), not PASS/FAIL details or stderr that quote the word
+      const skipped = out.split("\n").filter((l) => /^\[e2e\] .*\bskipped\b/.test(l)).length;
       const fails = out.split("\n").filter((l) => /^FAIL /.test(l));
       const ex = row.expect ?? {};
       const spec = [];
@@ -253,6 +264,14 @@ async function main() {
   }
   mkdirSync(TMP, { recursive: true });
   writeFileSync(join(WORK, ".gitignore"), "*\n");
+  if (args.includes("--rows") && (!opt("--rows") || opt("--rows").startsWith("--"))) {
+    console.error("--rows needs a value: --rows a,b,... (see --list)");
+    process.exitCode = 2;
+    return;
+  }
+  // dirs left by earlier layouts or other $E2E_OLD_VERSION values are not used by this run; say so (removal is the caller's)
+  const stale = readdirSync(WORK).filter((d) => d === "old" || (d.startsWith("old-") && !OLD_VERSIONS.includes(d.slice(4))));
+  if (stale.length) console.warn(`note: unused dirs in ${WORK}: ${stale.join(", ")} (remove them with the rest of .e2e-matrix/)`);
   const pick = opt("--rows")?.split(",");
   const unknown = (pick ?? []).filter((id) => !ROWS.some((r) => r.id === id));
   if (unknown.length) {

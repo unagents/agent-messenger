@@ -30,6 +30,10 @@
  *   E2E_MESH_BROKER_MAIN_B: broker entry for mesh broker B and C (default E2E_BROKER_MAIN)
  *   E2E_CLIENT_PKG_DIR / E2E_PROTOCOL_PKG_DIR: package dirs served by the mock registry instead of
  *     packages/client / packages/protocol (e.g. an installed @unagents/messenger-client@0.13.1)
+ *   E2E_FALLBACK_BROKER_MAIN_B: broker entry of fallback F2 in the fallback scenario (default packages/broker/dist/main.mjs;
+ *     F1 and the resident broker there always come from this tree)
+ *   E2E_BROKER_PKG_DIR: broker package dir served by the mock registry instead of packages/broker, i.e. the broker
+ *     that `agent-messenger broker` (--broker cli and scene 6) installs (e.g. an installed @unagents/messenger-broker@0.13.1)
  *
  * Also runs the mesh scenario (design broker-autonomy 6.2): two mesh brokers find each other by UDP announce
  * (AGENT_MESSENGER_DISCOVERY_TARGETS on loopback), two clients pinned with set_broker, the connected broker is
@@ -57,10 +61,13 @@ const ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const CLI = process.env.E2E_CLI ?? join(ROOT, "packages", "cli", "dist", "main.mjs");
 const BROKER_MAIN = process.env.E2E_BROKER_MAIN ?? join(ROOT, "packages", "broker", "dist", "main.mjs");
 const MESH_BROKER_MAIN_B = process.env.E2E_MESH_BROKER_MAIN_B ?? BROKER_MAIN;
+const TREE_BROKER_MAIN = join(ROOT, "packages", "broker", "dist", "main.mjs");
+const FALLBACK_BROKER_MAIN_B = process.env.E2E_FALLBACK_BROKER_MAIN_B ?? TREE_BROKER_MAIN;
 /** runtime of the CLI and the brokers (node by default; bun for the bun row of the matrix) */
 const RUNTIME = process.env.E2E_RUNTIME_BIN ?? process.execPath;
 const CLIENT_PKG_DIR = process.env.E2E_CLIENT_PKG_DIR ?? join(ROOT, "packages", "client");
 const PROTOCOL_PKG_DIR = process.env.E2E_PROTOCOL_PKG_DIR ?? join(ROOT, "packages", "protocol");
+const BROKER_PKG_DIR = process.env.E2E_BROKER_PKG_DIR ?? join(ROOT, "packages", "broker");
 const TARGET = `${process.platform}-${process.arch}`;
 const NATIVE_PKG = `@unagents/messenger-client-${TARGET}`;
 
@@ -588,6 +595,78 @@ async function startMeshBroker(id, port, dport, token, targets, main = BROKER_MA
   return { proc: p, url, health: await waitHealth(url), stderr: () => stderr, exited, id, token };
 }
 
+/** start a local fallback broker (AGENT_MESSENGER_FALLBACK=1, no AGENT_MESSENGER_MESH) on loopback */
+async function startFallbackBroker(id, port, dport, token, targets, main = TREE_BROKER_MAIN) {
+  const env = baseEnv({
+    AGENT_MESSENGER_PORT: String(port),
+    AGENT_MESSENGER_BIND: "127.0.0.1",
+    AGENT_MESSENGER_TOKEN: token,
+    AGENT_MESSENGER_BROKER_ID: id,
+    AGENT_MESSENGER_STATE: join(PROTO_DIR, `fb-${id}.json`),
+    AGENT_MESSENGER_DISCOVERY: "on",
+    AGENT_MESSENGER_DISCOVERY_PORT: String(dport),
+    AGENT_MESSENGER_DISCOVERY_ADDR: "127.0.0.1",
+    AGENT_MESSENGER_DISCOVERY_TARGETS: targets,
+    AGENT_MESSENGER_FALLBACK: "1",
+    AGENT_MESSENGER_FALLBACK_INTERVAL_MS: "500",
+    AGENT_MESSENGER_MESH_ANNOUNCE_MS: "500",
+    AGENT_MESSENGER_MESH_INTERVAL_MS: "500",
+  });
+  const p = track(spawn(RUNTIME, [main], { env, stdio: ["ignore", "ignore", "pipe"] }));
+  let stderr = "";
+  p.stderr.setEncoding("utf8").on("data", (d) => (stderr += d));
+  const exited = new Promise((r) => p.on("exit", (c, sig) => r(c ?? sig)));
+  const url = `http://127.0.0.1:${port}`;
+  return { proc: p, url, health: await waitHealth(url), stderr: () => stderr, exited, id, token };
+}
+
+/**
+ * fallback scenario (design core-module 5.17 / 6.5, 8.3 "fallback of 0.13 or older"): two local fallbacks F1 (this tree)
+ * and F2 (E2E_FALLBACK_BROKER_MAIN_B) on loopback with explicit discovery targets, then a resident mesh broker R (this tree).
+ */
+async function fallbackFlow() {
+  const [p1, p2, pr] = [PORT + 40, PORT + 42, PORT + 44];
+  const [d1, d2, dr] = [DISCOVERY_PORT + 40, DISCOVERY_PORT + 42, DISCOVERY_PORT + 44];
+  const targets = [d1, d2, dr].map((d) => `127.0.0.1:${d}`).join(",");
+  mkdirSync(PROTO_DIR, { recursive: true });
+  const F1 = await startFallbackBroker("fb-1", p1, d1, TOKEN, targets);
+  const F2 = await startFallbackBroker("fb-2", p2, d2, TOKEN, targets, FALLBACK_BROKER_MAIN_B);
+  let R = null;
+  try {
+    // 0. both answer /health (not part of the 8.3 exception: an old fallback that does not start is a real failure)
+    check("fallback 0: F1 and F2 are up (/health)", F1.health?.status === "ok" && F2.health?.status === "ok", `F1=${JSON.stringify(F1.health)} F2=${JSON.stringify(F2.health)} ${F2.health ? "" : F2.stderr().trim().split("\n").slice(-2).join(" | ")}`);
+    if (!F1.health || !F2.health) {
+      log("fallback 1-3 skipped: a fallback broker did not start");
+      return;
+    }
+    // 1. form 55: a fallback has mesh on whatever AGENT_MESSENGER_MESH says (it is unset here)
+    check("fallback 1: F1 is a fallback with mesh: true (no AGENT_MESSENGER_MESH)", F1.health?.fallback === true && F1.health?.mesh === true, JSON.stringify(F1.health));
+    check("fallback 1: F2 is a fallback with mesh: true (no AGENT_MESSENGER_MESH)", F2.health?.fallback === true && F2.health?.mesh === true, JSON.stringify(F2.health));
+
+    // 2. two separate fallbacks find each other (announce / probe) and sync peers
+    await meshPost(F1.url, TOKEN, "/register", { pid: process.pid, hostname: "e2e-probe", cwd: ROOT, name: "fb-probe" });
+    let seen = false;
+    for (let i = 0; i < 25 && !seen; i++) {
+      const l = await meshPost(F2.url, TOKEN, "/list-peers", { scope: "all" });
+      seen = Array.isArray(l) && l.some((p) => p.name === "fb-probe");
+      if (!seen) await sleep(200);
+    }
+    check("fallback 2: F1's peer is listed by F2 (separate fallbacks form a mesh, <= 5 s)", seen, F2.stderr().split("\n").filter((l) => /mesh|fallback/.test(l)).slice(-3).join(" | ") || "(no log)");
+
+    // 3. a resident (non-fallback) broker shows up: every fallback relays what it holds and exits 0 (as today)
+    R = await startMeshBroker("fb-resident", pr, dr, TOKEN, targets, TREE_BROKER_MAIN);
+    const gone = await Promise.race([Promise.all([F1.exited, F2.exited]), sleep(10_000).then(() => null)]);
+    check("fallback 3: F1 and F2 hand over and exit 0 when a resident broker appears (<= 10 s)", Array.isArray(gone) && gone.every((c) => c === 0), gone ? `exit=${gone.join(",")}` : `still running: ${[F1, F2].filter((f) => f.proc.exitCode === null).map((f) => f.id).join(",")}`);
+    check("fallback 3: F1 logged the hand-over to the resident broker", /fallback: found broker fb-resident/.test(F1.stderr()), F1.stderr().match(/fallback: [^\n]*/)?.[0] ?? "(no log)");
+  } finally {
+    for (const br of [F1, F2, R]) {
+      if (!br || br.proc.exitCode !== null) continue;
+      br.proc.kill("SIGTERM");
+      await br.exited;
+    }
+  }
+}
+
 async function meshFlow(registryUrl, pkgs) {
   const [pa, pb, pc] = [PORT + 20, PORT + 22, PORT + 24];
   const [da, db, dc] = [DISCOVERY_PORT + 20, DISCOVERY_PORT + 22, DISCOVERY_PORT + 24];
@@ -726,7 +805,7 @@ async function main() {
   // same set and order as the release: protocol (broker depends on it) → broker → client → platform
   const published = [
     registry.publish(PROTOCOL_PKG_DIR),
-    registry.publish(join(ROOT, "packages", "broker")),
+    registry.publish(BROKER_PKG_DIR),
     registry.publish(CLIENT_PKG_DIR),
   ];
   if (haveNative) published.push(registry.publish(nativeDir));
@@ -905,6 +984,9 @@ async function main() {
 
   // mesh scenario (broker autonomy)
   if (!REMOTE_HOST) await meshFlow(registry.url, pkgs);
+
+  // fallback scenario (local fallbacks and the mesh)
+  if (!REMOTE_HOST) await fallbackFlow();
 
   // 6. `agent-messenger broker` through the mock registry (extra port; skipped when it already is the broker)
   if (brokerMode !== "cli" && !REMOTE_HOST) {
