@@ -11,7 +11,7 @@ export type AgentMessengerOptions = Omit<MessengerClientOptions, "startup"> & {
 };
 
 /** The startup notes `connect` uses (design 5.2, step 1 pin and step 5 protocols). */
-type StartupNotes = { checkFeatures: boolean; protocols: { repo: string; version?: string }[]; pin: string | null };
+type StartupNotes = { checkFeatures: boolean; protocols: { repo: string; version?: string }[]; pin: string | null; persist: boolean };
 
 function fieldOf(arg: unknown, key: string): unknown {
   return typeof arg === "string" ? arg : arg !== null && typeof arg === "object" ? (arg as Record<string, unknown>)[key] : undefined;
@@ -44,7 +44,7 @@ export class AgentMessenger {
 
   constructor(options: AgentMessengerOptions = {}) {
     const { protocols, ...rest } = options;
-    this.#startup = { checkFeatures: true, protocols: (protocols ?? []).map((p) => ({ ...p })), pin: null };
+    this.#startup = { checkFeatures: true, protocols: (protocols ?? []).map((p) => ({ ...p })), pin: null, persist: false };
     this.#c = createMessengerClient({ ...rest, startup: this.#startup });
   }
 
@@ -128,6 +128,7 @@ export class AgentMessenger {
     const persist = typeof arg === "object" && arg !== null && arg.persist === true;
     if ((await this.#route()) === "send") return this.#c.setBroker(url, { persist });
     this.#startup.pin = url ?? null;
+    this.#startup.persist = persist; // saved once connect is over (形96 (2)); the last call wins
     return { url: url ?? null };
   }
 

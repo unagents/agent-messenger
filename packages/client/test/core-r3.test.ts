@@ -182,3 +182,55 @@ describe("形95: connect() after close() rejects with CLOSED", () => {
     expect(b.calls).toHaveLength(0);
   });
 });
+
+describe("形96: startup step 6 (hello) and the noted persist", () => {
+  async function eventsServer(sendHello: boolean) {
+    const server = createServer((s) => {
+      s.on("error", () => {});
+      s.once("data", () => {
+        s.write("HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n");
+        const t = '{"type":"hello","broker_id":"f","version":"0","server_time":"2026-12-01T00:00:00Z","keepalive_ms":60000}\n';
+        if (sendHello) s.write(`${Buffer.byteLength(t).toString(16)}\r\n${t}\r\n`);
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    return { url, close: () => new Promise<void>((r) => (server.closeAllConnections?.(), server.close(() => r()))) };
+  }
+
+  it("connect resolves after hello", async () => {
+    const srv = await eventsServer(true);
+    const b = fakeBroker((route) => (route === "/register" ? { id: "a" } : { ok: true }));
+    b.setUrl = () => {};
+    b.getUrl = () => srv.url;
+    const m = new AgentMessenger({ env: cfgEnv, log: noLog, brokerClient: b as never, streamTiming: { keepaliveTimeoutMs: 2000 } });
+    try {
+      await m.connect();
+      expect(m.streamState().state).toBe("streaming");
+    } finally {
+      await m.close();
+      await srv.close();
+    }
+  });
+
+  it("no hello within the keepalive timeout: STREAM_LOST and the registration is taken back", async () => {
+    const srv = await eventsServer(false);
+    const b = fakeBroker((route) => (route === "/register" ? { id: "a" } : { ok: true }));
+    b.setUrl = () => {};
+    b.getUrl = () => srv.url;
+    const m = new AgentMessenger({
+      env: cfgEnv,
+      log: noLog,
+      brokerClient: b as never,
+      streamTiming: { keepaliveTimeoutMs: 150, reconnectMinMs: 60_000, reconnectMaxMs: 60_000 },
+    });
+    try {
+      await expect(m.connect()).rejects.toMatchObject({ code: "STREAM_LOST" });
+      expect(b.calls.map((x) => x.route)).toContain("/unregister");
+      expect(b.calls.filter((x) => x.route === "/heartbeat")).toHaveLength(0);
+    } finally {
+      await m.close();
+      await srv.close();
+    }
+  });
+});

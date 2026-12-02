@@ -5,7 +5,7 @@ import type { MessageMeta, PeerScope, StreamError, StreamHandlers, StreamState }
 import { createBrokerClient } from "./broker.js";
 import type { BrokerInfo } from "./broker-info.js";
 import type { BrokerClient } from "./broker.js";
-import { DEFAULT_HTTP_PORT, FALLBACK_ENV, PUSH_BODY_TOO_LONG, pushBodyError, RESOLVE_RETRY_MS } from "./constants.js";
+import { DEFAULT_HTTP_PORT, FALLBACK_ENV, KEEPALIVE_TIMEOUT_MS, PUSH_BODY_TOO_LONG, pushBodyError, RESOLVE_RETRY_MS } from "./constants.js";
 import { isLocalHost, loadConfig } from "./config.js";
 import type { ClientConfig, Env } from "./config.js";
 import { createEventStream } from "./event-stream.js";
@@ -77,7 +77,7 @@ export interface MessengerClientOptions {
    * Internal (AgentMessenger): the startup steps of design 5.2 that the current stdio host does not take yet — step 3
    * (an old broker fails the start with BROKER_TOO_OLD) and step 5 (load and declare `protocols`, PROTOCOL_LOAD_FAILED).
    */
-  startup?: { checkFeatures?: boolean; protocols?: { repo: string; version?: string }[]; pin?: string | null };
+  startup?: { checkFeatures?: boolean; protocols?: { repo: string; version?: string }[]; pin?: string | null; persist?: boolean };
   /** Test seam: shorter stream timings. Not part of the public API. */
   streamTiming?: { keepaliveTimeoutMs?: number; reconnectMinMs?: number; reconnectMaxMs?: number };
 }
@@ -254,6 +254,8 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
   let streamGen = 0;
 
   const handlers = options.streamHandlers ?? {};
+  /** startup step 6: watches the stream state until the first hello */
+  let startWatch: ((s: StreamState, e?: StreamError) => void) | null = null;
   const stream = createEventStream({
     getUrl: () => broker.getUrl(),
     getPeerId: () => {
@@ -278,6 +280,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       // the stream is the link now: a lost stream starts the grace period, a hello ends it
       if (s === "backoff" && e?.code === "STREAM_LOST") noteFailure();
       else if (s === "streaming") noteOk();
+      if (startWatch) startWatch(s, e);
       if (handlers.onStreamState) handlers.onStreamState(s, e);
     },
     onUnknownPeer: () => reresolveFor(streamGen, "events: unknown peer"),
@@ -573,8 +576,59 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
 
     // Messages arrive on the /events stream (no polling timer). The heartbeat stays: a safety net for a silent
     // disconnect; if the broker no longer knows us (restart, stale cleanup), re-register.
-    stream.start();
+    if (options.startup) {
+      // step 6 (design 5.2, 形96 (3)): wait for hello, at most the keepalive timeout; undo the start on a failure
+      const w = waitHello();
+      stream.start();
+      try {
+        await abortable(w.promise, sig);
+      } catch (e) {
+        w.cancel();
+        if (closed) return;
+        stream.stop();
+        await undoStart();
+        throw e;
+      }
+      if (closed) return;
+      if (options.startup.persist) {
+        // set_broker({ persist: true }) before connect: saved once connect is over (形96 (2))
+        const pinned = options.startup.pin;
+        try {
+          writeSavedBroker(cfg, pinned ? normalizeBrokerUrl(pinned, DEFAULT_HTTP_PORT) : null);
+        } catch (e) {
+          log(`Could not save the broker: ${errorMessage(e)}`);
+        }
+      }
+    } else {
+      stream.start();
+    }
     heartbeatTimer = setInterval(heartbeat, cfg.heartbeatIntervalMs);
+  }
+
+  /** Step 6: the first hello, or BROKER_TOO_OLD / UNAUTHORIZED from the stream, or STREAM_LOST after the timeout. */
+  function waitHello(): { promise: Promise<void>; cancel: () => void } {
+    const ms = options.streamTiming?.keepaliveTimeoutMs ?? KEEPALIVE_TIMEOUT_MS;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const cancel = () => {
+      if (timer) clearTimeout(timer);
+      timer = null;
+      startWatch = null;
+    };
+    const promise = new Promise<void>((resolve, reject) => {
+      const fail = (code: string, msg: string) => {
+        cancel();
+        reject(new CodedError(`${code}: ${msg}`, code));
+      };
+      timer = setTimeout(() => fail("STREAM_LOST", `no hello from /events within ${ms} ms`), ms);
+      startWatch = (s, e) => {
+        if (s === "streaming") {
+          cancel();
+          resolve();
+        } else if (s === "old_broker") fail(BROKER_TOO_OLD, e?.message ?? "broker does not serve /events");
+        else if (s === "backoff" && e?.code === "UNAUTHORIZED") fail("UNAUTHORIZED", e.message);
+      };
+    });
+    return { promise, cancel };
   }
 
   function connect(opts?: { signal?: AbortSignal }): Promise<void> {
