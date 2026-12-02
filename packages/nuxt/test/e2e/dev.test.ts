@@ -74,9 +74,10 @@ describe('nuxi dev with an unreachable named broker', () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
-  it('logs BROKER_UNREACHABLE with the named URL and does not go on to discovery or 127.0.0.1 elsewhere', () => {
+  it('logs BROKER_UNREACHABLE with the named URL and connects nowhere else', () => {
     expect(out).toMatch(/connect failed: BROKER_UNREACHABLE: /)
     expect(out).toContain(deadUrl)
+    expect(out).not.toContain('connected as')
   })
 
   it('nuxi dev keeps running and answers a request with 500', async () => {

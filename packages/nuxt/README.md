@@ -93,7 +93,8 @@ After close (the Nitro `close` hook or `useMessenger().close()`), `useMessenger(
 the methods of a messenger you still hold reject with `CLOSED` (core), and the MCP tools answer `CLOSED: ...`.
 
 Brokers: `messenger.brokers` is core's `options.brokers`; the order is the one of core. `AGENT_MESSENGER_HOST` (with
-`AGENT_MESSENGER_PORT`) comes first. Then, when `brokers` is not empty, the first of them that answers `/health` is used,
+`AGENT_MESSENGER_PORT`) comes first; when it is set and does not answer, the start fails with `BROKER_UNREACHABLE`
+(`brokers` is not tried). Then, when `brokers` is not empty, the first of them that answers `/health` is used,
 tried **before** the saved broker (`client.json`, left on the host by `set_broker(url, { persist: true })` of another
 session), so the config of this app is not overridden by that. When none of them answers, the start fails with
 `BROKER_UNREACHABLE`: it never goes on to the saved broker, discovery or `127.0.0.1` silently, and it does not start a
