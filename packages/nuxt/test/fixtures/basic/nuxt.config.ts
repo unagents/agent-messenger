@@ -9,6 +9,8 @@ export default defineNuxtConfig({
   messenger: {
     name: process.env.E2E_NUXT_PEER || 'nuxt-e2e',
     brokers: process.env.E2E_BROKER_URL ? [process.env.E2E_BROKER_URL] : [],
+    // a local protocol definition (test/fixtures/basic/protocol), declared by connect (design 6.2 / UC3)
+    protocols: process.env.E2E_PROTOCOL_DIR ? [{ protocol: process.env.E2E_PROTOCOL_DIR }] : [],
   },
   compatibilityDate: '2026-10-01',
 })

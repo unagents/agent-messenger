@@ -2,9 +2,13 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { $fetch, setup, startServer, stopServer } from '@nuxt/test-utils/e2e'
 import type { AgentMessenger } from '@unagents/messenger-core'
 import type { InboundMessage } from '@unagents/messenger-core'
+import { fileURLToPath } from 'node:url'
 import { fixtureDir, peerNames, startCorePeer, startTestBroker, waitFor, type TestBroker } from './helpers'
 
 const NUXT_PEER = 'nuxt-e2e'
+// test/fixtures/basic/protocol: the local protocol definition named in nuxt.config messenger.protocols
+const PROTOCOL = 'nuxt-e2e-proto'
+const PROTOCOL_DIR = fileURLToPath(new URL('../fixtures/basic/protocol', import.meta.url))
 let broker: TestBroker
 let other: { peer: AgentMessenger, inbox: InboundMessage[] }
 
@@ -12,6 +16,7 @@ let other: { peer: AgentMessenger, inbox: InboundMessage[] }
 beforeAll(async () => {
   broker = await startTestBroker('basic')
   process.env.E2E_NUXT_PEER = NUXT_PEER
+  process.env.E2E_PROTOCOL_DIR = PROTOCOL_DIR
 }, 30_000)
 afterAll(async () => {
   await other?.peer.close()
@@ -49,6 +54,29 @@ describe('messenger-nuxt e2e (current API, real broker)', async () => {
     expect(got.from).toBe('core-peer')
   })
 
+  // The AgentMessenger API (feature/nuxt-core): useMessenger() is core's AgentMessenger, messenger.protocols in nuxt.config.
+  it("useMessenger() is an AgentMessenger: m.on('message', …) in a Nitro plugin receives from the core peer", async () => {
+    const text = `to-nuxt-on-${Date.now()}`
+    await other.peer.send_message({ to: NUXT_PEER, message: text })
+    const got = await waitFor(async () => (await $fetch<{ from: string, text: string }[]>('/api/on-received')).find(m => m.text === text), 15_000, "on('message') receives")
+    expect(got.from).toBe('core-peer')
+  })
+
+  it('await useMessenger().send_message({ to, message }) from a server route reaches the core peer', async () => {
+    const text = `from-nuxt-send-message-${Date.now()}`
+    const r = await $fetch<unknown>('/api/send-message', { method: 'POST', body: { to: 'core-peer', message: text } })
+    expect(r).toBeTruthy()
+    const got = await waitFor(() => other.inbox.find(m => m.text === text), 15_000, 'core peer receives')
+    expect(got.from_name).toBe(NUXT_PEER)
+  })
+
+  it('nuxt.config messenger.protocols: the Nuxt peer is listed with the protocol (list_peers({ protocol }))', async () => {
+    const peers = await other.peer.list_peers({ scope: 'all', protocol: PROTOCOL })
+    expect(peers.map(p => (p as { name?: string }).name)).toContain(NUXT_PEER)
+    const none = await other.peer.list_peers({ scope: 'all', protocol: 'no-such-protocol' })
+    expect(none.map(p => (p as { name?: string }).name)).not.toContain(NUXT_PEER)
+  })
+
   it('core peer sends, useMessenger().checkMessages() returns it (no hook listener)', async () => {
     const idOf = async () => (await other.peer.list_peers({ scope: 'all' })).find(p => p.name === NUXT_PEER)?.id
     const before = await idOf()
@@ -66,12 +94,4 @@ describe('messenger-nuxt e2e (current API, real broker)', async () => {
     await stopServer()
     await waitFor(async () => !(await peerNames(other.peer)).includes(NUXT_PEER) || undefined, 10_000, 'nuxt peer unregistered')
   })
-})
-
-// The new API (feature/nuxt-core): useMessenger() returns core's AgentMessenger, messenger.protocols in nuxt.config.
-// Open these when this branch is merged with feature/nuxt-core.
-describe('messenger-nuxt e2e (AgentMessenger API, after feature/nuxt-core)', () => {
-  it.todo("useMessenger() returns an AgentMessenger: m.on('message', …) in a Nitro plugin receives from the core peer")
-  it.todo('await useMessenger().send_message({ to, message }) from a server route reaches the core peer')
-  it.todo('nuxt.config messenger.protocols: the Nuxt peer is listed with the protocol (list_peers({ protocol }))')
 })

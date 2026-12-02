@@ -1,0 +1,1 @@
+{ "name": "nuxt-e2e-proto", "version": "1.0.0", "description": "e2e: the protocol declared by messenger.protocols", "messages": { "ping": { "type": "object" } } }

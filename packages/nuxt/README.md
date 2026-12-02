@@ -85,7 +85,9 @@ itself; watch `on('state', ...)`). When the start fails (for example `BROKER_UNR
 | Nitro preset | what happens |
 |---|---|
 | `node-listener` (your code listens) | nothing exits; `useMessenger().ready()` (and `globalThis[Symbol.for('@unagents/messenger-nuxt')].current.ready`) rejects with the coded error. Wait for it before you listen, and do not listen when it rejects |
-| `node-server`, `nuxi dev` and the other presets (Nitro listens itself) | the code and message are logged and the process exits with 1 |
+| `node-server` and the other server presets (Nitro listens itself) | the code and message are logged and the process exits with 1 |
+| `nuxi dev` | the code and message are logged and the Nitro worker exits with 1; `nuxi dev` itself keeps running and every request answers HTTP 500 `worker exited with code 1` (measured with Nuxt 4.5.2 / Nitro 2.13.5 and an unreachable named broker). Fix the broker and restart `nuxi dev` |
+| `nitro-prerender` (prerendering pages at build) | the module does not connect; `useMessenger()` throws (not initialised) and the MCP tools answer `NOT_CONNECTED` |
 
 Brokers: with `brokers` set (and no `AGENT_MESSENGER_HOST`), the first reachable one is used; when none answers the start
 fails with `BROKER_UNREACHABLE`. It never goes on to discovery or to `127.0.0.1` silently. Without `brokers`, the order is
