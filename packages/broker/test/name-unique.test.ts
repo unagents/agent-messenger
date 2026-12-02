@@ -56,6 +56,34 @@ describe("name uniqueness, broker side (design 00 chapter 7)", () => {
     expect(peers[0]).toMatchObject({ id: a.id, name: "x", pid: 2, hostname: "h2", cwd: "/b" });
   });
 
+  test("taking over replaces the previous holder's protocols and summary with the requester's", () => {
+    vi.useFakeTimers();
+    const h = make();
+    const old = { name: "old-proto", version: "1.0.0", hash: "a".repeat(64) };
+    const neu = { name: "new-proto", version: "1.0.0", hash: "b".repeat(64) };
+    const a = h.register({ pid: 1, hostname: "h", cwd: "/a", name: "x", summary: "old", protocols: [old] }) as any;
+    h.register({ pid: 2, hostname: "h", cwd: "/b", name: "x", summary: "new", protocols: [neu] });
+    vi.advanceTimersByTime(NAME_PENDING_RETRY_MS);
+    expect(h.register({ pid: 2, hostname: "h", cwd: "/b", name: "x", summary: "new", protocols: [neu] })).toEqual({ id: a.id });
+    const peers = (h as unknown as { state: BrokerState }).state.peers;
+    expect(peers.get(a.id)).toMatchObject({ summary: "new", protocols: [neu] });
+    // a retry without protocols leaves none of the previous holder's
+    const c = h.register({ pid: 3, hostname: "h", cwd: "/c", name: "y", summary: "c-old", protocols: [old] }) as any;
+    h.register({ pid: 4, hostname: "h", cwd: "/d", name: "y" });
+    vi.advanceTimersByTime(NAME_PENDING_RETRY_MS);
+    expect(h.register({ pid: 4, hostname: "h", cwd: "/d", name: "y" })).toEqual({ id: c.id });
+    expect(peers.get(c.id)!.summary).toBe("");
+    expect(peers.get(c.id)!.protocols).toBeUndefined();
+    // set-name: the requester's own summary and protocols, not the holder's
+    const d = h.register({ pid: 5, hostname: "h", cwd: "/e", name: "z", summary: "d-old", protocols: [old] }) as any;
+    const e = h.register({ pid: 6, hostname: "h", cwd: "/f", name: "e", summary: "e-own" }) as any;
+    expect(h.setName({ id: e.id, name: "z" })).toMatchObject({ code: NAME_PENDING });
+    vi.advanceTimersByTime(NAME_PENDING_RETRY_MS);
+    expect(h.setName({ id: e.id, name: "z" })).toEqual({ ok: true, id: d.id });
+    expect(peers.get(d.id)!.summary).toBe("e-own");
+    expect(peers.get(d.id)!.protocols).toBeUndefined();
+  });
+
   test("a retry sooner than retry_after_ms is still pending", () => {
     vi.useFakeTimers();
     const h = make();
@@ -121,7 +149,8 @@ describe("name uniqueness, broker side (design 00 chapter 7)", () => {
     expect(h.register({ pid: 2, hostname: "h", cwd: "/b", name: "x" })).toEqual({ id: "r1" });
     h.meshApplyPeers("other", [replica as any]);
     const peers = (h as unknown as { state: BrokerState }).state.peers;
-    expect([...peers.values()].filter((p) => p.id === "r1")).toHaveLength(1);
+    // the origin's copy did not come back: the only holder of the name is the taken-over direct peer
+    expect([...peers.values()].filter((p) => p.name === "x").map((p) => ({ id: p.id, pid: p.pid, origin: p.origin }))).toEqual([{ id: "r1", pid: 2, origin: undefined }]);
     expect(peers.get("r1")).toMatchObject({ pid: 2, hostname: "h", cwd: "/b" });
     expect(peers.get("r1")!.origin).toBeUndefined();
     expect(h.heartbeat({ id: "r1" })).toMatchObject({ ok: true });

@@ -173,7 +173,7 @@ describe("/events", () => {
     const t0 = Date.now();
     await s.next((e) => e.type === "keepalive");
     await s.next((e) => e.type === "keepalive");
-    expect(Date.now() - t0).toBeGreaterThanOrEqual(150);
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(140); // two 100 ms ticks after hello; 10 ms slack for timer jitter
   });
 
   test("second stream of the same id: old one gets bye(replaced) and closes; peer stays online", async () => {

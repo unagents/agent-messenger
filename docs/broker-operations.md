@@ -26,6 +26,7 @@
 - 有効化は常設 broker の起動環境に `AGENT_MESSENGER_MESH=on` を足す（systemd なら `deploy/agent-messenger-broker.service` の該当行のコメントを外す）。
 - 封筒（envelope。0.14.0〜）は mesh の同期と fallback の relay でもそのまま運ぶ。受け口（`/mesh/sync`・`/relay-messages`）で通らない封筒は封筒だけを落とし、message は積み、broker ログに warn を出す。
 - 既知の制限: `/send-message` は push の封筒と 51 文字以上の push を断るが、mesh と relay の受け口ではどちらも断らない（送り元の broker で確かめ済みの前提）。
+- 既知の制限: 名前を受け継いだ（0.14.0〜。`NAME_PENDING` の後の再試行で前の持ち主の複製 peer を引き取った）後も、元の broker には同じ id・同じ名前の直の登録が残る（元の broker の heartbeat 切れで消えるまで。手当てしない）。
 
 ## broker の接続制御（0.11.0〜）
 
