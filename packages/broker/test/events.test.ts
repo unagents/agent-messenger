@@ -222,14 +222,27 @@ describe("/events", () => {
     expect(JSON.parse(msgs[0].text) as PeerDownNotice).toMatchObject({ reason: "unregistered", target_id: a });
   });
 
-  test("removed peer: its stream closes (no bye, no disconnect flag); the id is gone", async () => {
+  test("removed peer: bye(replaced), then its stream closes (no disconnect flag); the id is gone", async () => {
     const { b, post, join } = await boot();
     const a = await join("alpha", 1);
     const s = (await open(b.port, a)).stream!;
     await s.next((e) => e.type === "hello");
     await post("/unregister", { id: a });
+    expect(await s.next((e) => e.type === "bye")).toEqual({ type: "bye", reason: "replaced" });
     await s.closed;
-    expect(s.events.filter((e) => e.type === "bye")).toEqual([]);
+    expect(s.events.filter((e) => e.type === "bye")).toHaveLength(1);
+    expect((await open(b.port, a)).status).toBe(404);
+  });
+
+  test("the same process registering again: the old id's stream gets bye(replaced) before it closes", async () => {
+    const { b, join } = await boot();
+    const a = await join("alpha", 1);
+    const s = (await open(b.port, a)).stream!;
+    await s.next((e) => e.type === "hello");
+    const a2 = await join("alpha", 1);
+    expect(a2).not.toBe(a);
+    expect(await s.next((e) => e.type === "bye")).toEqual({ type: "bye", reason: "replaced" });
+    await s.closed;
     expect((await open(b.port, a)).status).toBe(404);
   });
 

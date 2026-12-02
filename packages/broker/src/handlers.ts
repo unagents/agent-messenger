@@ -234,7 +234,8 @@ export class BrokerHandlers {
   /**
    * `set-name` takeover: the process registered as `fromId` lives on as `toId`. Drop `fromId` without `peer_down`;
    * its unacked messages go to `toId` (announced again on the new stream) and its watch entries (either side) move to
-   * `toId`. Entries watching `toId` (the previous holder) stay: the holder counts as restarted.
+   * `toId`. Entries watching `toId` (the previous holder) stay: the holder counts as restarted. Entries where the
+   * previous holder `toId` was the watcher are dropped: the new process did not ask for those `peer_down` notices.
    */
   private movePeer(fromId: string, toId: string): void {
     this.state.peers.delete(fromId);
@@ -249,6 +250,7 @@ export class BrokerHandlers {
     if (this.state.watches.length === 0) return;
     const kept: typeof this.state.watches = [];
     for (const w of this.state.watches) {
+      if (w.watcher_id === toId) continue;
       const watcher_id = w.watcher_id === fromId ? toId : w.watcher_id;
       const target_id = w.target_id === fromId ? toId : w.target_id;
       if (watcher_id === target_id) continue;
