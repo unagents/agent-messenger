@@ -118,6 +118,48 @@ describe("broker carries the envelope", () => {
   });
 });
 
+describe("mesh carries the envelope", () => {
+  test("a message sent on one broker reaches the peer of the other with its envelope", async () => {
+    mkdirSync(ROOT, { recursive: true });
+    const ports = [47931, 47932];
+    const members = ports.map((p) => `http://127.0.0.1:${p}`);
+    const posts = [];
+    for (const [i, port] of ports.entries()) {
+      const dir = mkdtempSync(join(ROOT, "mesh-"));
+      dirs.push(dir);
+      const h = await startBroker({
+        port, bind: "127.0.0.1", token: TOKEN, id: `m${i}`, stateFile: join(dir, "broker.json"),
+        discovery: false, mesh: true, meshIntervalMs: 100, meshBrokers: members,
+      });
+      brokers.push(h);
+      posts.push(async (path: string, body: unknown) => {
+        const res = await fetch(`${members[i]}${path}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` },
+          body: JSON.stringify(body),
+        });
+        return (await res.json()) as any;
+      });
+    }
+    const [p0, p1] = posts;
+    const bob = (await p1("/register", { pid: 2, hostname: "h1", cwd: "/b", name: "bob" })).id;
+    let sent: any;
+    for (let i = 0; i < 50; i++) {
+      sent = await p0("/send-message", { to: "bob", text: "hi", envelope: call });
+      if (sent.ok) break;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    expect(sent.ok).toBe(true);
+    let got: any[] = [];
+    for (let i = 0; i < 50 && got.length === 0; i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      got = (await p1("/poll-messages", { id: bob })).messages;
+    }
+    expect(got).toHaveLength(1);
+    expect(got[0].envelope).toEqual(call);
+  }, 20000);
+});
+
 describe("fallback joins the mesh (form 55)", () => {
   test("AGENT_MESSENGER_FALLBACK=1 turns mesh on whatever AGENT_MESSENGER_MESH says", () => {
     expect(configFromEnv({ AGENT_MESSENGER_FALLBACK: "1" }).mesh).toBe(true);
