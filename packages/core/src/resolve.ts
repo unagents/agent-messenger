@@ -53,10 +53,12 @@ export async function resolveBroker(
   broker: BrokerClient,
   log: Logger,
   brokers?: string[],
-  pin?: string | null
+  pin?: string | null,
+  isCurrent?: () => boolean
 ): Promise<ResolvedBroker> {
+  // isCurrent: false once a newer resolution started (a stopped connect's late result must not move the URL; design 形98)
   const done = (r: ResolvedBroker): ResolvedBroker => {
-    broker.setUrl(r.url);
+    if (!isCurrent || isCurrent()) broker.setUrl(r.url);
     return r;
   };
 

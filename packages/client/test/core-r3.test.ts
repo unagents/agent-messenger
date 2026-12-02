@@ -247,3 +247,57 @@ describe("形96: startup step 6 (hello) and the noted persist", () => {
     }
   });
 });
+
+describe("形98: a stopped connect leaves no late work behind", () => {
+  it("(1) an abort during the first health check does not start the local broker", async () => {
+    const { mkdtempSync, existsSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const { tmpdir } = await import("node:os");
+    const dir = mkdtempSync(join(tmpdir(), "f98-"));
+    const marker = join(dir, "spawned");
+    let answerHealth: (v: unknown) => void = () => {};
+    const b = fakeBroker(() => ({ id: "a" }), () => new Promise((r) => (answerHealth = r)));
+    const m = new AgentMessenger({
+      env: cfgEnv,
+      log: noLog,
+      brokerClient: b as never,
+      autoStartBroker: true,
+      config: { ...loadConfig(cfgEnv), stateDir: dir, brokerCmd: `touch ${marker}` },
+    });
+    const ac = new AbortController();
+    const p = m.connect({ signal: ac.signal });
+    await tick(10);
+    ac.abort();
+    await expect(p).rejects.toMatchObject({ code: "ABORTED" });
+    answerHealth(null); // the broker is not there: without the check the stopped connect would start it now
+    await tick(300);
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it("(2) a stopped connect's late resolution does not move the URL of the connect called again", async () => {
+    const env = { AGENT_MESSENGER_PORT: "1", AGENT_MESSENGER_DISCOVERY: "off" };
+    let answerFirst: (v: unknown) => void = () => {};
+    let n = 0;
+    const b = fakeBroker(
+      (route) => (route === "/register" ? { id: "a" } : { ok: true }),
+      (async (url?: string) => {
+        if (url === "http://127.0.0.1:1111" && n++ === 0) return new Promise((r) => (answerFirst = r));
+        return { status: "ok", features: ["events"] };
+      }) as never
+    );
+    const m = new AgentMessenger({ env, log: noLog, brokerClient: b as never, brokers: ["http://127.0.0.1:1111"] });
+    const ac1 = new AbortController();
+    const p1 = m.connect({ signal: ac1.signal });
+    await tick(10);
+    ac1.abort();
+    await expect(p1).rejects.toMatchObject({ code: "ABORTED" });
+    const p2 = m.connect();
+    p2.catch(() => {});
+    await until(() => b.calls.some((x) => x.route === "/register"));
+    expect(b.getUrl()).toBe("http://127.0.0.1:1111");
+    answerFirst(null); // the first resolution now falls through to the local fallback 127.0.0.1:1
+    await tick(30);
+    expect(b.getUrl()).toBe("http://127.0.0.1:1111");
+    await m.close();
+  });
+});

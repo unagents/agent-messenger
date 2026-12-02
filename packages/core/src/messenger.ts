@@ -176,6 +176,8 @@ async function ensureBroker(
   if (!autoStart) {
     throw new CodedError(`Local broker at ${broker.getUrl()} is not reachable (autoStartBroker is off)`, BROKER_UNREACHABLE);
   }
+  // a stopped connect never starts the local broker (design 形98 (1))
+  if (signal?.aborted) throw abortedError();
   log("Starting local broker daemon...");
   mkdirSync(cfg.stateDir, { recursive: true });
   const out = openSync(`${cfg.stateDir}/broker.log`, "a");
@@ -231,6 +233,8 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
   let pin: string | null = null;
   /** how the current broker was found */
   let current: ResolvedBroker | null = null;
+  /** bumped by each broker resolution; an older one (a stopped connect) does not set the URL (design 形98 (2)) */
+  let resolveGen = 0;
 
   // --- Link health + re-resolve ---
   //
@@ -310,7 +314,8 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       const prev = broker.getUrl();
       const prevId = peer.id;
       log(`Re-resolving broker (${reason})`);
-      const r = await resolveBroker(cfg, broker, log, options.brokers, pin);
+      const g = ++resolveGen;
+      const r = await resolveBroker(cfg, broker, log, options.brokers, pin, () => g === resolveGen);
       current = r;
       await ensureBroker(cfg, env, broker, r, log, autoStart);
       if (closed) return; // close() won the race: never re-register after it
@@ -545,7 +550,8 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
   async function startSteps(sig: AbortSignal): Promise<void> {
     // a pin noted before connect (AgentMessenger set_broker) becomes the session pin, like set_broker after connect
     if (pin === null && options.startup?.pin) pin = options.startup.pin;
-    const resolved = await abortable(resolveBroker(cfg, broker, log, options.brokers, pin), sig);
+    const g = ++resolveGen;
+    const resolved = await abortable(resolveBroker(cfg, broker, log, options.brokers, pin, () => g === resolveGen && !sig.aborted), sig);
     current = resolved;
     await abortable(ensureBroker(cfg, env, broker, resolved, log, autoStart, sig), sig);
     if (options.startup?.checkFeatures) {
