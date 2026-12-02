@@ -280,6 +280,8 @@ export class AgentMessenger {
   /**
    * Define a handler of an event (design 5.16). A later handler wraps the earlier ones; `next()` calls the one inside,
    * the innermost `next()` the default action. Returns a function that removes it. Sends nothing to the broker.
+   * With attach, the messages kept before the channel confirm go through the handlers again after it, so a handler
+   * may see the same id twice (form 110 (3); the channel notice itself is not given twice).
    */
   on(name: "state", handler: StateEventHandler): () => void;
   on(name: MessageEventName, handler: MessageEventHandler): () => void;
