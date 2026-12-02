@@ -993,8 +993,9 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
         if (sfSig?.aborted && !closeAbort.signal.aborted && sfErr) return startFailure();
         throw e;
       });
-      // the start failed while a /set-name was on the way: its answer is not used (形111)
-      if (sfSig?.aborted && !closed && sfErr) {
+      // the start failed while a /set-name was on the way: its answer is not used (形111), also after close() (a closed
+      // client does not change on its own: F3 判断 1)
+      if (sfSig?.aborted && sfErr) {
         if (r.ok && "id" in r && typeof r.id === "string" && r.id !== id) {
           // the takeover went through: the inherited id must not stay registered
           await broker.post("/unregister", { id: r.id }).catch(() => {});
