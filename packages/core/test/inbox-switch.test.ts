@@ -138,6 +138,29 @@ describe("inbox: a switch found in the fetch clears the acknowledged ids (A3 dec
     s.inbox.stop();
   });
 
+  it("form 118 (1): a message handled across the switch leaves carried; check_messages does not return it again", async () => {
+    const s = setup();
+    let release = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    s.inbox.onMessage(async (m: InboundMessage) => {
+      if (m.text === "from a") await gate;
+    });
+    s.next["http://a"] = [msg(7, "from a"), msg(8, "other a")];
+    const first = s.inbox.poll(false);
+    await new Promise((r) => setTimeout(r, 20));
+    s.switchTo("http://b");
+    await s.inbox.poll(false);
+    release();
+    await first;
+    await new Promise((r) => setTimeout(r, 20));
+    expect(s.seen).toEqual(["from a"]);
+    // "other a" was not handed over before the switch: it stays carried; "from a" was handled and is not returned
+    const out = await s.inbox.checkMessages();
+    expect(out.map((m) => m.text)).toEqual(["other a"]);
+    expect(s.acks).toEqual([]);
+    s.inbox.stop();
+  });
+
   it("M4 decision 1: a handler keeping across the switch does not hide the new broker's same id", async () => {
     const s = setup();
     let release = () => {};
@@ -158,6 +181,9 @@ describe("inbox: a switch found in the fetch clears the acknowledged ids (A3 dec
     // the running dispatch goes round again and hands the new broker's message over (not skipped as kept)
     expect(s.seen).toEqual(["from a", "from b"]);
     expect(s.acks).toEqual([]);
+    // kept across the switch (KEEP_UNREAD): it stays carried, so check_messages still returns it (form 118 (1))
+    const out = await s.inbox.checkMessages();
+    expect(out.map((m) => m.text)).toEqual(["from a", "from b"]);
     s.inbox.stop();
   });
 });

@@ -286,8 +286,15 @@ export function createInbox(opts: {
             continue;
           }
           // the broker switched while the handler ran: the entry went to `carried`; its id means nothing on the new
-          // one (neither kept nor acknowledged)
-          if (switchCount !== switchSeen) continue;
+          // one (neither kept nor acknowledged). Handled (not kept), it leaves `carried` too, so check_messages does not
+          // hand it out a second time (form 118 (1))
+          if (switchCount !== switchSeen) {
+            if (!keep) {
+              const at = carried.indexOf(entry);
+              if (at !== -1) carried.splice(at, 1);
+            }
+            continue;
+          }
           if (keep) {
             kept.add(entry.id);
             continue;
