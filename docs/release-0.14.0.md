@@ -1,6 +1,6 @@
 # リリース 0.14.0（@unagents/messenger-core だけを出す）
 
-0.14.0 は `@unagents/messenger-core` だけを npm に出す。設計の正本は core-module の 20-open-and-settled の形102（範囲）・形104（公開の形）。確かめ方と公開の細部は [core-release.md](core-release.md)。公開（`npm publish`）は利用者の承認の後。
+0.14.0 は `@unagents/messenger-core` だけを npm に出す。broker は 0.13 以降が要る。0.12 の broker では `connect` が `BROKER_TOO_OLD` で失敗する（[互換](#互換)）。設計の正本は core-module の 20-open-and-settled の形102（範囲）・形104（公開の形）。確かめ方と公開の細部は [core-release.md](core-release.md)。公開（`npm publish`）は利用者の承認の後。
 
 ## 範囲（形102）
 
@@ -60,6 +60,10 @@
 
 - `undoStart` の `/unregister` は今の broker へ送る。再解決で行き先が変わった後に起動が失敗すると、古い broker に古い id が残り得る（引き金が unknown peer なら古い broker は既にその id を忘れている）。登録した broker の URL へ送り直す事はしない（形110 (4)）。
 - 取り消しの signal は道具の処理（`ctx.signal`）まで渡り、broker への post までは渡らない（形112 (3)）。
+- 前の peer が close せずに居なくなり、同じ名前で起き直した時、前の peer の heartbeat が切れるまで、その名前宛ての送信が `Name "…" is ambiguous: …` の素の `Error`（`CodedError` でない）で失敗する。broker 0.13.1 の動き（`packages/broker/src/handlers.ts`）。broker の名前の直しは 0.14.0 の外（形119 (4)）。
+- 公開の d.ts に `@internal` と書いた名前（`onBrokerSwitch` など）が見える。使わない事（版の間で変わり得る）。
+- `connect()` の `BROKER_TOO_OLD` の error の文は英語（`BROKER_TOO_OLD: broker at … does not serve /events (upgrade it)`）、定数 `BROKER_TOO_OLD_MESSAGE` は日本語（`broker が古い（/events が無い）。broker を上げよ`）。文でなく `code`（`BROKER_TOO_OLD`）で見分ける。
+- library（`AgentMessenger`・`createMessengerClient`）でも、既定の log は `[agent-messenger] …` を stderr（`console.error`）に出す。止める・差し替える時は option の `log` を渡す。
 
 ## 確かめ方
 
