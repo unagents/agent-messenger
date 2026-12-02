@@ -21,6 +21,29 @@ function fakeBroker(answers: unknown[]) {
   };
 }
 
+describe("NAME_PENDING wait: stopped by a signal (form 47)", () => {
+  it("an abort during the wait ends it with ABORTED and sends no second request", async () => {
+    const b = fakeBroker([{ ok: false, code: NAME_PENDING, retry_after_ms: 60_000, error: "pending" }, { id: "never" }]);
+    const ac = new AbortController();
+    const peer = createPeerState({ name: "x", hostname: "h", cwd: "/" });
+    const never = () => new Promise<void>(() => {});
+    const p = registerPeer(b, peer, noLog, undefined, never, ac.signal);
+    await new Promise((r) => setTimeout(r, 10));
+    ac.abort();
+    await expect(p).rejects.toMatchObject({ code: "ABORTED" });
+    expect(b.calls).toHaveLength(1);
+    expect(peer.id).toBeNull();
+  });
+
+  it("an already aborted signal sends nothing", async () => {
+    const b = fakeBroker([{ id: "x" }]);
+    const ac = new AbortController();
+    ac.abort();
+    await expect(postWithNameRetry(() => b.post("/set-name", {}), noLog, undefined, ac.signal)).rejects.toBeInstanceOf(CodedError);
+    expect(b.calls).toHaveLength(0);
+  });
+});
+
 describe("registerPeer: name uniqueness", () => {
   it("takes over the name: waits retry_after_ms, sends the same request again, uses the returned id", async () => {
     const b = fakeBroker([

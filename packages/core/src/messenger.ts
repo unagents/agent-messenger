@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { mkdirSync, openSync } from "node:fs";
+import { NAME_TAKEN } from "@unagents/messenger-protocol";
 import type { MessageMeta, PeerScope, StreamError, StreamHandlers, StreamState } from "@unagents/messenger-protocol";
 import { createBrokerClient } from "./broker.js";
 import type { BrokerInfo } from "./broker-info.js";
@@ -59,6 +60,11 @@ export interface MessengerClientOptions {
   brokerClient?: BrokerClient;
   /** Receiver hooks (design channel-push 5.3): `message` events and stream state changes, for the host. */
   streamHandlers?: Partial<StreamHandlers>;
+  /**
+   * The automatic re-registration got `NAME_TAKEN` (design 7, form 72): the client stops (no retry) and tells the
+   * host once. The stdio host exits 1; a library only gets told.
+   */
+  onFailed?: (error: CodedError) => void;
   /** Test seam: shorter stream timings. Not part of the public API. */
   streamTiming?: { keepaliveTimeoutMs?: number; reconnectMinMs?: number; reconnectMaxMs?: number };
 }
@@ -174,6 +180,8 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
   let connectPromise: Promise<void> | null = null;
   let closePromise: Promise<void> | null = null;
   let closed = false;
+  /** set when the automatic re-registration got NAME_TAKEN: the client stopped */
+  let failed: CodedError | null = null;
   /** aborted by close(): stops a NAME_PENDING wait (design 7, form 47) */
   const closeAbort = new AbortController();
   let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
@@ -264,6 +272,11 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       failSince = null;
       if (prev !== broker.getUrl()) streamRestartPending = true;
     } catch (e) {
+      if (e instanceof CodedError && e.code === NAME_TAKEN && !closed) {
+        // the name is someone else's now: stop here, no retry (agent-messenger does not act on its own)
+        failWith(e);
+        return;
+      }
       log(`Re-resolve failed: ${errorMessage(e)}`);
       noteFailure(); // keeps the recover loop retrying
     } finally {
@@ -271,9 +284,34 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     }
   }
 
+  /** Stop after a re-registration that lost the name: no heartbeat, no stream, the host is told once. */
+  function failWith(e: CodedError) {
+    if (failed) return;
+    failed = e;
+    log(`Re-registration failed, stopped: ${e.message}`);
+    if (heartbeatTimer) clearInterval(heartbeatTimer);
+    heartbeatTimer = null;
+    stream.stop();
+    if (options.onFailed) {
+      try {
+        options.onFailed(e);
+      } catch (err) {
+        log(`onFailed failed: ${errorMessage(err)}`);
+      }
+    }
+  }
+
+  /** setName and the automatic re-registration run one at a time (both may change peer.id). */
+  let nameChain: Promise<unknown> = Promise.resolve();
+  function serial<T>(fn: () => Promise<T>): Promise<T> {
+    const p = nameChain.then(fn, fn);
+    nameChain = p.catch(() => {});
+    return p;
+  }
+
   async function reresolve(reason: string) {
-    if (resolving || closed) return;
-    const p = doReresolve(reason);
+    if (resolving || closed || failed) return;
+    const p = serial(() => (closed || failed ? Promise.resolve() : doReresolve(reason)));
     inflightReresolve = p;
     try {
       await p;
@@ -327,7 +365,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
 
   /** Runs before every stream (re)connect: re-resolve after the grace period, or at once on an old broker. */
   async function recoverLoop() {
-    if (resolving || closed) return;
+    if (resolving || closed || failed) return;
     const now = Date.now();
     const graceOver = failSince !== null && now - failSince >= cfg.graceMs;
     if (stream.state() === "old_broker" && !graceOver) {
@@ -345,7 +383,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
   }
 
   async function heartbeat() {
-    if (resolving || closed) return;
+    if (resolving || closed || failed) return;
     const seen = regGen;
     try {
       const decls = wireDecls(protocols);
@@ -593,20 +631,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     },
     getBroker,
     setBroker,
-    async setName(name) {
-      const id = requireRegistered();
-      const r = await postWithNameRetry(() => broker.post("/set-name", { id, name }), log, undefined, closeAbort.signal);
-      if (!r.ok) throw new CodedError(`Failed: ${brokerErrorText(r)}`, ("code" in r && r.code) || "SET_NAME_FAILED");
-      // taking over the name's holder: the broker answers with that registration's id, used from now on
-      if ("id" in r && typeof r.id === "string" && r.id !== peer.id) {
-        log(`Name "${name}" taken over: peer id ${peer.id} -> ${r.id}`);
-        peer.id = r.id;
-        // a new id is a new registration: the stream must reconnect with it (pushes go to the new id)
-        regGen = regGen + 1;
-        if (!closed) stream.restart();
-      }
-      peer.name = name;
-    },
+    setName: (name) => serial(() => doSetName(name)),
     async setSummary(summary) {
       const id = requireRegistered();
       const r = await broker.post("/set-summary", { id, summary });
@@ -627,4 +652,22 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       return out;
     },
   };
+
+  async function doSetName(name: string): Promise<void> {
+    {
+      if (closed) throw new Error("client closed");
+      const id = requireRegistered();
+      const r = await postWithNameRetry(() => broker.post("/set-name", { id, name }), log, undefined, closeAbort.signal);
+      if (!r.ok) throw new CodedError(`Failed: ${brokerErrorText(r)}`, ("code" in r && r.code) || "SET_NAME_FAILED");
+      // taking over the name's holder: the broker answers with that registration's id, used from now on
+      if ("id" in r && typeof r.id === "string" && r.id !== peer.id) {
+        log(`Name "${name}" taken over: peer id ${peer.id} -> ${r.id}`);
+        peer.id = r.id;
+        // a new id is a new registration: the stream must reconnect with it (pushes go to the new id)
+        regGen = regGen + 1;
+        if (!closed) stream.restart();
+      }
+      peer.name = name;
+    }
+  }
 }

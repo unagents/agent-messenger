@@ -44,6 +44,10 @@ export async function startClient(options: StartClientOptions = {}): Promise<voi
     notifier: host.notifier,
     // receiver state → the gate: tools answer BROKER_TOO_OLD while the broker has no /events (design 5.3)
     streamHandlers: { onStreamState: (state, error) => host.gate.onStreamState(state, error) },
+    // the automatic re-registration lost the name (NAME_TAKEN): stop like a failed start (exit 1), no retry
+    onFailed: () => {
+      cleanup(1);
+    },
   });
   await client.connect();
   host.attach(client.registry);
