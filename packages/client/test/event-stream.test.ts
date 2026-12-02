@@ -195,13 +195,13 @@ describe("event stream receiver", () => {
     fb = fb2 = es = null;
   });
 
-  function start(over: { url?: () => string; onUnknownPeer?: () => Promise<void> } = {}) {
+  function start(over: { url?: () => string; onUnknownPeer?: () => Promise<void>; log?: (m: string) => void } = {}) {
     const rec = { hellos: 0, messages: [] as MessageEvent[], states: [] as [StreamState, StreamError | undefined][] };
     es = createEventStream({
       getUrl: over.url ?? (() => fb!.url),
       getPeerId: () => "p1",
       token: "",
-      log: () => {},
+      log: over.log ?? (() => {}),
       health: async () => {
         const u = (over.url ?? (() => fb!.url))();
         const s = u === fb2?.url ? fb2 : fb!;
@@ -278,6 +278,28 @@ describe("event stream receiver", () => {
     await until(() => rec.hellos === 2);
     fb.sockets[1].destroy();
     await until(() => fb!.sockets.length === 3);
+  });
+
+  it("bye(replaced) → closes quietly: no STREAM_LOST, no backoff, no log, no reconnect; restart() reconnects", async () => {
+    fb = await fakeBroker();
+    const logs: string[] = [];
+    const rec = start({ log: (m) => logs.push(m) });
+    await until(() => fb!.sockets.length === 1);
+    chunk(fb.sockets[0], HELLO);
+    await until(() => rec.hellos === 1);
+    const before = rec.states.length;
+    chunk(fb.sockets[0], '{"type":"bye","reason":"replaced"}\n');
+    await until(() => es!.state() === "resolving");
+    await sleep(400); // > keepalive timeout and the backoff delays
+    expect(fb.sockets.length).toBe(1);
+    expect(fb.events).toBe(1);
+    expect(rec.states.slice(before).some(([s]) => s === "backoff")).toBe(false);
+    expect(rec.states.slice(before).some(([, e]) => e !== undefined)).toBe(false);
+    expect(logs).toEqual([]);
+    es!.restart();
+    await until(() => fb!.sockets.length === 2);
+    chunk(fb.sockets[1], HELLO);
+    await until(() => rec.hellos === 2);
   });
 
   it("old broker (no features / not ndjson) → old_broker BROKER_TOO_OLD, no polling", async () => {

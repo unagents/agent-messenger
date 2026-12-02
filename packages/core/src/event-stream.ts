@@ -470,6 +470,14 @@ export function createEventStream(opts: EventStreamOptions): EventStream {
               opts.log(`Message event handling failed: ${e instanceof Error ? e.message : String(e)}`);
             }
           } else if (ev.type === "bye") {
+            if (ev.reason === "replaced") {
+              // this id's stream was taken over (name inherited / unregistered): close quietly, no
+              // STREAM_LOST, no backoff, no reconnect. A new id reconnects through restart();
+              // a peer unregistered by someone else re-registers through the heartbeat's unknown peer.
+              drop();
+              setState("resolving");
+              return;
+            }
             opts.log(`Broker said bye (${ev.reason}) — reconnecting`);
             lost(streamError("STREAM_LOST", `bye (${ev.reason})`));
             return;
