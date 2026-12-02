@@ -576,6 +576,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       if (closed) return;
       // a load in progress is waited out (cutting it loose would leave a declaration behind): check between loads
       if (sig.aborted) {
+        startupLoaded = [];
         await undoStart();
         throw abortedError();
       }
@@ -584,6 +585,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
         const d = protocolEnv.protocols.declared.find((x) => x.decl.name === info.name);
         if (d) startupLoaded.push(toLoadedDefinition(info.name, info.version, d.definition));
       } catch (e) {
+        startupLoaded = [];
         await undoStart();
         const err = new CodedError(`${PROTOCOL_LOAD_FAILED}: ${p.repo}: ${errorMessage(e)}`, PROTOCOL_LOAD_FAILED);
         (err as Error & { cause?: unknown }).cause = e;
@@ -940,7 +942,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     async unsetProtocol(name) {
       await unsetProtocolDef(protocolEnv, name);
     },
-    startupProtocols: () => startupLoaded.map((d) => ({ ...d })),
+    startupProtocols: () => startupLoaded.map((d) => ({ ...d, json: structuredClone(d.json) })),
     unsetProtocolCount: (name) => unsetProtocolDef(protocolEnv, name),
     getProtocol(name, version) {
       return getProtocolDef(protocolEnv, name, version);
