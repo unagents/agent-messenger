@@ -4,8 +4,8 @@ agent-messenger core: one `AgentMessenger` = one peer on an agent-messenger brok
 other peers (pull / push messages, pings, watches), declares protocols, and can put the messenger tools on your own MCP
 server. Node built-in APIs only, zero runtime dependencies. Node >= 20 (bun works too).
 
-Requires an agent-messenger broker **0.13 or later** (with `/events`). Against an older broker `connect()` fails with
-`BROKER_TOO_OLD`.
+Requires an agent-messenger broker **0.13 or later** (with `/events`). A named broker that is older makes `connect()`
+fail with `BROKER_TOO_OLD` (discovery skips old brokers).
 
 ## Use: the tools on your MCP server
 
@@ -18,7 +18,7 @@ const messenger = new AgentMessenger({ brokers: ['http://127.0.0.1:7901'] })
 const mcp = new Server({ name: 'my-server', version: '1.0.0' }, { capabilities: {}, instructions: messenger.instructions() })
 
 await messenger.set_name('my-server')
-// a repo (owner/name or a URL) or a local path, e.g. './protocols/bantou'
+// your protocol: a repo (owner/name or a URL; 'owner/repo' is a placeholder) or a local path, e.g. './protocols/bantou'
 await messenger.set_protocol({ protocol: 'owner/repo' })
 
 await messenger.attach(mcp) // before mcp.connect (else MCP_ALREADY_CONNECTED)
@@ -35,7 +35,7 @@ await messenger.connect({})
 
 **MCP clients other than Claude (no channel): use `attach(mcp, { channel: false })`.** With the default
 `channel: true`, every tool returns `CHANNEL_UNCONFIRMED` until the client confirms the channel (`confirm_channel`), and
-the third such call closes the messenger. The `state` event of that close is `closed` with an error whose `code` is
+(with the default `confirm`) the third such call closes the messenger. The `state` event of that close is `closed` with an error whose `code` is
 `CHANNEL_UNCONFIRMED`, so `messenger.on('state', …)` can tell why it closed. Pass `onGiveUp` to `attach` to end
 differently.
 
