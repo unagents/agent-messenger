@@ -227,7 +227,7 @@ export interface SendMessageRequest {
 
 export type SendMessageResponse =
   | { ok: true; to_id: string; to_name: string; message_id: number }
-  | { ok: false; error: string };
+  | { ok: false; error: string; code?: "PUSH_BODY_TOO_LONG" };
 
 // --- POST /poll-messages ---
 

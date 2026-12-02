@@ -127,3 +127,26 @@ export const CLIENT_STATE_ENV = "AGENT_MESSENGER_CLIENT_STATE";
 
 /** Mesh announce interval in ms (default 10000). */
 export const MESH_ANNOUNCE_ENV = "AGENT_MESSENGER_MESH_ANNOUNCE_MS";
+
+// --- Push body limit (0.12.4) ---
+
+/** Max length of a `mode: "push"` message text, in Unicode code points (`[...text].length`). Pull has no limit. */
+export const PUSH_BODY_MAX_CHARS = 50;
+
+/** Error `code` when a push text is longer than `PUSH_BODY_MAX_CHARS`. */
+export const PUSH_BODY_TOO_LONG = "PUSH_BODY_TOO_LONG" as const;
+
+/** Length of a text in Unicode code points (a surrogate-pair emoji counts as 1). */
+export function countChars(text: string): number {
+  return [...text].length;
+}
+
+/**
+ * Error text when a push body is too long, or `undefined` when it is within the limit (or not a push).
+ */
+export function pushBodyError(mode: string | undefined, text: string | undefined): string | undefined {
+  if (mode !== "push" || typeof text !== "string") return undefined;
+  const n = countChars(text);
+  if (n <= PUSH_BODY_MAX_CHARS) return undefined;
+  return `${PUSH_BODY_TOO_LONG}: push body is ${n} characters, over the limit of ${PUSH_BODY_MAX_CHARS}. Send it with delivery "pull", or shorten it to ${PUSH_BODY_MAX_CHARS} characters or less.`;
+}

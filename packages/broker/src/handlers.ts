@@ -43,7 +43,7 @@ import type {
   UnsetProtocolRequest,
   UnsetProtocolResponse,
 } from "@unagents/messenger-protocol";
-import { HEARTBEAT_TIMEOUT_MS, PROTOCOL_MAX_STORED } from "@unagents/messenger-protocol";
+import { HEARTBEAT_TIMEOUT_MS, PROTOCOL_MAX_STORED, PUSH_BODY_TOO_LONG, pushBodyError } from "@unagents/messenger-protocol";
 import { log } from "./log.js";
 import { checkDefinition, checkMeta, compareVersions, protocolHash, sanitizeDecls } from "./protocol.js";
 import type { BrokerState } from "./state.js";
@@ -305,6 +305,9 @@ export class BrokerHandlers {
     const rawText: unknown = body.text;
     if (rawText !== undefined && typeof rawText !== "string") throw new BadRequestError("invalid text: expected a string");
     if (body.mode !== "ping" && (rawText === undefined || rawText === "")) throw new BadRequestError("invalid text: expected a non-empty string");
+    // push is shown in full in the receiver's conversation, so its text is capped; nothing is stored when refused
+    const tooLong = pushBodyError(body.mode, rawText as string | undefined);
+    if (tooLong !== undefined) return { ok: false, error: tooLong, code: PUSH_BODY_TOO_LONG };
     const resolved = this.resolvePeer(body.to);
     if (resolved.error !== undefined) return { ok: false, error: resolved.error };
     const { peer } = resolved;
