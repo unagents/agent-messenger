@@ -9,13 +9,15 @@
  * Steps (each prints PASS / FAIL):
  *   1. `npm pack` packages/core and packages/nuxt (both 0.14.0).
  *   2. An empty Nuxt 4 app installs both tarballs with npm (the core tarball resolves the nuxt module's
- *      @unagents/messenger-core dependency, which is not on npm yet). Plain install first; if npm refuses, once more
- *      with `overrides` (reported as INFO); if that fails too, bun install (reported).
+ *      @unagents/messenger-core dependency, which is not on npm yet). npm first; if npm refuses (reason as INFO), bun
+ *      install with `overrides` pointing at the core tarball (not needed by users once core 0.14.0 is on npm).
+ *      Every bare import of the nuxt tarball must be declared in its package.json (the work dir is inside the
+ *      monorepo, whose node_modules would otherwise hide an undeclared dependency).
  *   3. The app is written like a user's: nuxt.config `messenger: { name, brokers: [<check broker>], protocols:
  *      [{ protocol: "./protocol" }] }`, a server plugin `useMessenger().on('message', (e, next) => …)`, a route
  *      `await useMessenger().send_message({ to, message })`.
  *   4. `nuxi typecheck` (strict) passes on the app; a second run with three wrong lines (useMessenger, the nuxt.config
- *      messenger key, the on() handler) fails and names each wrong file.
+ *      messenger key, the on() handler) fails with TS2322 at the exact line and column of each wrong line.
  *   5. `nuxi build` (preset node-server); the output runs on node and on bun (npm-installed into the work dir, or
  *      $NUXT_CHECK_BUN). Against the published broker @unagents/messenger-broker@0.13.1: a peer of the core tarball
  *      (AgentMessenger) receives what the route sent, the server's m.on receives what the peer sent, the protocol
@@ -27,7 +29,7 @@
  * PORT+1 for the Nuxt server, PORT+5 as the unreachable broker. No 79xx is touched; discovery is off everywhere.
  */
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -95,7 +97,7 @@ const write = (file, text) => {
 };
 
 // --- the user's app (Nuxt 4) ---
-const NUXT_CONFIG = (extra = "") => `export default defineNuxtConfig({
+const NUXT_CONFIG = (brokers = `['${BROKER_URL}']`) => `export default defineNuxtConfig({
   modules: ['@unagents/messenger-nuxt'],
   devtools: { enabled: false },
   telemetry: false,
@@ -103,8 +105,8 @@ const NUXT_CONFIG = (extra = "") => `export default defineNuxtConfig({
   compatibilityDate: '2026-10-01',
   messenger: {
     name: '${SERVER}',
-    brokers: ['${BROKER_URL}'],
-    protocols: [{ protocol: './protocol' }],${extra}
+    brokers: ${brokers},
+    protocols: [{ protocol: './protocol' }],
   },
 })
 `;
@@ -134,7 +136,18 @@ const BAD = {
   "server/api/bad-use.post.ts": `export default defineEventHandler(async () => await useMessenger().send_message({ to: 1, message: 'x' }))\n`,
   "server/plugins/bad-on.ts": `export default defineNitroPlugin(() => {\n  useMessenger().on('message', (e) => { const n: number = e.text; return n })\n})\n`,
 };
-const BAD_CONFIG = "\n    brokers: 'not-an-array',";
+const BAD_CONFIG = "'not-an-array'";
+// where each wrong line must be reported: [file, marker in the file] → "file(line,col): error TS2322"
+const BAD_AT = [
+  ["server/api/bad-use.post.ts", "to: 1"],
+  ["server/plugins/bad-on.ts", "n: number"],
+  ["nuxt.config.ts", "brokers: 'not-an-array'"],
+];
+const posOf = (text, marker) => {
+  const lines = text.split("\n");
+  const i = lines.findIndex((l) => l.includes(marker));
+  return `(${i + 1},${lines[i].indexOf(marker) + 1})`;
+};
 
 // a peer of the core tarball (the same AgentMessenger the user would use outside Nuxt)
 const PEER = `
@@ -355,6 +368,27 @@ async function main() {
   const coreIn = JSON.parse(readFileSync(join(app, "node_modules", "@unagents", "messenger-core", "package.json"), "utf8")).version;
   const nested = existsSync(join(app, "node_modules", "@unagents", "messenger-nuxt", "node_modules", "@unagents", "messenger-core"));
   check("the nuxt module uses the one core of the tarball (0.14.0, no nested copy)", coreIn === "0.14.0" && !nested, `core ${coreIn}, nested ${nested}`);
+  // every bare import of the nuxt tarball is declared (dependencies / peerDependencies) or comes with the host nuxt;
+  // needed because the work dir is inside the monorepo, whose node_modules could resolve an undeclared one
+  const modDir = join(app, "node_modules", "@unagents", "messenger-nuxt");
+  const modPkg = JSON.parse(readFileSync(join(modDir, "package.json"), "utf8"));
+  const declared = new Set([...Object.keys(modPkg.dependencies ?? {}), ...Object.keys(modPkg.peerDependencies ?? {})]);
+  const HOST = new Set(["nitropack", "@nuxt/schema", "nuxt"]);
+  const undeclared = new Set();
+  const fromHost = new Set();
+  const walk = (d) => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : [join(d, e.name)]));
+  for (const f of walk(join(modDir, "dist")).filter((x) => /\.(m?js|d\.m?ts)$/.test(x))) {
+    const src = readFileSync(f, "utf8");
+    for (const m of src.matchAll(/(?:from\s*|import\(\s*|^\s*import\s+)['"]([^'"]+)['"]/gm)) {
+      const spec = m[1];
+      if (spec.startsWith(".") || spec.startsWith("node:") || spec.startsWith("#")) continue;
+      const base = spec.startsWith("@") ? spec.split("/").slice(0, 2).join("/") : spec.split("/")[0];
+      if (declared.has(base)) continue;
+      (HOST.has(base) ? fromHost : undeclared).add(base);
+    }
+  }
+  console.log(`INFO bare imports provided by the host nuxt: ${[...fromHost].join(", ") || "none"}`);
+  check("nuxt tarball: every bare import is declared (dependencies / peerDependencies)", undeclared.size === 0, [...undeclared].join(", "));
   const nuxi = join(app, "node_modules", ".bin", "nuxi");
 
   // 4. types
@@ -375,9 +409,10 @@ async function main() {
     badOut = `${e?.stdout ?? ""}\n${e?.stderr ?? ""}`;
   }
   check("nuxi typecheck with wrong lines: fails", badFailed, badFailed ? "" : tail(badOut));
-  for (const f of [...Object.keys(BAD), "nuxt.config.ts"]) {
-    const hit = badOut.split("\n").filter((l) => l.includes(f) && /error TS\d+/.test(l));
-    check(`nuxi typecheck catches the wrong line in ${f}`, hit.length > 0, hit[0]?.trim() ?? "no error TS for this file");
+  for (const [f, marker] of BAD_AT) {
+    const want = `${f}${posOf(readFileSync(join(app, f), "utf8"), marker)}: error TS2322`;
+    const hit = badOut.split("\n").find((l) => l.includes(want));
+    check(`nuxi typecheck catches the wrong line in ${f} (${want})`, !!hit, hit?.trim() ?? (badOut.split("\n").filter((l) => l.includes(f)).slice(0, 2).join(" | ") || "no error for this file"));
   }
   for (const f of Object.keys(BAD)) rmSync(join(app, f));
   write(join(app, "nuxt.config.ts"), NUXT_CONFIG());
