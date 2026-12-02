@@ -2,6 +2,8 @@
 
 `scripts/nuxt-release-check.mjs` は、nuxt module を取り込む側が npm から入れるのと同じ形（tarball を空の Nuxt 4 app に入れる）で確かめる（設計 core-module 形121・形122 (7)、決定 UC3・UC4）。
 
+npm の注記: npm 10 系では npm の不具合（https://github.com/npm/cli/issues/8261）で `Cannot read properties of null (reading 'edgesOut')` になり Nuxt が入らない事がある（203 の実測: npm 10.9.4〜10.9.11・11.0〜11.5.2 で nuxt@4.5.2 が入らず、npm 11.6.0 以上で入る）。npm 11.6 以上で入れる（`npx npm@11 install` でも可）。bun でも入る。
+
 ## 流し方
 
 ```sh

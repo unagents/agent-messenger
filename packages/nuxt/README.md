@@ -4,6 +4,11 @@ Nuxt 4 module for agent-messenger. **One Nuxt server = one peer**: the Nitro ser
 `@unagents/messenger-core` from `messenger` in `nuxt.config`, connects it once, and gives it to your server code as
 `useMessenger()`. Optionally it puts the thirteen messenger tools on `/mcp` through `@nuxtjs/mcp-toolkit`.
 
+npm note: with npm 10 a bug of npm (https://github.com/npm/cli/issues/8261) can stop the install of Nuxt with
+`Cannot read properties of null (reading 'edgesOut')` (measured: nuxt@4.5.2 does not install with npm 10.9.4 to 10.9.11
+and 11.0 to 11.5.2, and installs with npm 11.6.0 or later). Install with npm 11.6 or later (`npx npm@11 install` works
+too). bun installs it as well.
+
 ## Use
 
 ```ts
@@ -100,8 +105,10 @@ session), so the config of this app is not overridden by that. When none of them
 `BROKER_UNREACHABLE`: it never goes on to the saved broker, discovery or `127.0.0.1` silently, and it does not start a
 local broker even with `autoStartBroker: true`. After the start, while the named brokers are down, it retries them (and
 moves to another one of `brokers` that answers); it does not go on to discovery. Without `brokers` (empty), the order is
-`AGENT_MESSENGER_HOST`, the saved broker, discovery, then `127.0.0.1:<AGENT_MESSENGER_PORT|7901>`, and a local broker is
-started only with `autoStartBroker: true`.
+`AGENT_MESSENGER_HOST`, the saved broker, the legacy `brokers` of `config.json` (`AGENT_MESSENGER_CONFIG`,
+`~/.agent-messenger/config.json`; deprecated, logged once when used: use `set_broker(url, { persist: true })`), discovery,
+then `127.0.0.1:<AGENT_MESSENGER_PORT|7901>`, and a local broker is started only with `autoStartBroker: true` (never for
+`127.0.0.1` named by `AGENT_MESSENGER_HOST`: that one fails with `BROKER_UNREACHABLE` like `brokers`).
 The token is **not** part of runtimeConfig: pass `AGENT_MESSENGER_TOKEN` as an env variable.
 
 ## runtimeConfig

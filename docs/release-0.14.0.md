@@ -95,13 +95,16 @@
 npm ci --prefer-offline --no-audit --no-fund
 npm run build -w packages/protocol && npm run build -w packages/core
 node scripts/core-release-check.mjs
+node scripts/nuxt-release-check.mjs
 ```
 
-tarball の中身（依存が無い事、`node:*` と自分の file だけを import する事）、node（ESM）と tsc strict での利用、bun の import と `bun build --compile`、公開済みの broker 0.13.1 での connect・登録・送受信、0.12.4 での `BROKER_TOO_OLD`、公開済みの broker 0.10.0 と 0.13.1 を両方立てて発見の宛先（`AGENT_MESSENGER_DISCOVERY_TARGETS`）を 0.10.0 → 0.13.1 の順にした時に 0.10.0 を飛ばして 0.13.1 に繋がる事（node と bun）、指名した 0.10.0 での `BROKER_TOO_OLD` を確かめる（形120 (3)）。port は `CORE_CHECK_PORT`（既定 29911）から +4 まで。全部 PASS で `CORE RELEASE CHECK OK`。Ctrl-C（SIGINT）・SIGTERM で止めても、起こした broker と app を止め、一時物を消す（npm install・tsc などの同期の手順の最中は、その手順が終わってから）。
+nuxt module の確かめ（`scripts/nuxt-release-check.mjs`。中身は `docs/nuxt-release.md`）: core と nuxt の tarball を空の Nuxt 4 app に入れ、`nuxi typecheck`・`nuxi build` の出力を node と bun で起こして公開済みの broker 0.13.1 と送受信し、届かない broker では exit 1 と `BROKER_UNREACHABLE` になる事を確かめる。全部 PASS で `NUXT RELEASE CHECK OK`。
+
+core の確かめ: tarball の中身（依存が無い事、`node:*` と自分の file だけを import する事）、node（ESM）と tsc strict での利用、bun の import と `bun build --compile`、公開済みの broker 0.13.1 での connect・登録・送受信、0.12.4 での `BROKER_TOO_OLD`、公開済みの broker 0.10.0 と 0.13.1 を両方立てて発見の宛先（`AGENT_MESSENGER_DISCOVERY_TARGETS`）を 0.10.0 → 0.13.1 の順にした時に 0.10.0 を飛ばして 0.13.1 に繋がる事（node と bun）、指名した 0.10.0 での `BROKER_TOO_OLD` を確かめる（形120 (3)）。port は `CORE_CHECK_PORT`（既定 29911）から +4 まで。全部 PASS で `CORE RELEASE CHECK OK`。Ctrl-C（SIGINT）・SIGTERM で止めても、起こした broker と app を止め、一時物を消す（npm install・tsc などの同期の手順の最中は、その手順が終わってから）。
 
 ## 公開の手順（利用者の承認の後）
 
-1. 上の確かめ方を流し、全部 PASS。client・broker・core の vitest（client の golden を含む）・typecheck・`node scripts/e2e-mcp.mjs --no-native` も通っている事。
+1. 上の確かめ方（`core-release-check` と `nuxt-release-check`）を流し、全部 PASS。client・broker・core の vitest（client の golden を含む）・typecheck・`node scripts/e2e-mcp.mjs --no-native` も通っている事。
 2. 利用者の承認を取る。
-3. `cd packages/core && npm publish --access public`（core だけ。他の package は publish しない）。
+3. `cd packages/core && npm publish --access public`、続けて `cd packages/nuxt && npm publish --access public`（core と nuxt。nuxt は core 0.14.0 に依るので core の後。他の package は publish しない）。
 4. `npm view @unagents/messenger-core@0.14.0` と、空の project への `npm install @unagents/messenger-core@0.14.0` で確かめる。
