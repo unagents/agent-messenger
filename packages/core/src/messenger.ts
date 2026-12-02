@@ -354,10 +354,18 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       const r = await resolveBroker(cfg, broker, log, options.brokers, pin, () => !stale());
       if (stale()) return;
       current = r;
-      await ensureBroker(cfg, env, broker, r, log, autoStart, sig ?? undefined);
+      // close() stops it too, also after the start is over (the start's signal no longer follows close() then)
+      const stop = sig === null ? closeAbort.signal : AbortSignal.any([sig, closeAbort.signal]);
+      await ensureBroker(cfg, env, broker, r, log, autoStart, stop);
       if (closed) return; // close() won the race: never re-register after it
       if (stale()) return;
-      await registerPeer(broker, peer, log, wireDecls(protocols), undefined, sig ?? closeAbort.signal);
+      await registerPeer(broker, peer, log, wireDecls(protocols), undefined, stop);
+      if (sig !== null && sig.aborted) {
+        // the start stopped while /register was answered: take the new registration back (undoStart knows the old id)
+        if (peer.id && peer.id !== prevId) await broker.post("/unregister", { id: peer.id }).catch(() => {});
+        peer.id = null;
+        return;
+      }
       regGen = regGen + 1;
       if (closed) return; // closed during the NAME_PENDING wait: no definitions resent (close() unregisters)
       // a re-registered peer starts without bodies at the broker: send every definition again (design 5.5)
