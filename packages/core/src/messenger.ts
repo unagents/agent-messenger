@@ -375,7 +375,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       // a new broker, a new id (the stream still holds the old one) or a stream closed by bye(replaced): reconnect
       if (prev !== broker.getUrl() || prevId !== peer.id || streamReplaced) streamRestartPending = true;
     } catch (e) {
-      if (sig !== null && sig.aborted && e instanceof CodedError && e.code === ABORTED) return; // 形100 (3)
+      if (sig !== null && sig.aborted) return; // a stopped start's re-resolve: any error, not a failure (形100 (3)・形105 (2))
       if (e instanceof CodedError && e.code === NAME_TAKEN && !closed) {
         // the name is someone else's now: stop here, no retry (agent-messenger does not act on its own)
         failWith(e);
@@ -581,7 +581,10 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     // the caller's signal (and close()) stop every step of the start at once with ABORTED (design 形94); the
     // listeners go when connect is over
     const cs = connectSignal(signal);
-    startSig = cs.signal;
+    // a start that fails for any reason (not only its signal) stops the re-resolve it began too (形105 (1))
+    const startFail = new AbortController();
+    const ss0 = AbortSignal.any([cs.signal, startFail.signal]);
+    startSig = ss0;
     setLink("starting");
     try {
       await startSteps(cs.signal);
@@ -590,12 +593,13 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       const ss = stream.state();
       setLink(ss === "old_broker" ? "old_broker" : ss === "backoff" ? "reconnecting" : "connected", ss === "old_broker" || ss === "backoff" ? linkErr(stream.error()) : null);
     } catch (e) {
+      startFail.abort();
       // a failed start leaves the link idle (connect may be called again), with the error
       if (!closed) setLink("idle", e instanceof CodedError ? e : new CodedError(errorMessage(e), "UNKNOWN"));
       throw e;
     } finally {
       cs.dispose();
-      if (startSig === cs.signal) startSig = null;
+      if (startSig === ss0) startSig = null;
     }
   }
 
