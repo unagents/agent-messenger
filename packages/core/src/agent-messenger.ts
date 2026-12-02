@@ -82,7 +82,12 @@ export class AgentMessenger {
         tools: this.tools,
         log: this.#log,
         setNotifier: (n) => this.#c.setNotifier(n),
-        onLinkState: (fn) => void this.#linkListeners.push(fn),
+        // the stream's own state and error (not the link's error, whose message already carries the code)
+        onStreamState: (fn) =>
+          void this.#linkListeners.push(() => {
+            const s = this.#c.streamState();
+            fn(s.state, s.error);
+          }),
         close: () => this.close(),
       },
       server,

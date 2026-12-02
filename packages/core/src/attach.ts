@@ -5,7 +5,6 @@ import { CodedError } from "./peer.js";
 import type { Notifier } from "./inbox.js";
 import type { Logger } from "./resolve.js";
 import type { ToolSet } from "./tools/toolset.js";
-import type { LinkStateEvent } from "./messenger.js";
 import type { StreamError, StreamState } from "@unagents/messenger-protocol";
 
 export const MCP_ALREADY_CONNECTED = "MCP_ALREADY_CONNECTED";
@@ -32,7 +31,8 @@ export interface AttachTarget {
   tools: ToolSet;
   log: Logger;
   setNotifier(n: Notifier): void;
-  onLinkState(fn: (e: LinkStateEvent) => void): void;
+  /** Called on every link state change with the receiver's own stream state (raw StreamError, like the stdio host). */
+  onStreamState(fn: (state: StreamState, error: StreamError | null) => void): void;
   close(): Promise<void>;
 }
 
@@ -57,7 +57,7 @@ export function attachTo(target: AttachTarget, server: McpServerLike, opts: Atta
     gate = g;
     // the default behaviour's notice goes out on the channel (design 5.16)
     target.setNotifier(g.notifier);
-    target.onLinkState((e) => g.onStreamState(e.state as StreamState, (e.error ?? undefined) as StreamError | undefined));
+    target.onStreamState((state, error) => g.onStreamState(state, error ?? undefined));
     const prevInit = server.oninitialized;
     server.oninitialized = () => {
       prevInit?.();
