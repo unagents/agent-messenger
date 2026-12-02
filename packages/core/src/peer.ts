@@ -21,21 +21,25 @@ export interface PeerState {
   pid?: number;
 }
 
-/** Largest `instanceId` (the fraction of `registrationPid` has 6 digits). */
-export const MAX_INSTANCE_ID = 999_999;
+/** Largest `instanceId` (`process.pid + 400 × 10,000,000` still fits a u32). */
+export const MAX_INSTANCE_ID = 400;
+
+/** The step of `registrationPid`: above every real pid (Linux at most 4,194,304, macOS 99,998). */
+export const INSTANCE_PID_STEP = 10_000_000;
 
 /**
- * The `pid` this process registers under with the option `instanceId` (design 形120 (1)): `process.pid` plus
- * `instanceId / 1e6` (e.g. pid 1234, instanceId 2 → `1234.000002`). A broker replaces an earlier registration of the
- * same `pid` and `hostname`; a fraction is never a real pid, so it cannot match another process's registration, and its
- * integer part is still this process's pid (list_peers shows `PID: 1234.000002`). The broker does not use the pid to
- * check liveness (that is `last_seen`).
+ * The `pid` this process registers under with the option `instanceId` (design 形120 (1)): the integer
+ * `process.pid + instanceId × 10,000,000` (e.g. pid 1234, instanceId 2 → `20001234`). A broker replaces an earlier
+ * registration of the same `pid` and `hostname`; this pid is above every real pid, so it cannot match another process's
+ * registration, and `pid % 10,000,000` is still this process's pid. It stays an integer that fits a u32, because readers
+ * of `/list-peers` (bantou's desktop) read the pid as `u32`. The broker does not use the pid to check liveness (that is
+ * `last_seen`).
  */
 export function registrationPid(instanceId: number, pid: number = process.pid): number {
   if (!Number.isInteger(instanceId) || instanceId < 1 || instanceId > MAX_INSTANCE_ID) {
     throw new RangeError(`instanceId must be an integer from 1 to ${MAX_INSTANCE_ID}: ${String(instanceId)}`);
   }
-  return Number((pid + instanceId / 1_000_000).toFixed(6)); // no float noise in the pid shown (1.003691, not 1.0036909999999999)
+  return pid + instanceId * INSTANCE_PID_STEP;
 }
 
 export function createPeerState(init: {

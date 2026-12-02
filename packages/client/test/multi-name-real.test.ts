@@ -118,8 +118,12 @@ for (const [label, bin] of bins) {
         NAMES.includes(p.name)
       );
       expect(mine.map((p) => p.name).sort()).toEqual(NAMES);
-      // the pid shown keeps this process's pid as its integer part, and each name has its own
-      for (const p of mine) expect(Math.trunc(p.pid)).toBe(process.pid);
+      // the pid is an integer (readers take it as u32), pid % 10,000,000 is this process's pid, and each name has its own
+      for (const p of mine) {
+        expect(Number.isInteger(p.pid)).toBe(true);
+        expect(p.pid).toBeLessThanOrEqual(4_294_967_295);
+        expect(p.pid % 10_000_000).toBe(process.pid);
+      }
       expect(new Set(mine.map((p) => p.pid)).size).toBe(NAMES.length);
       expect(mine.every((p) => p.hostname === mine[0]!.hostname)).toBe(true);
       // by name, from each to the next

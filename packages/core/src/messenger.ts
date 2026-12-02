@@ -65,7 +65,8 @@ export interface MessengerClientOptions {
   summary?: string;
   /**
    * Several names in one process (design 形120 (1)): give each messenger of the process its own integer from 1 to
-   * 999999. Its registration is sent with `pid` = `process.pid + instanceId / 1e6`, so the broker
+   * 400. Its registration is sent with the integer `pid` = `process.pid + instanceId × 10,000,000` (the real pid is
+   * `pid % 10,000,000`), so the broker
    * (which replaces an earlier registration of the same pid and hostname) keeps all of them. Default: none, the
    * registration is sent with `process.pid` and a second messenger of the process replaces the first one's registration.
    */
