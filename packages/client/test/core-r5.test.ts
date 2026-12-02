@@ -164,6 +164,8 @@ describe("形108 (1): a re-resolve queued behind setName keeps the start's signa
       expect(routes(b)).toContain("/unregister:id1"); // undoStart
       pending = false; // setName ends: the queued re-resolve gets its turn
       await s;
+      // the re-resolve was asked for and waited its turn: it left without registering, so the call finds no id
+      await expect(u).rejects.toThrow("Not registered");
       await tick(200);
       expect(n).toBe(1);
       expect(routes(b).filter((r) => r.startsWith("/register"))).toEqual(["/register:"]);
