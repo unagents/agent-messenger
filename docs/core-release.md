@@ -47,7 +47,7 @@ port は `CORE_CHECK_PORT`（既定 29911。常設の 79xx を避ける）。起
 - `packages/client/test/version.test.ts` は core の `VERSION` と client の `VERSION` の一致を確かめる。client も同じ版に
   揃える（形104 (2)。publish はしない）。`packages/client/src/version.ts` の `VERSION` も揃える。
 - `packages/nuxt/package.json` の dependencies `@unagents/messenger-client`（workspace の client を指す為。nuxt の版は上げない）。
-- `package-lock.json`（上の 2 つの package.json を変えた後に `npm install` で作り直す）。
+- `package-lock.json`（上の 3 つの package.json を変えた後に `npm install` で作り直す）。
 - `docs/release-0.14.0.md`（新規）。
 
 ## 公開（利用者の承認の後）

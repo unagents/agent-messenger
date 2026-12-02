@@ -36,7 +36,7 @@
 
 後で埋める欄（並行の作業の merge の後）:
 
-- `AgentMessenger` の method（道具と同じ名前）: （feature/core-stage2 の merge の後に書く）
+- `AgentMessenger` の method（道具と同じ名前）: （feature/core-stage2 の S2-6（8a3fda8）の merge の後に書く）
 - 出来事（`on` の message・push・ping・peer_down、`next()`）: （同上）
 - `attach`・ToolSet・channel の部品: （feature/core-attach の merge の後に書く）
 
@@ -49,7 +49,7 @@
 ## 直した事
 
 - bun の発見（UDP。形101）: bun では、閉じた宛先への send の error（ECONNREFUSED）が次の別の宛先への send で返り、その packet が落ちる。発見の送信（client の発見、broker の announce・probe・responder の返信）は、ECONNREFUSED が続く間は同じ宛先へ送り直す（上限は 1 回の呼び出しの中の宛先の数）。node の動きは変えない。0.13.1 からの不具合。test は `packages/core/test/discovery-refused.test.ts`・`packages/broker/test/discovery-refused.test.ts`、実機の確かめは `scripts/bun-udp-discovery.ts`。
-- 解決の世代（形100・形105）: 古くなった・止めた再解決は、その場で抜けて古い結果で登録しない。
+- 解決の世代（形100）: 古くなった・止めた再解決は、その場で抜けて古い結果で登録しない。形105（起動の失敗で再解決を止める）は feature/core-stage2 の残り（S2-6 まで）の merge の後に入る。
 
 ## 確かめ方
 
@@ -59,11 +59,11 @@ npm run build -w packages/protocol && npm run build -w packages/core
 node scripts/core-release-check.mjs
 ```
 
-tarball の中身（依存が無い事、`node:*` と自分の file だけを import する事）、node（ESM）と tsc strict での利用、bun の import と `bun build --compile`、公開済みの broker 0.13.1 での connect・登録・送受信、0.12.4 での `BROKER_TOO_OLD` を確かめる。全部 PASS で `CORE RELEASE CHECK OK`。Ctrl-C（SIGINT）・SIGTERM で止めても、起こした broker と app を止め、一時物を消す。
+tarball の中身（依存が無い事、`node:*` と自分の file だけを import する事）、node（ESM）と tsc strict での利用、bun の import と `bun build --compile`、公開済みの broker 0.13.1 での connect・登録・送受信、0.12.4 での `BROKER_TOO_OLD` を確かめる。全部 PASS で `CORE RELEASE CHECK OK`。Ctrl-C（SIGINT）・SIGTERM で止めても、起こした broker と app を止め、一時物を消す（npm install・tsc などの同期の手順の最中は、その手順が終わってから）。
 
 ## 公開の手順（利用者の承認の後）
 
-1. 上の確かめ方を流し、全部 PASS。client・broker・core の vitest・typecheck・golden・e2e も通っている事。
+1. 上の確かめ方を流し、全部 PASS。client・broker・core の vitest（client の golden を含む）・typecheck・`node scripts/e2e-mcp.mjs --no-native` も通っている事。
 2. 利用者の承認を取る。
 3. `cd packages/core && npm publish --access public`（core だけ。他の package は publish しない）。
 4. `npm view @unagents/messenger-core@0.14.0` と、空の project への `npm install @unagents/messenger-core@0.14.0` で確かめる。

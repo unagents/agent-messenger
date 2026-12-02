@@ -32,6 +32,7 @@ const CORE_DIR = join(ROOT, "packages", "core");
 
 /** Children spawned here (apps, brokers); killed on SIGINT / SIGTERM. */
 const children = new Set();
+let interrupted = false;
 const track = (p) => {
   children.add(p);
   p.on("exit", () => children.delete(p));
@@ -39,8 +40,13 @@ const track = (p) => {
 };
 for (const sig of ["SIGINT", "SIGTERM"]) {
   process.once(sig, () => {
+    interrupted = true;
     for (const p of children) p.kill("SIGKILL");
-    if (!process.env.CORE_CHECK_KEEP) rmSync(WORK, { recursive: true, force: true });
+    try {
+      if (!process.env.CORE_CHECK_KEEP) rmSync(WORK, { recursive: true, force: true });
+    } catch (e) {
+      console.log(`cleanup: ${e?.message ?? e}`);
+    }
     console.log(`\nCORE RELEASE CHECK INTERRUPTED (${sig}): ${passed} passed, ${failed} failed`);
     process.exit(sig === "SIGINT" ? 130 : 143);
   });
@@ -339,6 +345,7 @@ async function main() {
 main()
   .catch((e) => check("driver", false, e instanceof Error ? (e.stack ?? e.message) : String(e)))
   .finally(() => {
+    if (interrupted) return;
     if (!process.env.CORE_CHECK_KEEP) rmSync(WORK, { recursive: true, force: true });
     console.log(`\n${failed === 0 ? "CORE RELEASE CHECK OK" : "CORE RELEASE CHECK FAILED"}: ${passed} passed, ${failed} failed`);
     process.exitCode = failed === 0 ? 0 : 1;
