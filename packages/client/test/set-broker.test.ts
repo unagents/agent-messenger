@@ -400,6 +400,7 @@ describe("named broker (形123)", () => {
     expect(await client.getBroker()).toMatchObject({ url: b.url, pinned: true });
     expect(a.calls).not.toContain("/register");
     expect(logs.some((l) => l.includes("pin dropped"))).toBe(false);
+    expect(logs.some((l) => /re-?resolv/i.test(l))).toBe(true); // the grace period ended and the pinned URL was retried
     b.peers.clear(); // came back empty: the client registers again on the same broker
     b.up = true;
     const end = Date.now() + 8000;
