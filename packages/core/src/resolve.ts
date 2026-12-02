@@ -2,7 +2,7 @@ import { createSocket } from "node:dgram";
 import { readFileSync } from "node:fs";
 import { networkInterfaces } from "node:os";
 import type { DiscoveryReply } from "@unagents/messenger-protocol";
-import { DEFAULT_HTTP_PORT, DISCOVERY_BROADCAST_ADDR, DISCOVERY_KEY, DISCOVERY_PROBE_VALUE, DISCOVERY_REPLY_VALUE } from "./constants.js";
+import { DEFAULT_HTTP_PORT, DISCOVERY_BROADCAST_ADDR, FEATURE_EVENTS, DISCOVERY_KEY, DISCOVERY_PROBE_VALUE, DISCOVERY_REPLY_VALUE } from "./constants.js";
 import type { BrokerClient } from "./broker.js";
 import type { ClientConfig } from "./config.js";
 import { isLocalHost } from "./config.js";
@@ -45,7 +45,8 @@ const warnedLegacyConfig = new Set<string>();
  *   0. pin      `set_broker(url)` for this session (`pin`)
  *   1. env      AGENT_MESSENGER_HOST (+PORT)
  *   2. saved    `client.json` broker, then (legacy) `config.json` `brokers` / `options.brokers`; first reachable
- *   3. discover UDP probe: a real broker beats a fallback, a mesh broker beats a non-mesh one
+ *   3. discover UDP probe: a real broker beats a fallback, a mesh broker beats a non-mesh one; an old broker
+ *               (no `events` in `/health` features) is skipped unless every one found is old
  *   4. local    127.0.0.1:PORT (caller may auto-launch)
  */
 export async function resolveBroker(
@@ -106,7 +107,7 @@ export async function resolveBroker(
     const found = await discoverBrokers(cfg);
     if (found.length) {
       // a real broker beats a fallback, a mesh broker beats a plain one; discoverBrokers sorts them first
-      const b = found[0];
+      const b = await pickDiscovered(found, broker, log);
       return done({ url: b.url, host: b.host, source: `discovery (${b.id})`, kind: "discovery", isLocal: isLocalHost(b.host) });
     }
     log("discovery: no broker answered");
@@ -115,6 +116,26 @@ export async function resolveBroker(
   // 4. local
   const url = `http://127.0.0.1:${cfg.port}`;
   return done({ url, host: "127.0.0.1", source: "local fallback", kind: "fallback", isLocal: true });
+}
+
+/**
+ * Discovery only (design 形120 (3)): skip an old broker (`/health` answered without `events` in `features`) and take
+ * the next one. If every broker found is old, the first one is used as before, so the start fails with BROKER_TOO_OLD.
+ * A broker whose `/health` does not answer is not known to be old and is taken as before.
+ */
+async function pickDiscovered(found: DiscoveredBroker[], broker: BrokerClient, log: Logger): Promise<DiscoveredBroker> {
+  const old: DiscoveredBroker[] = [];
+  for (const b of found) {
+    const h = await broker.health(b.url, 1500);
+    if (h && !(Array.isArray(h.features) && h.features.includes(FEATURE_EVENTS))) {
+      old.push(b);
+      continue;
+    }
+    for (const o of old) log(`discovery: skipped old broker ${o.url} (${o.id}; no events in /health features)`);
+    return b;
+  }
+  log(`discovery: every broker found is old (no events in /health features): ${old.map((o) => o.url).join(", ")}`);
+  return found[0];
 }
 
 function hostOf(url: string): string {
