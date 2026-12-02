@@ -2,7 +2,10 @@
 /**
  * End-to-end check of the release layout without any external registry:
  *
- *   node scripts/e2e-mcp.mjs [--broker direct|cli] [--no-native] [--no-node]
+ *   node scripts/e2e-mcp.mjs [--broker direct|cli] [--no-native] [--no-node] [--basic]
+ *
+ *   --basic: only broker, discover and two node clients that send and receive one message (for a client
+ *            package older than the scenes below, e.g. 0.12: no confirm_channel); the other scenes are skipped.
  *
  * 1. `npm pack`s packages/{protocol,broker,client,client-<platform>-<arch>} into a temp dir and
  *    serves them from an in-process npm registry on 127.0.0.1 (packument + tarball);
@@ -79,6 +82,7 @@ const opt = (name, dflt) => {
 const brokerMode = opt("--broker", "direct");
 const doNative = !args.includes("--no-native");
 const doNode = !args.includes("--no-node");
+const doBasic = args.includes("--basic");
 
 const PORT = Number(process.env.E2E_PORT ?? 17901);
 const DISCOVERY_PORT = Number(process.env.E2E_DISCOVERY_PORT ?? 17902);
@@ -624,6 +628,15 @@ async function startFallbackBroker(id, port, dport, token, targets, main = TREE_
  * fallback scenario (design core-module 5.17 / 6.5, 8.3 "fallback of 0.13 or older"): two local fallbacks F1 (this tree)
  * and F2 (E2E_FALLBACK_BROKER_MAIN_B) on loopback with explicit discovery targets, then a resident mesh broker R (this tree).
  */
+/** SIGTERM a broker started here; SIGKILL after 10 s when it ignores it (an old broker), so the finally does not hang */
+async function stopBroker(br) {
+  br.proc.kill("SIGTERM");
+  const t = setTimeout(() => br.proc.kill("SIGKILL"), 10000);
+  const code = await br.exited;
+  clearTimeout(t);
+  return code;
+}
+
 async function fallbackFlow() {
   const [p1, p2, pr] = [PORT + 40, PORT + 42, PORT + 44];
   const [d1, d2, dr] = [DISCOVERY_PORT + 40, DISCOVERY_PORT + 42, DISCOVERY_PORT + 44];
@@ -661,8 +674,7 @@ async function fallbackFlow() {
   } finally {
     for (const br of [F1, F2, R]) {
       if (!br || br.proc.exitCode !== null) continue;
-      br.proc.kill("SIGTERM");
-      await br.exited;
+      await stopBroker(br);
     }
   }
 }
@@ -786,8 +798,7 @@ async function meshFlow(registryUrl, pkgs) {
     }
     for (const br of [A, B, C]) {
       if (!br || br.proc.exitCode !== null) continue;
-      br.proc.kill("SIGTERM");
-      const code = await br.exited;
+      const code = await stopBroker(br);
       check(`mesh: broker ${br.id} SIGTERM → exit 0`, code === 0, `exit=${code}`);
     }
     void probe;
@@ -795,6 +806,32 @@ async function meshFlow(registryUrl, pkgs) {
 }
 
 // ---------------------------------------------------------------- main
+/** --basic: two node clients connect to the broker, take names and exchange one message (no confirm_channel) */
+async function basicFlow(registryUrl, pkgs) {
+  const x = new Mcp("mcp node (basic 1)", cliEnv(registryUrl, pkgs, { AGENT_MESSENGER_CLIENT: "node" }));
+  const y = new Mcp("mcp node (basic 2)", cliEnv(registryUrl, pkgs, { AGENT_MESSENGER_CLIENT: "node" }));
+  try {
+    await x.initialize();
+    await y.initialize();
+    const nx = await x.tool("set_name", { name: "e2e-basic-1" });
+    const ny = await y.tool("set_name", { name: "e2e-basic-2" });
+    check("basic: set_name on both clients", !nx.isError && !ny.isError, `${nx.text} | ${ny.text}`);
+    const m1 = `basic 1→2 ${Date.now()}`;
+    const s1 = await x.tool("send_message", { to: "e2e-basic-2", message: m1 });
+    const r1 = await receiveText(y, m1);
+    check("basic: 1 → 2 send_message arrives", !s1.isError && r1.includes(m1), s1.isError ? s1.text : r1.split("\n")[0]);
+    const m2 = `basic 2→1 ${Date.now()}`;
+    const s2 = await y.tool("send_message", { to: "e2e-basic-1", message: m2 });
+    const r2 = await receiveText(x, m2);
+    check("basic: 2 → 1 send_message arrives", !s2.isError && r2.includes(m2), s2.isError ? s2.text : r2.split("\n")[0]);
+  } finally {
+    for (const m of [x, y]) {
+      const code = await m.close();
+      check(`${m.label}: stdin close → exit 0`, code === 0, `exit=${code}`);
+    }
+  }
+}
+
 async function main() {
   log(`root=${ROOT} cli=${CLI} target=${TARGET} tmp=${TMP} broker=${brokerMode} url=${BROKER_URL}`);
   const nativeDir = join(ROOT, "packages", `client-${TARGET}`);
@@ -840,6 +877,18 @@ async function main() {
   } else {
     const d = await runCli(["discover"], cliEnv(registry.url, pkgs));
     check("cli discover: resolves via env", d.status === 0 && d.stdout.includes(`resolved: ${BROKER_URL} (via env)`), d.stdout.trim().split("\n").join(" | ") || d.stderr);
+  }
+
+  if (doBasic) {
+    await basicFlow(registry.url, pkgs);
+    log("other scenes skipped (--basic)");
+    if (broker) {
+      broker.proc.kill("SIGTERM");
+      const code = await broker.exited;
+      check("broker: SIGTERM → exit 0", code === 0, `exit=${code}`);
+    }
+    await registry.close();
+    return;
   }
 
   // 2. mcp native (auto: platform package preferred) + mcp node

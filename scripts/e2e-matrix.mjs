@@ -89,6 +89,7 @@ const ROWS = [
  *   spec:    failure the design asks for (counted as "spec", not failed)
  *   pending: expectation of a core stage not on this branch yet (counted as "pending", not failed)
  * `pendingRow`: the whole row is expected to fail at a stage not implemented yet (every FAIL is pending).
+ * `specRow` [re, why]: the whole row fails as the design says (every FAIL is spec) when some FAIL matches re.
  * Stage names follow design 8.5.
  */
 function oldRows(v) {
@@ -105,12 +106,10 @@ function oldRows(v) {
       env: () => ({ E2E_BROKER_MAIN: o.broker, E2E_BROKER_PKG_DIR: o.brokerDir, E2E_PROTOCOL_PKG_DIR: o.protocolDir }),
       flags: ["--no-native"],
       // 8.3: 0.14 × 0.13 = outside the protocol works, protocol tools BROKER_UNSUPPORTED (core stage 2+), no name refusal.
-      //      0.14 × 0.12 = does not start (BROKER_TOO_OLD, core stage 2+).
-      // 0.12: master-cap decision (round 3) = count "works as today" until core stage 2 is merged, so regressions show.
-      // SWITCH HERE when core stage 2 (design 8.5 step 4) lands: expect the row to fail as the spec says, e.g.
-      //   { spec: [[/BROKER_TOO_OLD/, "8.3: 0.14 client refuses a 0.12 broker"]] } (and treat a non-starting driver as spec).
+      //      0.14 × 0.12 = does not start (BROKER_TOO_OLD). This tree already answers BROKER_TOO_OLD (no /events on 0.12),
+      //      so (master-cap decision, round 4) every FAIL of the row is spec, as long as BROKER_TOO_OLD shows up at all.
       expect: is012(v)
-        ? {}
+        ? { specRow: [/BROKER_TOO_OLD/, "8.3: 0.14 client refuses a 0.12 broker (BROKER_TOO_OLD)"] }
         : { pending: [[/BROKER_UNSUPPORTED/, "core stage 3 (design 8.5 step 6): protocol tools answer BROKER_UNSUPPORTED"]] },
     },
     {
@@ -118,7 +117,8 @@ function oldRows(v) {
       what: `client package ${v} (node) ↔ new broker, driven by the new cli`,
       needs: need,
       env: () => ({ E2E_CLIENT_PKG_DIR: o.clientDir }),
-      flags: ["--no-native"],
+      // 0.12 clients predate confirm_channel, which the full scenes need: connect, send and receive only (decision, round 4)
+      flags: is012(v) ? ["--no-native", "--basic"] : ["--no-native"],
       expect: {}, // 8.3: works as today
     },
     // No old-protocol row: the served protocol package is only the broker's dependency (pinned to the broker's own
@@ -239,8 +239,11 @@ function runRow(row, i) {
       const spec = [];
       const pending = [];
       const real = [];
+      // specRow [re, why]: the whole row fails as the design says, provided some FAIL matches re (else all are real)
+      const specRow = ex.specRow && fails.some((f) => ex.specRow[0].test(f)) ? ex.specRow[1] : null;
       for (const f of fails) {
-        if (ex.pendingRow) pending.push(`${f} [${ex.pendingRow}]`);
+        if (specRow) spec.push(`${f} [${specRow}]`);
+        else if (ex.pendingRow) pending.push(`${f} [${ex.pendingRow}]`);
         else {
           const s = (ex.spec ?? []).find(([re]) => re.test(f));
           const pd = (ex.pending ?? []).find(([re]) => re.test(f));
@@ -250,7 +253,8 @@ function runRow(row, i) {
         }
       }
       const aborted = !m;
-      if (aborted && (ex.pendingRow ? !fails.length : true)) (ex.pendingRow ? pending : real).push(`FAIL driver aborted (exit ${code})${ex.pendingRow ? ` [${ex.pendingRow}]` : ""}`);
+      if (aborted && specRow) spec.push(`FAIL driver aborted (exit ${code}) [${specRow}]`);
+      else if (aborted && (ex.pendingRow ? !fails.length : true)) (ex.pendingRow ? pending : real).push(`FAIL driver aborted (exit ${code})${ex.pendingRow ? ` [${ex.pendingRow}]` : ""}`);
       done({ id: row.id, code, passed: m ? Number(m[1]) : 0, failed: real.length, spec, pending, skipped, fails: real, aborted, stderrTail: aborted ? err.trim().split("\n").slice(-15).join("\n") : "", note: row.note });
     });
   });
@@ -280,6 +284,13 @@ async function main() {
     return;
   }
   const rows = pick ? ROWS.filter((r) => pick.includes(r.id)) : ROWS;
+  // row i uses PORT_BASE + 100*i .. +45; keep below scripts/e2e-bun-compile.mjs (29901) and inside the port range
+  const lastPort = PORT_BASE + 100 * (ROWS.length - 1) + 99;
+  if (!Number.isInteger(PORT_BASE) || PORT_BASE < 1024 || (PORT_BASE <= 29901 && lastPort >= 29901) || lastPort > 65535) {
+    console.error(`ports ${PORT_BASE}..${lastPort} (${ROWS.length} rows) overlap 29901 (e2e-bun-compile) or leave 1024..65535; set E2E_MATRIX_PORT_BASE or fewer E2E_OLD_VERSION`);
+    process.exitCode = 2;
+    return;
+  }
   const results = [];
   for (const [i, row] of ROWS.entries()) {
     if (!rows.includes(row)) continue;
