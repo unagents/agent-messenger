@@ -26,23 +26,25 @@ npm ci && npm run build                     # 新しい側（この tree）
 node scripts/build-native.mjs               # native の組を流す時だけ（PERRY_HOME が要る）
 node scripts/e2e-matrix.mjs --list          # 組の一覧
 node scripts/e2e-matrix.mjs [--rows base,bun,...]
+node scripts/e2e-bun-compile.mjs            # core を bun build --compile で取り込んだ binary を broker に当てる
 rm -rf .e2e-matrix                          # 後片付け（旧版・bun・一時 dir・npm cache）
 ```
 
 | 組 | 中身 |
 |---|---|
 | `base` | 新 cli・新 client（node と、build 済みなら native）・新 broker（基準） |
-| `new-client-old-broker` | 新 client（node）↔ 公開済みの broker 0.13.1（直の broker と mesh の broker 全て） |
-| `old-client-new-broker` | 公開済みの client package 0.13.1（node）↔ 新 broker。新 cli で起こす |
-| `old-cli-new-client` | 公開済みの cli 0.13.1 が新 client package を起こす ↔ 新 broker |
-| `mesh-old-new` | mesh の broker A が新、B・C が 0.13.1。他は新 |
+| `new-client-old-broker@<v>` | 新 client（node）↔ 公開済みの broker `<v>`（直の broker、mesh の broker 全て、`agent-messenger broker` が入れる broker） |
+| `old-client-new-broker@<v>` | 公開済みの client package 0.13.1（node）↔ 新 broker。新 cli で起こす |
+| `old-cli-new-client@<v>`（0.12 は無し） | 公開済みの cli 0.13.1 が新 client package を起こす ↔ 新 broker |
+| `fallback-old-new@<v>` | fallback の場面で、fallback F2 だけ `<v>`（F1 と常設の mesh broker は新）。`<v>` の fallback が mesh に入らない FAIL は 8.3 どおり（spec）と数える |
+| `mesh-old-new@<v>` | mesh の broker A が新、B・C が 0.13.1。他は新 |
 | `bun` | cli・client（node の形）・broker を bun で起こす |
 | `native-<platform>-<arch>` | Perry の build（`packages/client-<target>/bin`）だけで流す。darwin-arm64 は darwin の host でこの script を流す |
 
-- 置き場は全て `<repo>/.e2e-matrix/`（`old/` に `npm install @unagents/*@0.13.1`、`bun/` に bun（PATH に無い時だけ）、`tmp/` を各回の `TMPDIR`、`npmcache/`）。host の共有の一時領域は使わない。旧版は `E2E_OLD_VERSION`、bun は `E2E_BUN` で替えられる。
-- port は組 i ごとに `27901 + 100*i`（発見は +1、mesh は +20〜+25）。常設の broker（79xx）とぶつけない。`E2E_MATRIX_PORT_BASE` で替えられる。
+- 置き場は全て `<repo>/.e2e-matrix/`（`old-<v>/` に `npm install @unagents/*@<v>`（`<v>` は `E2E_OLD_VERSION` の各版。既定 `0.13.1,0.12`）、`bun-compile/`、`bun/` に bun（PATH に無い時だけ）、`tmp/` を各回の `TMPDIR`、`npmcache/`）。host の共有の一時領域は使わない。旧版は `E2E_OLD_VERSION`、bun は `E2E_BUN` で替えられる。
+- port は組 i ごとに `27901 + 100*i`（発見は +1、mesh は +20〜+25、fallback は +40〜+45）。常設の broker（79xx）とぶつけない。`E2E_MATRIX_PORT_BASE` で替えられる。
 - 足りない物（旧版が入らない・bun が無い・native が build されていない）の組は失敗でなく「ROW SKIPPED」と出す。
-- `e2e-mcp.mjs` 側の口（matrix が設定する env）: `E2E_RUNTIME_BIN`・`E2E_BROKER_MAIN`・`E2E_MESH_BROKER_MAIN_B`・`E2E_CLIENT_PKG_DIR`・`E2E_PROTOCOL_PKG_DIR`。
+- `e2e-mcp.mjs` 側の口（matrix が設定する env）: `E2E_RUNTIME_BIN`・`E2E_BROKER_MAIN`・`E2E_MESH_BROKER_MAIN_B`・`E2E_FALLBACK_BROKER_MAIN_B`・`E2E_CLIENT_PKG_DIR`・`E2E_PROTOCOL_PKG_DIR`・`E2E_BROKER_PKG_DIR`。
 
 peer watch の確認（確認の往復の後、watch した相手の通常の終了で `peer_down`（reason `unregistered`）、SIGKILL・接続の切断では即時の `peer_down` が出ず、heartbeat の途絶で `peer_down`（reason `timeout`）。長い待ちは `--skip-timeout` で飛ばせる）:
 
