@@ -280,7 +280,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
   function setLink(state: LinkState, error: CodedError | null = null) {
     if (link.state === state && link.error?.code === error?.code && link.error?.message === error?.message) return;
     link = { state, error };
-    log(`state: ${state}${error ? ` (${error.code}: ${error.message})` : ""}`);
+    log(`state: ${state}${error ? ` (${error.message.startsWith(`${error.code}: `) ? error.message : `${error.code}: ${error.message}`})` : ""}`);
     if (options.onState) {
       try {
         options.onState({ state, error });
