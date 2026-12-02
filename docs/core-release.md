@@ -1,7 +1,7 @@
 # @unagents/messenger-core の公開の手順と確かめ方
 
-0.14.0 は `@unagents/messenger-core` だけを npm に出す（設計 core-module 20-open-and-settled の形102）。
-本体（client）・broker・protocol・nuxt・cli は出さない。公開（`npm publish`）は利用者の承認の後。
+0.14.0 は `@unagents/messenger-core` と `@unagents/messenger-nuxt` 0.14.0 を一緒に npm に出す（設計 core-module 20-open-and-settled の形102・形121・形122 (6)。
+nuxt は core 0.14.0 に普通の依存として頼る）。本体（client）・broker・protocol・cli は出さない。公開（`npm publish`）は利用者の承認の後。
 
 ## 公開の形
 
@@ -46,7 +46,7 @@ port は `CORE_CHECK_PORT`（既定 29911。常設の 79xx を避ける）。起
 - `packages/client/package.json` の devDependencies `@unagents/messenger-core`（workspace の core を指す為、core の版と揃える）。
 - `packages/client/test/version.test.ts` は core の `VERSION` と client の `VERSION` の一致を確かめる。client も同じ版に
   揃える（形104 (2)。publish はしない）。`packages/client/src/version.ts` の `VERSION` も揃える。
-- `packages/nuxt/package.json` の dependencies `@unagents/messenger-client`（workspace の client を指す為。nuxt の版は上げない）。
+- `packages/nuxt/package.json` の `version` 0.14.0 と dependencies `@unagents/messenger-core` 0.14.0（core と一緒に出す。形122 (6)）。
 - `package-lock.json`（上の 3 つの package.json を変えた後に `npm install` で作り直す）。
 - `docs/release-0.14.0.md`（新規）。
 

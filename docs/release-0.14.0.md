@@ -1,10 +1,10 @@
-# リリース 0.14.0（@unagents/messenger-core だけを出す）
+# リリース 0.14.0（@unagents/messenger-core と @unagents/messenger-nuxt を出す）
 
-0.14.0 は `@unagents/messenger-core` だけを npm に出す。broker は 0.13 以降が要る。0.12 の broker では `connect` が `BROKER_TOO_OLD` で失敗する（[互換](#互換)）。設計の正本は core-module の 20-open-and-settled の形102（範囲）・形104（公開の形）。確かめ方と公開の細部は [core-release.md](core-release.md)。公開（`npm publish`）は利用者の承認の後。
+0.14.0 は `@unagents/messenger-core` 0.14.0 と、その上に作り直した `@unagents/messenger-nuxt` 0.14.0 を一緒に npm に出す（nuxt は core 0.14.0 に普通の依存として頼る。形121・形122 (6)）。broker は 0.13 以降が要る。0.12 の broker では `connect` が `BROKER_TOO_OLD` で失敗する（[互換](#互換)）。設計の正本は core-module の 20-open-and-settled の形102（範囲）・形104（公開の形）。確かめ方と公開の細部は [core-release.md](core-release.md)。公開（`npm publish`）は利用者の承認の後。
 
 ## 範囲（形102）
 
-出す物: `@unagents/messenger-core` 0.14.0。中身は
+出す物: `@unagents/messenger-core` 0.14.0 と `@unagents/messenger-nuxt` 0.14.0（core 0.14.0 を `dependencies` に持つ。形122 (6)）。core の中身は
 
 1. core の名前の処理の直し
 2. core の口（`AgentMessenger`・`connect`・`on`・道具と同じ名前の method）
@@ -13,16 +13,16 @@
 
 出さない物:
 
-- 本体（`@unagents/messenger-client`）・broker・protocol・nuxt・cli（`@unagents/messenger`）・native（`client-*`）の公開。これらの版は 0.13.1 のまま。client だけは core と版を揃える為に 0.14.0 にする（形104 (2)。出さない）
-- 本体・nuxt・cli の core の上での作り直し（stdio の本体の分を含む）
+- 本体（`@unagents/messenger-client`）・broker・protocol・cli（`@unagents/messenger`）・native（`client-*`）の公開。これらの版は 0.13.1 のまま。client だけは core と版を揃える為に 0.14.0 にする（形104 (2)。出さない）
+- 本体・cli の core の上での作り直し（stdio の本体の分を含む）。nuxt は core の上に作り直して出す（形121・形122）
 - 道具の定義の上書き（`defineMessengerTool`）、1 回だけの口、core 3 段目（規約）と `.protocol` の索引
 - broker の名前の直し（`feature/name-fixes`。broker を出す版まで branch に置く）
 
 ## 版
 
 - `packages/core`・`packages/client` の `version` を 0.14.0、`packages/core/src/version.ts`・`packages/client/src/version.ts` の `VERSION` を 0.14.0。client の devDependencies の `@unagents/messenger-core` も 0.14.0（`packages/client/test/version.test.ts` が core と client の版の一致を確かめる）。
-- nuxt の dependencies の `@unagents/messenger-client` も 0.14.0 に揃えた（nuxt の版は 0.13.1 のまま。揃えないと nuxt が workspace の client でなく npm の 0.13.1 を入れる為）。
-- 他の package（broker・protocol・nuxt・cli・native）の版は上げない。
+- `packages/nuxt` の `version` を 0.14.0。dependencies は `@unagents/messenger-core` 0.14.0（普通の依存。client には頼らない。形121・形122 (6)）。
+- 他の package（broker・protocol・cli・native）の版は上げない。
 
 ## 公開の口（今の時点。2026-12-02、feature/core-release）
 
@@ -45,6 +45,17 @@
 | `tools`（ToolSet） | `list()`・`call(name, args, { signal })`・`onChange(fn)`。0.14.0 は既定の道具（TOOL_DEFS）だけ。`call` は method と同じ判定（connect の前は `NOT_CONNECTED`、close の後は `CLOSED`）を通り、取り消しの signal は道具の処理（`ctx.signal`）まで渡る。取り消した呼び出しは `CALL_CANCELLED` |
 | `./channel` | `createChannelGate`・`CHANNEL_METHOD`・`confirmEvent`・`unreadEvent`・`messageEvent`・`pingEvent`・`peerDownEvent`・`CONFIRM_CONTENT`・`CONFIRM_TOOL_DESCRIPTOR`・`UNCONFIRMED_TEXT`・`TOKEN_MISMATCH_TEXT`・`UNCONFIRMED_EXIT_REASON`・`HELD_LIMIT`・`CHANNEL_UNCONFIRMED`、型 `ChannelEvent`・`ChannelGate`・`ChannelGateOptions`。足した口（形120 (2)）: `ChannelGateOptions.confirmOffered`（既定 `true`。`false` だと、道具の呼び出しの流れ（`via`）で確認の出来事が出るまでの呼び出しを数えない。`start()` は数え始めない）、gate の `call(name, args, next, via?)` の 4 つ目（確認の送り直しをその呼び出しの流れで送る関数） |
 | error の code | `ABORTED`・`ALREADY_ATTACHED`・`BROKER_START_FAILED`・`BROKER_TOO_OLD`・`BROKER_UNREACHABLE`・`CALL_CANCELLED`・`CHANNEL_UNCONFIRMED`（attach の `channel: true` で、channel の確認の前に `confirm_channel` 以外の道具を呼んだ時。道具の結果だけ）・`CLOSED`・`MCP_ALREADY_CONNECTED`・`NOT_CONNECTED`・`PROTOCOL_LOAD_FAILED`（`CodedError` の `code`。道具の結果では本文の頭に `CODE: `）。他に `LIST_CHANGED_METHOD` |
+
+`@unagents/messenger-nuxt` 0.14.0（Nuxt module。1 つの Nuxt の server = 1 つの peer。設計 6.2・UC3・UC4・形121・形122）:
+
+| 口 | 中身 |
+|---|---|
+| `nuxt.config` の `messenger` | `name`・`summary`・`brokers`・`protocols`（`[{ protocol, version?, name?, ref? }]`。`repo` は `protocol` の別名）・`autoStartBroker`。connect の前の `set_name`・`set_summary`・`set_protocol` に当たり、module が 1 回だけ `connect()` する。prerender（`nitro-prerender`）では connect しない |
+| `useMessenger()` | この Nitro の process の core の `AgentMessenger`（`on`・`off`・`state`・道具と同じ名前の method など）。broker と話す method は module の connect を待つ。`close()` は Nitro の close と同じ後始末（relay を外し、store を空にする）を通す |
+| `useMessenger().ready()` | module の `connect()` の結果。繋がれば resolve、失敗すれば code つきの error で reject |
+| hook `messenger:message` | `message`・`push`・`ping`・`peer_down` を受ける（listener が無い時は既定の動作に回す） |
+| 写しの口（0.14.x だけ。0.15.0 で外す） | `send`・`ping`・`listPeers`・`setName`・`setSummary`・`checkMessages`・`setProtocol`・`unsetProtocol`・`getProtocol`・`getBroker`・`setBroker`（0.13 の引数と返り値） |
+| MCP（`@nuxtjs/mcp-toolkit` が在る時） | `/mcp` に core の ToolSet の道具を写す。messenger が無い時は `NOT_CONNECTED` |
 
 ## 互換
 
