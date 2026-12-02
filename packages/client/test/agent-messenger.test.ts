@@ -134,16 +134,58 @@ describe("AgentMessenger: unit 1 rest (design 5.2, forms 47/90/91)", () => {
   });
 });
 
-describe("unset_protocol before connect (形102: no .protocol index)", () => {
-  it("drops the notes whose repo is the name or ends with /name", async () => {
+describe("決25 (1): set_protocol / options.protocols take name and ref", () => {
+  it("notes name and ref before connect; the same repo with another name is another note", async () => {
+    const b = fakeBroker(() => ({ ok: true }));
+    const m = make(b, { protocols: [{ repo: "org/defs", name: "alpha", ref: "main" }] });
+    expect(await m.set_protocol({ repo: "org/defs", name: "beta", ref: "v2", version: "2.0.0" })).toEqual({ repo: "org/defs", version: "2.0.0", name: "beta", ref: "v2" });
+    expect(await m.set_protocol({ repo: "org/defs", name: "alpha", ref: "dev" })).toEqual({ repo: "org/defs", name: "alpha", ref: "dev" });
+    expect(m.protocols()).toEqual([]);
+    expect(await m.unset_protocol("alpha")).toEqual({ removed: 1 });
+    expect(await m.unset_protocol("beta")).toEqual({ removed: 1 });
+    expect(b.calls).toHaveLength(0);
+  });
+});
+
+describe("形96 (1): unset_protocol before connect matches a note naming an index entry by that name", () => {
+  it("drops only the note whose index name matches; a named note is not matched by its repo", async () => {
     const b = fakeBroker(() => ({ ok: true }));
     const m = make(b);
-    await m.set_protocol("org/alpha");
-    await m.set_protocol("beta");
-    await m.set_protocol("org/xalpha");
-    expect(await m.unset_protocol("alpha")).toEqual({ removed: 1 });
+    await m.set_protocol({ repo: "org/defs", name: "alpha" });
+    await m.set_protocol({ repo: "org/defs", name: "beta" });
+    await m.set_protocol("org/gamma");
+    expect(await m.unset_protocol("defs")).toEqual({ removed: 0 }); // named notes go by their name, not the repo
+    expect(await m.unset_protocol({ name: "alpha" })).toEqual({ removed: 1 });
+    expect(await m.unset_protocol("gamma")).toEqual({ removed: 1 }); // an unnamed note still goes by its repo
     expect(await m.unset_protocol({ name: "beta" })).toEqual({ removed: 1 });
-    expect(await m.unset_protocol()).toEqual({ removed: 1 });
     expect(b.calls).toHaveLength(0);
+  });
+
+  it("connect loads the named entry of a local index repo", async () => {
+    const { mkdtempSync, mkdirSync, writeFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const { tmpdir } = await import("node:os");
+    const dir = mkdtempSync(join(tmpdir(), "f96-"));
+    mkdirSync(join(dir, ".protocol"));
+    writeFileSync(join(dir, ".protocol/protocol.json"), JSON.stringify({ protocols: [{ name: "one", path: "p/one" }, { name: "two", path: "p/two" }] }));
+    for (const n of ["one", "two"]) {
+      mkdirSync(join(dir, "p", n), { recursive: true });
+      writeFileSync(join(dir, "p", n, "protocol.json"), JSON.stringify({ name: n, description: n, version: "1.0.0" }));
+    }
+    const b = fakeBroker((route) => (route === "/register" ? { id: "a" } : { ok: true }));
+    const m = make(b, { protocols: [{ repo: dir, name: "two" }] });
+    const p = m.connect();
+    p.catch(() => {});
+    const t0 = Date.now();
+    while (!b.calls.some((x) => x.route === "/set-protocol") && Date.now() - t0 < 3000) await new Promise((r) => setTimeout(r, 10));
+    const sp = b.calls.find((x) => x.route === "/set-protocol");
+    expect((sp?.body as { name?: string } | undefined)?.name).toBe("two");
+    // connect does not finish against this fake broker (no event stream): wait for step 5 instead
+    while (m.protocols().length === 0 && Date.now() - t0 < 3000) await new Promise((r) => setTimeout(r, 10));
+    // 決25 の段 (3): what connect loaded is read back, in the shape of loadProtocol; not reloaded
+    expect(m.protocols()).toEqual([{ name: "two", version: "1.0.0", ref: "local", json: { name: "two", description: "two", version: "1.0.0" }, markdown: "" }]);
+    writeFileSync(join(dir, "p", "two", "protocol.json"), JSON.stringify({ name: "two", description: "changed", version: "1.0.0" }));
+    expect(m.protocols()[0].json.description).toBe("two");
+    await m.close();
   });
 });

@@ -146,9 +146,10 @@ function declareLocally(state: ProtocolState, d: DeclaredProtocol): void {
 }
 
 /** Fetch the definition of `repo` (design 6.2), register it at the broker and start serving it. */
-export async function setProtocol(env: ProtocolEnv, repo: string, version?: string): Promise<ProtocolInfo> {
+export async function setProtocol(env: ProtocolEnv, repo: string, version?: string, name?: string, ref?: string): Promise<ProtocolInfo> {
   requireId(env);
-  const loaded = await loadProtocol(repo, version, env.peer.cwd, env.protocols.fetcher);
+  // name: the entry of the repo's `.protocol/protocol.json` (index) to load; ref: the git ref to read (決25)
+  const loaded = await loadProtocol(repo, version, env.peer.cwd, env.protocols.fetcher, name, ref);
   const body = () => ({
     id: env.peer.id as string,
     name: loaded.name,

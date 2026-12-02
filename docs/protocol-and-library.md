@@ -6,6 +6,18 @@
 
 - protocol repo は、ルートに `protocol.json`（必須。`name` / `version` / `description` / `messages`）と `PROTOCOL.md`（任意。運用説明）を置いた Git repo、またはそのローカルディレクトリ。`set_protocol` が受け付けるのは **public** の GitHub / Gitea repo とローカル path のみ（private repo は `REPO_UNREACHABLE`）。
 - `set_protocol(repo, version?)` は tag（`1.2.0` / `v1.2.0`）の `protocol.json` と `PROTOCOL.md` を取得し、hash を付けて broker に登録する。1 セッションに複数の protocol を宣言でき、同じ name は版を置き換える。
+- 定義を repo の root 以外（monorepo の下の dir など）に置く時は、repo の root に `.protocol/protocol.json` を置き、protocol の名前と定義の dir（repo の root からの相対 path）を紐付ける（0.14.0〜）。この file は紐付けだけを持つ。
+  ```json
+  { "protocols": [{ "name": "bantou", "path": "protocols/bantou" }] }
+  ```
+  - 紐付けの先の dir に `protocol.json`（と任意の `PROTOCOL.md`）を置く。版はその `protocol.json` の `version`（semver 必須）で、tag とは照らさない。1 つの repo に複数の protocol を並べれば、それぞれの `protocol.json` が自分の版を持つ。
+  - 読む commit は `ref`（tag・branch・commit。省けば既定の branch の先頭）で、読む時に commit の sha に固めて記録する（同じ session の中で中身が動かない様に）。紐付けの有る repo の `version` は照合だけ（先の `protocol.json` の `version` と違えば `VERSION_MISMATCH`）で、ref の意味は持たない。`ref` を指して、その commit に `.protocol/protocol.json` が無ければ、root の `protocol.json` を同じく照合だけで読む。`ref` を省き、既定の branch に紐付けが無ければ今のまま（`version` は tag）。`ref` は remote の repo だけ（local の path に渡すと `UNSUPPORTED_REPO`）。
+  - 紐付けの `name` と、先の `protocol.json` の `name` が違えば `INVALID_DEFINITION`。`path` が repo の外を指す（`..`・絶対 path。local では symlink の先も）物、同じ `name` の重複、形の崩れた file も `INVALID_DEFINITION`（大き過ぎる file は `TOO_LARGE`）。
+  - 名前（`name`）と `ref` は、`AgentMessenger` の `set_protocol({ repo, version?, name?, ref? })` と `options.protocols`（connect の前の控えも）、core の `loadProtocol` が受ける。紐付けが 1 件だけなら名前は省ける。MCP の道具の `set_protocol` の引数は変えていない（名前を渡さないので、道具から使えるのは 1 件だけの紐付け）。connect の前の `unset_protocol(name)` は、名前を指した控えはその名前で、他は repo で照らす。
+  - broker に繋がずに定義を読む: `import { loadProtocol } from "@unagents/messenger-core"`。`loadProtocol({ repo | path, name?, ref?, version?, cwd? })` → `{ name, version, ref, json, markdown }`（`ref` は読んだ commit の sha、local は `"local"`。`json` は `protocol.json` を読んだ物、`markdown` は `PROTOCOL.md`、無ければ `""`）。`path` は local の dir（相対は `cwd` から）。失敗は `CodedError`（`code` は `PROTOCOL_LOAD_FAILED`、本文に元の code: `VERSION_MISMATCH`・`REPO_UNREACHABLE`・`INVALID_DEFINITION` など）。
+  - connect でロードした定義は `AgentMessenger` の `protocols()` で読む（形は `loadProtocol` と同じ。connect の前は `[]`）。読み直さない（読むのは connect の時と、呼んだ `loadProtocol`・`set_protocol` の時だけ）。
+  - local の path も同じ: その dir に `.protocol/protocol.json` が在れば紐付けで引き（`version` は今と同じく `protocol.json` との照合だけ）、無ければ今のまま直下を読む。
+  - `.protocol/protocol.json` が無い repo は今のまま（root の `protocol.json`、版は tag）。
 - 同じ `name@version` で中身が違う定義は `PROTOCOL_CONFLICT` で拒否される。宣言者がいなくなった定義は broker から消える。定義は `broker.json` に保存され、broker の再起動後も heartbeat で復旧する。
 - `list_peers(protocol, version?)` で話せる相手を探し、`get_protocol(name)` で定義を読み、`send_message(meta: {protocol, version})` で従う protocol を付けて送る。受け側の表示に `Protocol: name@version` が付き、自分の宣言と版が違えば mismatch が示され、返信の結果に警告が付く。
 - 0.9 の broker では `set_protocol` / `list_peers(protocol)` が `BROKER_UNSUPPORTED` になる（0.10.0 以上が必要）。meta 無しの送受信は従来どおり。
