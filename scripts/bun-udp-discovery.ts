@@ -6,7 +6,7 @@
  * after announcing to closed targets. Loopback only. Exits 1 on failure.
  * Run it next to the bun row of the e2e matrix (scripts/e2e-matrix.mjs on feature/e2e-matrix), with the same bun binary.
  */
-import { createSocket, type Socket } from "node:dgram";
+import { createSocket, Socket as UdpSocket, type Socket } from "node:dgram";
 import { DISCOVERY_KEY, DISCOVERY_REPLY_VALUE } from "@unagents/messenger-protocol";
 import { loadConfig } from "../packages/core/src/config.ts";
 import { discoverBrokers } from "../packages/core/src/resolve.ts";
@@ -54,6 +54,30 @@ for (const [name, order] of Object.entries(orders)) {
   sendAnnounce(sender, buildAnnounce({ token: "t", id: "a", port: 1234, version: "0", ts: Date.now() }), t);
   await new Promise((r) => setTimeout(r, 300));
   results[`broker sendAnnounce (${name})`] = announced > 0;
+}
+
+// core-connection spec "retry is bounded": every target closed -> discovery ends with no broker, and the probe sends
+// (first sends + resends) stay within 2 x the number of targets (resends are at most targets.length in all)
+{
+  const sends: number[] = [];
+  const orig = UdpSocket.prototype.send;
+  (UdpSocket.prototype as { send: unknown }).send = function (this: Socket, ...a: unknown[]) {
+    sends.push(a[1] as number);
+    return (orig as (...x: unknown[]) => unknown).apply(this, a);
+  };
+  const closed = [await closedPort(), await closedPort(), await closedPort()];
+  const t0 = Date.now();
+  const none = await discoverBrokers(loadConfig({ AGENT_MESSENGER_DISCOVERY_TARGETS: closed.map((p) => `127.0.0.1:${p}`).join(",") }), 500);
+  (UdpSocket.prototype as { send: unknown }).send = orig;
+  const probes = sends.filter((p) => closed.includes(p));
+  console.log(`all closed: found ${none.length}, probe sends ${probes.length} (targets ${closed.length}), ${Date.now() - t0} ms`);
+  results["discoverBrokers, all targets closed: no broker"] = none.length === 0;
+  results["discoverBrokers, all targets closed: probe sends <= 2 x targets"] = probes.length >= closed.length && probes.length <= 2 * closed.length;
+}
+// live target listed first, stopped (closed) broker target after it
+{
+  const c = await discoverBrokers(loadConfig({ AGENT_MESSENGER_DISCOVERY_TARGETS: `127.0.0.1:${livePort},127.0.0.1:${await closedPort()}` }), 500);
+  results["discoverBrokers (live, closed)"] = c.some((b) => b.url === "http://127.0.0.1:4242");
 }
 
 // responder: announce to two closed targets through the responder socket, then a probe must still get its reply
