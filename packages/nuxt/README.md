@@ -212,6 +212,14 @@ export default defineEventHandler((event) => {
 
 Without the toolkit the module still works and `/mcp` does not exist; `zod` and the toolkit are never imported then.
 
+## Protocol definition and a local broker
+
+The smallest `protocol.json` (with the rules for `name`, `version` and `PROTOCOL.md`) is in
+[Protocol definition](https://github.com/unagents/agent-messenger/blob/master/packages/core/README.md#protocol-definition-protocoljson)
+of the core README. How to start a broker on your machine for a test (`AGENT_MESSENGER_DISCOVERY=off`,
+`AGENT_MESSENGER_PORT`) is in
+[Run a broker locally](https://github.com/unagents/agent-messenger/blob/master/packages/core/README.md#run-a-broker-locally).
+
 ## Playground
 
 ```bash
