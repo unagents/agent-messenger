@@ -231,6 +231,8 @@ export function createInbox(opts: {
   /** one retry of a failed handler is booked on this timer (0.12 retried on its 1 s poll) */
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let retryDelay = RETRY_MIN_MS;
+  /** ids whose handler failed and wait for the retry timer: a dispatch from a poll must not retry them early (the delay doubles) */
+  const retryWait = new Set<InboundMessage["id"]>();
 
   function clearRetry() {
     if (retryTimer) clearTimeout(retryTimer);
@@ -244,6 +246,7 @@ export function createInbox(opts: {
     if (retryDelay > RETRY_MAX_MS) retryDelay = RETRY_MAX_MS;
     retryTimer = setTimeout(() => {
       retryTimer = null;
+      retryWait.clear();
       void dispatch();
     }, delay);
   }
@@ -271,6 +274,11 @@ export function createInbox(opts: {
           const entry = snapshot[i];
           if (stopped || handlers.length === 0) break;
           if (localBuffer.indexOf(entry) === -1 || kept.has(entry.id)) continue;
+          if (retryWait.has(entry.id)) {
+            // waits for its retry timer; the ones behind it wait too (order), so a poll does not retry it early
+            failed = true;
+            break;
+          }
           let ok = true;
           let keep = false;
           const switchSeen = switchCount;
@@ -283,6 +291,7 @@ export function createInbox(opts: {
           }
           if (!ok) {
             failed = true;
+            retryWait.add(entry.id);
             continue;
           }
           // the broker switched while the handler ran: the entry went to `carried`; its id means nothing on the new
@@ -299,6 +308,7 @@ export function createInbox(opts: {
             kept.add(entry.id);
             continue;
           }
+          retryWait.delete(entry.id);
           if (stopped) break;
           await acknowledge(entry.id);
           for (const fn of [...ackListeners]) {
@@ -361,6 +371,7 @@ export function createInbox(opts: {
       carriedNotified = false;
       localBuffer.length = 0;
       kept.clear();
+      retryWait.clear();
       notifiedIds.clear();
       if (carried.length > MAX_BUFFER) carried.splice(0, carried.length - MAX_BUFFER);
       for (const fn of [...switchListeners]) {
