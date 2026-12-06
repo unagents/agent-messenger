@@ -175,7 +175,10 @@ export async function registerPeer(
     ...(protocols === undefined ? {} : { protocols }),
   };
   const reg = await postWithNameRetry(() => broker.post("/register", body), log, sleep, signal);
-  if (!("id" in reg)) throw new CodedError(`register failed: ${brokerErrorText(reg)}`, reg.code ?? "REGISTER_FAILED");
+  if (!("id" in reg)) {
+    const text = brokerErrorText(reg);
+    throw new CodedError(reg.code ? text : `REGISTER_FAILED: ${text}`, reg.code ?? "REGISTER_FAILED");
+  }
   peer.id = reg.id;
   log(`Registered as peer ${peer.id}`);
 }

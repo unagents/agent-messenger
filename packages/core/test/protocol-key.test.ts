@@ -108,7 +108,7 @@ describe("set_protocol({ protocol }) — the user's example (UC3, 形121 (1))", 
     await expect(messenger.set_protocol({ protocol: "o/a", repo: "o/b" })).rejects.toThrow(/protocol and repo/);
     expect(await messenger.set_protocol({ protocol: "o/a", repo: "o/a", name: "x" })).toEqual({ repo: "o/a", name: "x" });
     expect(await messenger.set_protocol("o/c")).toEqual({ repo: "o/c" });
-    await expect(messenger.set_protocol({} as never)).rejects.toThrow(TypeError);
+    await expect(messenger.set_protocol({} as never)).rejects.toMatchObject({ code: "INVALID_ARGUMENT", message: expect.stringMatching(/^INVALID_ARGUMENT: /) });
     expect(() => new AgentMessenger({ ...options, protocols: [{ protocol: "o/a", repo: "o/b" }] })).toThrow(/protocol and repo/);
   });
 });

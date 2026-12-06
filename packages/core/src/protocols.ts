@@ -10,10 +10,10 @@ import type {
   ProtocolRouteMap,
 } from "@unagents/messenger-protocol";
 import type { BrokerClient } from "./broker.js";
-import { NOT_CONNECTED, PROTOCOL_META_MAX_LENGTH } from "./constants.js";
+import { INVALID_ARGUMENT, NOT_CONNECTED, PROTOCOL_META_MAX_LENGTH, REQUEST_FAILED } from "./constants.js";
 import { CodedError } from "./peer.js";
 import type { PeerState } from "./peer.js";
-import { protocolError, errorMessage } from "./protocol-error.js";
+import { hinted, protocolError, errorMessage } from "./protocol-error.js";
 import { defaultFetcher, loadProtocol } from "./repo.js";
 import type { Fetcher } from "./repo.js";
 import type { Logger } from "./resolve.js";
@@ -131,7 +131,7 @@ function responseError(r: { ok: false; error: string; code?: unknown }): Error {
   if (typeof r.code === "string") {
     return protocolError((r as ProtocolErrorResponse).code, r.error);
   }
-  return new Error(`Failed: ${r.error}`);
+  return Object.assign(new Error(`Failed: ${r.error}`), { codeHint: REQUEST_FAILED });
 }
 
 function isUnknownPeer(r: { ok: false; error: string; code?: unknown }): boolean {
@@ -268,8 +268,8 @@ export interface OutgoingPlan {
  * (a missing body used to go out as the text "undefined", issue #2). Ping text is not a body: it may be "".
  */
 export function checkBody(text: unknown): void {
-  if (typeof text !== "string") throw new Error(`message body must be a string (got ${text === null ? "null" : typeof text})`);
-  if (text === "") throw new Error("message body must not be empty");
+  if (typeof text !== "string") throw hinted(INVALID_ARGUMENT, `message body must be a string (got ${text === null ? "null" : typeof text})`);
+  if (text === "") throw hinted(INVALID_ARGUMENT, "message body must not be empty");
 }
 
 /**

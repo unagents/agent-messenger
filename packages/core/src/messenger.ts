@@ -5,7 +5,7 @@ import type { MessageMeta, PeerScope, StreamError, StreamHandlers, StreamState, 
 import { createBrokerClient } from "./broker.js";
 import type { BrokerInfo } from "./broker-info.js";
 import type { BrokerClient } from "./broker.js";
-import { DEFAULT_HTTP_PORT, FALLBACK_ENV, KEEPALIVE_TIMEOUT_MS, NOT_CONNECTED, PUSH_BODY_TOO_LONG, pushBodyError, RESOLVE_RETRY_MS } from "./constants.js";
+import { DEFAULT_HTTP_PORT, FALLBACK_ENV, INVALID_ARGUMENT, KEEPALIVE_TIMEOUT_MS, NOT_CONNECTED, PUSH_BODY_TOO_LONG, pushBodyError, REQUEST_FAILED, RESOLVE_RETRY_MS } from "./constants.js";
 import { isLocalHost, loadConfig } from "./config.js";
 import type { ClientConfig, Env } from "./config.js";
 import { createEventStream } from "./event-stream.js";
@@ -26,7 +26,7 @@ import {
   wireDecls,
 } from "./protocols.js";
 import type { PeerProtocolFilter, ProtocolDetail, ProtocolInfo, ProtocolPeer } from "./protocols.js";
-import { brokerError } from "./protocol-error.js";
+import { brokerError, hinted } from "./protocol-error.js";
 import { discoverBrokers, normalizeBrokerUrl, resolveBroker } from "./resolve.js";
 import { readSavedBroker, writeSavedBroker } from "./saved-broker.js";
 import type { Logger, ResolvedBroker } from "./resolve.js";
@@ -212,16 +212,16 @@ async function ensureBroker(
   }
   if (!resolved.isLocal) {
     throw new CodedError(
-      `Remote broker at ${broker.getUrl()} is not reachable. Start it on the broker host: agent-messenger broker`,
+      `${BROKER_UNREACHABLE}: Remote broker at ${broker.getUrl()} is not reachable. Start it on the broker host: agent-messenger broker`,
       BROKER_UNREACHABLE
     );
   }
   if (!autoStart) {
-    throw new CodedError(`Local broker at ${broker.getUrl()} is not reachable (autoStartBroker is off)`, BROKER_UNREACHABLE);
+    throw new CodedError(`${BROKER_UNREACHABLE}: Local broker at ${broker.getUrl()} is not reachable (autoStartBroker is off)`, BROKER_UNREACHABLE);
   }
   // a local broker named by AGENT_MESSENGER_HOST or set_broker before connect is never started, like options.brokers (design 形123 (5)(9))
   if (named) {
-    throw new CodedError(`Named broker at ${broker.getUrl()} is not reachable (a named broker is not started locally)`, BROKER_UNREACHABLE);
+    throw new CodedError(`${BROKER_UNREACHABLE}: Named broker at ${broker.getUrl()} is not reachable (a named broker is not started locally)`, BROKER_UNREACHABLE);
   }
   // a stopped connect never starts the local broker (design 形98 (1))
   if (signal?.aborted) throw abortedError();
@@ -246,7 +246,7 @@ async function ensureBroker(
       return;
     }
   }
-  throw new CodedError("Failed to start broker daemon after 6 seconds", BROKER_START_FAILED);
+  throw new CodedError(`${BROKER_START_FAILED}: Failed to start broker daemon after 6 seconds`, BROKER_START_FAILED);
 }
 
 export function createMessengerClient(options: MessengerClientOptions = {}): MessengerClient {
@@ -659,7 +659,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     setLink("starting");
     try {
       await startSteps(cs.signal);
-      if (closed) return; // close() came at the very end; it reports closed
+      if (closed) throw abortedError(); // close() came during the start: connect ends with ABORTED (spec core-connection scenario 21)
       // a hello already ended the start; old_broker after it is the stream's own change
       const ss = stream.state();
       setLink(ss === "old_broker" ? "old_broker" : ss === "backoff" ? "reconnecting" : "connected", ss === "old_broker" || ss === "backoff" ? linkErr(stream.error()) : null);
@@ -667,7 +667,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       noteFail(e);
       sf.abort();
       // a failed start leaves the link idle (connect may be called again), with the error
-      if (!closed) setLink("idle", e instanceof CodedError ? e : new CodedError(errorMessage(e), "UNKNOWN"));
+      if (!closed) setLink("idle", e instanceof CodedError ? e : new CodedError(`UNKNOWN: ${errorMessage(e)}`, "UNKNOWN"));
       throw e;
     } finally {
       cs.dispose();
@@ -692,7 +692,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     await abortable(ensureBroker(cfg, env, broker, resolved, log, autoStart, sig, (resolved.kind === "set_broker" && pinNamed) || (resolved.kind === "env" && envNamed)), sig);
     if (options.startup?.checkFeatures) {
       const h = await abortable(broker.health(), sig);
-      if (!h) throw new CodedError(`Broker at ${broker.getUrl()} is not reachable`, BROKER_UNREACHABLE);
+      if (!h) throw new CodedError(`${BROKER_UNREACHABLE}: Broker at ${broker.getUrl()} is not reachable`, BROKER_UNREACHABLE);
       if (!(h.features ?? []).includes("events")) {
         throw new CodedError(`${BROKER_TOO_OLD}: broker at ${broker.getUrl()} does not serve /events (upgrade it)`, BROKER_TOO_OLD);
       }
@@ -838,7 +838,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
 
   async function sendMode(to: string, text: string, mode: "pull" | "push" | "ping", meta?: MessageMeta): Promise<SendResult> {
     const id = requireRegistered();
-    if (mode === "ping" && typeof text !== "string") throw new Error(`ping subject must be a string (got ${typeof text})`);
+    if (mode === "ping" && typeof text !== "string") throw hinted(INVALID_ARGUMENT, `ping subject must be a string (got ${typeof text})`);
     const plan = mode === "ping" ? { text, meta, warning: undefined } : planOutgoing(protocols, to, text, meta);
     // refuse a too-long push before sending, so an old broker without the check never gets it
     const tooLong = pushBodyError(mode, plan.text);
@@ -851,7 +851,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       mode,
       ...(plan.meta === undefined ? {} : { meta: plan.meta }),
     });
-    if (!r.ok) throw Object.assign(new Error(`Failed to send: ${r.error}`), r.code === undefined ? {} : { code: r.code });
+    if (!r.ok) throw Object.assign(new Error(`Failed to send: ${r.error}`), r.code === undefined ? { codeHint: REQUEST_FAILED } : { code: r.code });
     const out: SendResult = { to_id: r.to_id, to_name: r.to_name ?? "", message_id: r.message_id };
     if (plan.warning) out.warning = plan.warning;
     return out;
@@ -907,7 +907,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
         await broker.post("/unregister", { id: peer.id }).catch(() => {}); // best effort
         broker.setUrl(target);
         try {
-          if (closed) throw new Error("client closed");
+          if (closed) throw hinted(CLOSED, "client closed");
           await registerPeer(broker, peer, log, wireDecls(protocols));
           regGen = regGen + 1;
           await resendDefinitions(protocolEnv, log);
@@ -951,7 +951,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
   }
 
   async function setBroker(url?: string, opts: { persist?: boolean } = {}): Promise<BrokerInfo> {
-    if (closed) throw new Error("client closed");
+    if (closed) throw hinted(CLOSED, "client closed");
     if (resolving) throw brokerError("BROKER_SWITCH_BUSY", "Broker switch in progress; try again");
     resolving = true; // poll / heartbeat / re-resolve stand still meanwhile
     lastResolveAttempt = Date.now();
@@ -985,7 +985,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     async send(to, text, delivery, meta) {
       requireRegistered();
       const d = delivery === undefined ? "pull" : String(delivery);
-      if (d !== "pull" && d !== "push") throw new Error(`Invalid delivery: ${d} (use "pull" or "push")`);
+      if (d !== "pull" && d !== "push") throw hinted(INVALID_ARGUMENT, `Invalid delivery: ${d} (use "pull" or "push")`);
       return sendMode(to, text, d, parseMeta(meta));
     },
     ping(to, subject) {
@@ -1012,7 +1012,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     async setSummary(summary) {
       const id = requireRegistered();
       const r = await broker.post("/set-summary", { id, summary });
-      if (!r.ok) throw Object.assign(new Error(`Failed: ${r.error}`), { brokerError: r.error });
+      if (!r.ok) throw Object.assign(new Error(`Failed: ${r.error}`), { brokerError: r.error, codeHint: REQUEST_FAILED });
       peer.summary = summary;
     },
     checkMessages() {
@@ -1029,16 +1029,14 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     streamError() {
       const e = stream.error();
       if (stream.state() !== "old_broker" || !e) return null;
-      const out = new Error(`${e.code}: ${e.message}`) as Error & { code?: string };
-      out.code = e.code;
-      return out;
+      return new CodedError(`${e.code}: ${e.message}`, e.code);
     },
   };
   return client;
 
   async function doSetName(name: string): Promise<void> {
     {
-      if (closed) throw new Error("client closed");
+      if (closed) throw hinted(CLOSED, "client closed");
       const id = requireRegistered();
       // a setName during the start stops with a failed start too, with the start's code (形111)
       const sfSig = startFail?.signal ?? null;
@@ -1046,7 +1044,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       const sig = sfSig ? AbortSignal.any([closeAbort.signal, sfSig]) : closeAbort.signal;
       const startFailure = async (): Promise<never> => {
         const se = await sfErr;
-        throw se instanceof CodedError ? new CodedError(se.message, se.code) : new CodedError(errorMessage(se), "UNKNOWN");
+        throw se instanceof CodedError ? new CodedError(se.message, se.code) : new CodedError(`UNKNOWN: ${errorMessage(se)}`, "UNKNOWN");
       };
       const r = await postWithNameRetry(() => broker.post("/set-name", { id, name }), log, undefined, sig).catch((e) => {
         if (sfSig?.aborted && !closeAbort.signal.aborted && sfErr) return startFailure();
@@ -1061,7 +1059,11 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
         }
         return startFailure();
       }
-      if (!r.ok) throw Object.assign(new CodedError(`Failed: ${brokerErrorText(r)}`, ("code" in r && r.code) || "SET_NAME_FAILED"), { brokerError: r.error });
+      if (!r.ok) {
+        const rc = "code" in r && r.code ? r.code : undefined;
+        const text = brokerErrorText(rc ? { error: r.error, code: rc } : { error: r.error });
+        throw Object.assign(new CodedError(rc ? text : `SET_NAME_FAILED: ${text}`, rc ?? "SET_NAME_FAILED"), { brokerError: r.error });
+      }
       // taking over the name's holder: the broker answers with that registration's id, used from now on
       if ("id" in r && typeof r.id === "string" && r.id !== peer.id) {
         if (closed) {
