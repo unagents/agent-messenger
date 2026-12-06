@@ -84,7 +84,7 @@ export function attachTo(target: AttachTarget, server: McpServerLike, opts: Atta
     server.registerCapabilities(caps);
   } catch (e) {
     // the SDK throws once the transport is connected: attach goes before mcp.connect (design 5.15 step 1)
-    throw new CodedError(`attach must be called before the MCP server connects (${e instanceof Error ? e.message : String(e)})`, MCP_ALREADY_CONNECTED);
+    throw new CodedError(`${MCP_ALREADY_CONNECTED}: attach must be called before the MCP server connects (${e instanceof Error ? e.message : String(e)})`, MCP_ALREADY_CONNECTED);
   }
 
   let gate: ChannelGate | null = null;

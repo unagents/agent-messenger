@@ -94,7 +94,7 @@ describe("registerPeer: name uniqueness", () => {
     const err = await registerPeer(b, peer, noLog, undefined, async () => {}).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(CodedError);
     expect((err as CodedError).code).toBe(NAME_TAKEN);
-    expect((err as Error).message).toBe(`register failed: ${NAME_TAKEN}: the name "x" is held by a live peer`);
+    expect((err as Error).message).toBe(`${NAME_TAKEN}: the name "x" is held by a live peer`);
     expect(peer.id).toBeNull();
   });
 

@@ -212,16 +212,16 @@ async function ensureBroker(
   }
   if (!resolved.isLocal) {
     throw new CodedError(
-      `Remote broker at ${broker.getUrl()} is not reachable. Start it on the broker host: agent-messenger broker`,
+      `${BROKER_UNREACHABLE}: Remote broker at ${broker.getUrl()} is not reachable. Start it on the broker host: agent-messenger broker`,
       BROKER_UNREACHABLE
     );
   }
   if (!autoStart) {
-    throw new CodedError(`Local broker at ${broker.getUrl()} is not reachable (autoStartBroker is off)`, BROKER_UNREACHABLE);
+    throw new CodedError(`${BROKER_UNREACHABLE}: Local broker at ${broker.getUrl()} is not reachable (autoStartBroker is off)`, BROKER_UNREACHABLE);
   }
   // a local broker named by AGENT_MESSENGER_HOST or set_broker before connect is never started, like options.brokers (design 形123 (5)(9))
   if (named) {
-    throw new CodedError(`Named broker at ${broker.getUrl()} is not reachable (a named broker is not started locally)`, BROKER_UNREACHABLE);
+    throw new CodedError(`${BROKER_UNREACHABLE}: Named broker at ${broker.getUrl()} is not reachable (a named broker is not started locally)`, BROKER_UNREACHABLE);
   }
   // a stopped connect never starts the local broker (design 形98 (1))
   if (signal?.aborted) throw abortedError();
@@ -246,7 +246,7 @@ async function ensureBroker(
       return;
     }
   }
-  throw new CodedError("Failed to start broker daemon after 6 seconds", BROKER_START_FAILED);
+  throw new CodedError(`${BROKER_START_FAILED}: Failed to start broker daemon after 6 seconds`, BROKER_START_FAILED);
 }
 
 export function createMessengerClient(options: MessengerClientOptions = {}): MessengerClient {
@@ -667,7 +667,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       noteFail(e);
       sf.abort();
       // a failed start leaves the link idle (connect may be called again), with the error
-      if (!closed) setLink("idle", e instanceof CodedError ? e : new CodedError(errorMessage(e), "UNKNOWN"));
+      if (!closed) setLink("idle", e instanceof CodedError ? e : new CodedError(`UNKNOWN: ${errorMessage(e)}`, "UNKNOWN"));
       throw e;
     } finally {
       cs.dispose();
@@ -692,7 +692,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     await abortable(ensureBroker(cfg, env, broker, resolved, log, autoStart, sig, (resolved.kind === "set_broker" && pinNamed) || (resolved.kind === "env" && envNamed)), sig);
     if (options.startup?.checkFeatures) {
       const h = await abortable(broker.health(), sig);
-      if (!h) throw new CodedError(`Broker at ${broker.getUrl()} is not reachable`, BROKER_UNREACHABLE);
+      if (!h) throw new CodedError(`${BROKER_UNREACHABLE}: Broker at ${broker.getUrl()} is not reachable`, BROKER_UNREACHABLE);
       if (!(h.features ?? []).includes("events")) {
         throw new CodedError(`${BROKER_TOO_OLD}: broker at ${broker.getUrl()} does not serve /events (upgrade it)`, BROKER_TOO_OLD);
       }
@@ -1046,7 +1046,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       const sig = sfSig ? AbortSignal.any([closeAbort.signal, sfSig]) : closeAbort.signal;
       const startFailure = async (): Promise<never> => {
         const se = await sfErr;
-        throw se instanceof CodedError ? new CodedError(se.message, se.code) : new CodedError(errorMessage(se), "UNKNOWN");
+        throw se instanceof CodedError ? new CodedError(se.message, se.code) : new CodedError(`UNKNOWN: ${errorMessage(se)}`, "UNKNOWN");
       };
       const r = await postWithNameRetry(() => broker.post("/set-name", { id, name }), log, undefined, sig).catch((e) => {
         if (sfSig?.aborted && !closeAbort.signal.aborted && sfErr) return startFailure();
@@ -1061,7 +1061,11 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
         }
         return startFailure();
       }
-      if (!r.ok) throw Object.assign(new CodedError(`Failed: ${brokerErrorText(r)}`, ("code" in r && r.code) || "SET_NAME_FAILED"), { brokerError: r.error });
+      if (!r.ok) {
+        const rc = "code" in r && r.code ? r.code : undefined;
+        const text = brokerErrorText(rc ? { error: r.error, code: rc } : { error: r.error });
+        throw Object.assign(new CodedError(rc ? text : `SET_NAME_FAILED: ${text}`, rc ?? "SET_NAME_FAILED"), { brokerError: r.error });
+      }
       // taking over the name's holder: the broker answers with that registration's id, used from now on
       if ("id" in r && typeof r.id === "string" && r.id !== peer.id) {
         if (closed) {
