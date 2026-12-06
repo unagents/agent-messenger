@@ -164,6 +164,8 @@ through `state`.
   when `check_messages` takes it; `push` is written as a channel `kind=message` and acknowledged when written; `ping`
   is written as `kind=ping` and acknowledged at once (before the confirmation the gate holds up to 100 pings and writes them after it); `peer_down` is
   written as `kind=peer_down`. `state` does nothing (a log only) and never throws.
+- **The held pings (before the confirmation).** Over 100, the oldest ping is dropped without a word. If the channel is
+  never confirmed (`onGiveUp`, or `close()` first), the held pings are not written: they are gone.
 
 ## Protocol definition: `protocol.json`
 

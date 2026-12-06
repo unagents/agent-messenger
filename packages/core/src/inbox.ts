@@ -292,7 +292,8 @@ export function createInbox(opts: {
           if (!ok) {
             failed = true;
             retryWait.add(entry.id);
-            continue;
+            // the ones behind it wait for the retry too (order): stop here from the first pass on
+            break;
           }
           // the broker switched while the handler ran: the entry went to `carried`; its id means nothing on the new
           // one (neither kept nor acknowledged). Handled (not kept), it leaves `carried` too, so check_messages does not
@@ -505,6 +506,7 @@ export function createInbox(opts: {
     carriedNotified = false;
     localBuffer.length = 0;
     kept.clear();
+    retryWait.clear(); // a failed id of the old broker must not hold the same id on the new one
     notifiedIds.clear();
     doneIds.clear(); // message ids are per broker
     ackPending.length = 0;

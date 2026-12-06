@@ -28,9 +28,9 @@
 
 - `@unagents/messenger-client/tools`: `TOOL_DEFS` / `INSTRUCTIONS` / `toolDescriptors()` / `createToolRegistry(ctx)`（`list()` と `call(name, args)`）/ `formatPeer` / `formatMessage`
 - `@unagents/messenger-client`（`"."`）の `createMessengerClient(options?)`。`connect()` / `close()` / `send` / `ping` / `listPeers` / `setName` / `setSummary` / `checkMessages` / `onMessage(handler)` / `getBroker()` / `setBroker(url?, { persist? })`。`autoStartBroker` の既定は `false`
-- 受信 handler の再配信は同一プロセス・同一 peer id の範囲のみ（約 1 s 後に再投入）。プロセス再起動や再登録（新 id）を跨いだ再配信はしない。handler は冪等にし、恒久的に失敗する入力は自分で握りつぶす（失敗し続ける handler は無制限に再試行される）
+- 受信 handler の再配信は同一プロセス・同一 peer id の範囲のみ（失敗した handler の配り直しは 1・2・4・8・16・30 秒の間を置き、その後は 30 秒。poll では早く配り直さず、後ろの message もその配り直しまで待つ）。プロセス再起動や再登録（新 id）を跨いだ再配信はしない。handler は冪等にし、恒久的に失敗する入力は自分で握りつぶす（失敗し続ける handler は無制限に再試行される）
 - 1 プロセスに `createMessengerClient` を複数作らない（broker は同じ pid + hostname を 1 peer として扱う）。0.14.0〜は、下の `instanceId` を名前ごとに別の値にすれば複数作れる
-  - 0.14.0〜: 1 プロセスで複数の名前を持つ時は、`createMessengerClient` / `AgentMessenger` の option `instanceId`（1〜400 の整数）を名前ごとに別の値にする。`/register` の `pid` が整数の `process.pid + instanceId × 10,000,000`（例: pid 1234・`instanceId` 2 → `20001234`）になり、broker（0.13.1 以前も）は別の登録として全てを残す。pid は整数のまま（u32 に収まる）。本物の pid（Linux の上限 4,194,304、macOS の 99,998）より大きい桁なので他の process の登録を外さない。本物の pid は `pid % 10,000,000`。broker は pid で生存を確かめない（`last_seen` だけ）。`list_peers` の `PID` にはこの値が出る。同じ process で同じ値を 2 つに渡すと外し合う。範囲の外は `RangeError`。渡さない時は今のまま（`process.pid`）
+  - 0.14.0〜: 1 プロセスで複数の名前を持つ時は、`createMessengerClient` / `AgentMessenger` の option `instanceId`（1〜400 の整数）を名前ごとに別の値にする。`/register` の `pid` が整数の `process.pid + instanceId × 10,000,000`（例: pid 1234・`instanceId` 2 → `20001234`）になり、broker（0.13.1 以前も）は別の登録として全てを残す。pid は整数のまま（u32 に収まる）。本物の pid（Linux の上限 4,194,304、macOS の 99,998）より大きい桁なので他の process の登録を外さない。本物の pid は `pid % 10,000,000`。broker は pid で生存を確かめない（`last_seen` だけ）。`list_peers` の `PID` にはこの値が出る。同じ process で同じ値を 2 つに渡すと外し合う。範囲の外は、`new AgentMessenger` では `CodedError`（code `INVALID_ARGUMENT`、message は `INVALID_ARGUMENT: …`）。`createMessengerClient` と `registrationPid()` は `RangeError`。渡さない時は今のまま（`process.pid`）
 
 `@unagents/messenger-nuxt`（`packages/nuxt/`）は上記ライブラリを使う Nuxt 4 module。導入手順・runtimeConfig・`useMessenger()`・`messenger:message` hook・`/mcp` のセキュリティ注意は [`packages/nuxt/README.md`](../packages/nuxt/README.md) を参照。
 

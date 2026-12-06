@@ -123,9 +123,14 @@ export class AgentMessenger {
 
   constructor(options: AgentMessengerOptions = {}) {
     const { protocols, ...rest } = options;
-    this.#startup = { checkFeatures: true, protocols: (protocols ?? []).map(noteOf), pin: null, persist: false };
-    this.#log = rest.log ?? ((msg: string) => console.error(`[agent-messenger] ${msg}`));
-    this.#c = createMessengerClient({ ...rest, startup: this.#startup, onState: (e) => this.#emitState(e) });
+    // an error out of the constructor is a CodedError too (spec messenger-methods): a bad option is INVALID_ARGUMENT
+    try {
+      this.#startup = { checkFeatures: true, protocols: (protocols ?? []).map(noteOf), pin: null, persist: false };
+      this.#log = rest.log ?? ((msg: string) => console.error(`[agent-messenger] ${msg}`));
+      this.#c = createMessengerClient({ ...rest, startup: this.#startup, onState: (e) => this.#emitState(e) });
+    } catch (e) {
+      throw toCoded(e, INVALID_ARGUMENT);
+    }
     // every error a method gives out is a CodedError with a `<CODE>: …` message (spec messenger-methods); the tools keep their own text
     const self = this as unknown as Record<string, unknown>;
     for (const k of CODED_METHODS) {
@@ -377,7 +382,8 @@ export class AgentMessenger {
     if (this.#connected) return "send";
     if (!this.#connecting) return "note";
     await this.#connecting;
-    // close() won the race with connect (it resolves without a link): end like a closed client, send nothing
+    // close() during the connect makes connect reject with ABORTED (spec core-connection scenario 21), so the await above
+    // throws that. Left here: a close() that lands after connect resolved but before this line: end like a closed client
     if (this.#closed) throw new CodedError(`${CLOSED}: client closed`, CLOSED);
     return "send";
   }

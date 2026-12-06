@@ -145,7 +145,8 @@ export function createBrokerClient(token: string): BrokerClient {
       return brokerUrl;
     },
     async post(path, body, opts = {}) {
-      if (!brokerUrl) throw new Error("broker not resolved");
+      // the text stays (the tools show it); the codeHint makes a public method give it out as NOT_CONNECTED, like the snake_case one
+      if (!brokerUrl) throw Object.assign(new Error("broker not resolved"), { codeHint: "NOT_CONNECTED" });
       const headers: Record<string, string> = { "Content-Type": "application/json" };
       if (token) headers["Authorization"] = `Bearer ${token}`;
       const res = await httpRequest("POST", `${brokerUrl}${path}`, headers, JSON.stringify(body ?? {}), opts.timeoutMs ?? 5000);

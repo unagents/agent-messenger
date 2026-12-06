@@ -1,3 +1,4 @@
+import { PROTOCOL_ERROR_CODES } from "@unagents/messenger-protocol";
 import type { ProtocolErrorCode } from "@unagents/messenger-protocol";
 import { CodedError } from "./peer.js";
 
@@ -34,11 +35,21 @@ export function hinted(code: string, message: string): Error {
   return Object.assign(new Error(message), { codeHint: code });
 }
 
+/** The codes a bare `code` property may carry into `toCoded` (core's constants, the broker's answers, the protocol codes). */
+const KNOWN_CODES: ReadonlySet<string> = new Set([
+  ...PROTOCOL_ERROR_CODES,
+  "NAME_PENDING", "NAME_TAKEN", "INVALID_ENVELOPE", "PUSH_BODY_TOO_LONG", "NOT_CONNECTED", "INVALID_ARGUMENT", "REQUEST_FAILED",
+  "BROKER_UNREACHABLE", "BROKER_START_FAILED", "BROKER_TOO_OLD", "PROTOCOL_LOAD_FAILED", "CLOSED", "ABORTED", "ALREADY_ATTACHED",
+  "MCP_ALREADY_CONNECTED", "CHANNEL_UNCONFIRMED", "INVALID_BROKER_URL", "BROKER_SWITCH_FAILED", "BROKER_SWITCH_BUSY", "SAVE_FAILED", "UNKNOWN",
+]);
+
 /** The error a public method of AgentMessenger throws: a CodedError whose message starts with `<CODE>: ` (spec messenger-methods). */
 export function toCoded(e: unknown, fallback = "UNKNOWN"): CodedError {
   if (e instanceof CodedError) return e;
   const x = e as { codeHint?: unknown; code?: unknown } | null;
-  const code = typeof x?.codeHint === "string" ? x.codeHint : typeof x?.code === "string" ? x.code : fallback;
+  // `codeHint` is ours; a bare `code` counts only when it is one of the codes of core / the broker (a Node system error's
+  // `ECONNREFUSED` and the like are not): anything else is the fallback, and `cause` keeps the original
+  const code = typeof x?.codeHint === "string" ? x.codeHint : typeof x?.code === "string" && KNOWN_CODES.has(x.code) ? x.code : fallback;
   let msg = errorMessage(e);
   if (!msg.startsWith(`${code}: `)) {
     const stripped = msg.replace(/^Failed[^:]*: /, "");

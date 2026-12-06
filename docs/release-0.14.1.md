@@ -17,26 +17,35 @@
 - 2 回目の `connect()`: 起動の最中に呼ぶと、最初の呼び出しと同じ Promise を返す。
 - `connect()` の最中の `close()`: `connect()` が `ABORTED` で終わる。
 - ping の保留の上限: `attach` の channel の確認の前に届いた ping を 100 件まで保留する（確認の後に書く）。
-- 配り直しの間: handler が失敗した message の配り直しの間を 1・2・4・8・16・30 秒にした（その後は 30 秒）。poll では早く配り直さない。後ろの message も、その配り直しまで待つ（順序を保つ）。stdio の本体（`messenger-client`）にも効き、失敗した handler の配り直しは timer まで待ち、後ろの message も待つ様になった。
+- R1（独立 review）の直し: 配り直しは 1 回目の pass から失敗した所で止める（後ろの message は先に配らない）。`new AgentMessenger` の option の誤り（`instanceId` の範囲など）は `RangeError` でなく `CodedError`（`INVALID_ARGUMENT`）。broker の切り替え（`carryOver`）で配り直しの待ちを空にする。`toCoded` は core・broker の code に無い `code`（Node の `ECONNREFUSED` など）を `UNKNOWN` にする。camelCase の `getProtocol` を `connect()` の前に呼ぶと `NOT_CONNECTED`（snake と同じ）。
+- 配り直しの間: handler が失敗した message の配り直しの間を 1・2・4・8・16・30 秒にした（その後は 30 秒）。poll では早く配り直さない。後ろの message も、その配り直しまで待つ（順序を保つ）。配り直しは core の inbox の handler（`AgentMessenger` / core の `createMessengerClient`）の動き。stdio の本体（`messenger-client`）は inbox の handler を使わず、動きは 0.14.0 と同じ。
+
+## 0.14.0 から変わらない事（仕様の外。0.14.x の候補）
+
+- `close()` の後の `set_name` と `set_broker` が error 無しで resolve する。
+- `set_name(5)` の error の文が `got undefined` になる（`got number` ではない）。
+- `set_broker(5)` が error にならず `{url:null}` を返す。
+- `on("state", 5)` と `onMessage(5)` が、handler が関数かを確かめない。
+- `attach(null)` と `attach({})` が `MCP_ALREADY_CONNECTED` になる。
 
 ## 足した test
 
-`it(` で数えて 40（`spec-methods` 14・`spec-events` 13・`spec-registration` 5・`spec-connection`（core）8）。merge の後、`spec-events` の「未知の event 名で `on`」の期待を `TypeError` から `INVALID_ARGUMENT` の `CodedError` に合わせた。
+`it(` で数えて 40（`spec-methods` 14・`spec-events` 13・`spec-registration` 5・`spec-connection`（core）8）。R1 の直しで `packages/core/test/review-r1.test.ts` に 11 件（配り直しの順 1・constructor の `INVALID_ARGUMENT` 6・`carryOver` の待ち 1・`toCoded` と camelCase の `getProtocol` 3）。merge の後、`spec-events` の「未知の event 名で `on`」の期待を `TypeError` から `INVALID_ARGUMENT` の `CodedError` に合わせた。
 
 ## README で足した節
 
 - core の README: 出来事・channel の節（ping の保留と配り直しの間）、error の節（`INVALID_ARGUMENT`・`REQUEST_FAILED`、`TypeError` から `CodedError` への変化、2 回目の `connect()` と `close()` の動き）、他に 0.14.1 までに足した節。
 - nuxt の README: 8 行の追記。
 
-## 確かめ（2026-12-06、`release/0.14.1`）
+## 確かめ（2026-12-06、`release/0.14.1`、R1 の直しの後にやり直し）
 
 - `npm ci`・`npm run build`: 通った。
-- test を 3 回続けた: core 92、client 426、broker 171、nuxt 78。3 回とも全て通った（merge の直後の初回の client に 1 件落ちた（`spec-events` の未知の event 名。上の期待の合わせ直しで解決）。他に初回だけ落ちる test は無かった）。
+- test を 2 回続けた: core 103、client 426、broker 171、nuxt 78。2 回とも全て通った（落ちた test は無い）。
 - `npm run typecheck`: 通った。
 - `node scripts/e2e-mcp.mjs --no-native`: 97 passed, 0 failed。golden（`packages/client/test/fixtures/stdio-surface.json`）は不変。
-- e2e（bun。feature/e2e-matrix の `e2e-mcp.mjs`）: 103 passed, 0 failed。
+- e2e（bun 1.4.5。feature/e2e-matrix の `e2e-mcp.mjs`）: 103 passed, 0 failed。
 - nuxt の e2e（bun を含む）: 14 passed。
 - `core-release-check.mjs`: 39 passed, 0 failed。`nuxt-release-check.mjs`: 30 passed, 0 failed。
 - tarball（`release-0.14.1/`）:
-  - `unagents-messenger-core-0.14.1.tgz` shasum c7aea7f8d3e6bd757d67b833f7333940183ab36e、19 files
+  - `unagents-messenger-core-0.14.1.tgz` shasum 0f95ed7cdbc67181a01f2b98f0672659f0dcaa5f、19 files
   - `unagents-messenger-nuxt-0.14.1.tgz` shasum b51e6f68a1ec05aadba1c245d080ec72bd8d6354、21 files
