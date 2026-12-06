@@ -150,7 +150,8 @@ export function attachTo(target: AttachTarget, server: McpServerLike, opts: Atta
         return noticed.has(e.id) ? acked(e) : "keep";
       },
       ping: async (e): Promise<"keep" | "ack"> => {
-        if (!g.isConfirmed() || detached) return noticed.has(e.id) ? acked(e) : "keep";
+        if (detached) return noticed.has(e.id) ? acked(e) : "keep";
+        // before the confirm the gate holds the notice (HELD_LIMIT) and the ping is acked at once, not kept in the inbox
         await once(e, () => g.notifier.ping(e));
         return acked(e);
       },

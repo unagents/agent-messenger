@@ -5,14 +5,14 @@
  *  5 attach して ping を定義しない   6 attach して peer_down を定義しない   7 attach していない
  *  8 色々届く   9 next を呼ぶ   10 next を呼ばない   11 重ねた順   12 handler が成功する
  *  13 handler が失敗する   14 順に呼ぶ   15 起動の後に流れが切れる   16 keepalive は出さない
- * (this file: 1, 6, 7, 8, 10, 11, 14, 15, 16; 5 and 13 are left out: they differ from the spec, see the report)
+ * (this file: 1, 5, 6, 7, 8, 10, 11, 13, 14, 15, 16)
  */
 import { createServer } from "node:net";
 import type { AddressInfo, Socket } from "node:net";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { AgentMessenger } from "../../core/src/index.js";
 import { CONFIRM_TOOL_DESCRIPTOR } from "../../core/src/channel.js";
 
@@ -137,6 +137,24 @@ describe("scenario 1: 起動の前に on する", () => {
     expect(calls.length).toBeGreaterThan(0);
     await until(() => got.length > 0);
     expect(got).toEqual([1]);
+  });
+});
+
+describe("scenario 5: attach して ping を定義しない", () => {
+  it("holds up to 100 pings before the confirm (all acknowledged at once), sends them as kind=ping after it", async () => {
+    const pings = Array.from({ length: 105 }, (_, i) => msg(i + 1, "ping", `p${i + 1}`));
+    const a = await attached(pings);
+    await a.m.connect();
+    await until(() => a.isPolled());
+    await until(() => a.acked.length === 105);
+    expect(a.kinds().filter((k) => k !== "confirm")).toEqual([]); // nothing out before the confirm
+    await a.confirm();
+    await until(() => a.kinds().filter((k) => k === "ping").length === 100);
+    await tick(100);
+    const out = a.channel().filter((n) => n.params.meta.kind === "ping");
+    expect(out.length).toBe(100); // the limit
+    expect(out.map((n) => n.params.content)).toEqual(pings.slice(5).map((p) => p.text)); // the oldest 5 go
+    expect((await a.m.check_messages()).messages).toEqual([]); // not left unread
   });
 });
 
@@ -329,5 +347,34 @@ describe("scenario 16: keepalive は出さない", () => {
     await until(() => m.state().state === "connected");
     expect(called).toEqual([]);
     expect(acked).toEqual([]);
+  });
+});
+
+describe("scenario 13: handler が失敗する", () => {
+  it("retries after 1 s, then the gap doubles (1, 2, 4, 8, 16, 30, 30 s), not earlier", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      const { m } = await setup([msg(1, "pull")]);
+      const at: number[] = [];
+      m.on("message", () => {
+        at.push(Date.now());
+        throw new Error("boom");
+      });
+      await m.connect();
+      const flush = async (ms: number) => {
+        // real I/O settles between the fake-clock steps
+        for (let left = ms; left > 0; left -= 100) {
+          await vi.advanceTimersByTimeAsync(Math.min(100, left));
+          await new Promise<void>((r) => setImmediate(r));
+        }
+      };
+      for (let i = 0; i < 50 && at.length === 0; i++) await flush(100);
+      expect(at.length).toBe(1);
+      await flush(150_000);
+      const gaps = at.slice(1).map((t, i) => Math.round((t - at[i]) / 1000));
+      expect(gaps.slice(0, 7)).toEqual([1, 2, 4, 8, 16, 30, 30]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
