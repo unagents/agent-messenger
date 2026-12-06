@@ -299,7 +299,7 @@ describe("scenario 15: 起動の後に流れが切れる", () => {
     const onErr = (e: unknown) => errs.push(e);
     process.on("uncaughtException", onErr);
     try {
-      expect(() => m.on("error" as never, (() => {}) as never)).toThrow(TypeError);
+      expect(() => m.on("error" as never, (() => {}) as never)).toThrow(/INVALID_ARGUMENT: unknown event: error/);
       const off = m.on("state", (e) => {
         seen.push(e.state);
       });

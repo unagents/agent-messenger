@@ -7,10 +7,10 @@
  *   node scripts/nuxt-release-check.mjs
  *
  * Steps (each prints PASS / FAIL):
- *   1. `npm pack` packages/core and packages/nuxt (both 0.14.0).
+ *   1. `npm pack` packages/core and packages/nuxt (both 0.14.1).
  *   2. An empty Nuxt 4 app installs both tarballs with npm (the core tarball resolves the nuxt module's
  *      @unagents/messenger-core dependency, which is not on npm yet). npm first; if npm refuses (reason as INFO), bun
- *      install with `overrides` pointing at the core tarball (not needed by users once core 0.14.0 is on npm).
+ *      install with `overrides` pointing at the core tarball (not needed by users once core 0.14.1 is on npm).
  *      Every bare import of the nuxt tarball must be declared in its package.json (the work dir is inside the
  *      monorepo, whose node_modules would otherwise hide an undeclared dependency).
  *   3. The app is written like a user's: nuxt.config `messenger: { name, brokers: [<check broker>], protocols:
@@ -318,7 +318,7 @@ async function main() {
   for (const p of ["core", "nuxt"]) {
     const packed = JSON.parse(run("npm", ["pack", "--json", "--pack-destination", packDir], join(ROOT, "packages", p)));
     tgz[p] = join(packDir, packed[0].filename);
-    check(`npm pack packages/${p}`, existsSync(tgz[p]) && packed[0].version === "0.14.0", `${packed[0].filename} ${packed[0].size} B, ${packed[0].entryCount} files`);
+    check(`npm pack packages/${p}`, existsSync(tgz[p]) && packed[0].version === "0.14.1", `${packed[0].filename} ${packed[0].size} B, ${packed[0].entryCount} files`);
   }
 
   // 2. empty Nuxt 4 app, both tarballs
@@ -355,7 +355,7 @@ async function main() {
         bun = join(WORK, "bun", "node_modules", ".bin", "bun");
       }
       // bun resolves the nuxt module's @unagents/messenger-core from the registry (404 before publish) unless
-      // overridden; once core 0.14.0 is on npm the user needs no overrides
+      // overridden; once core 0.14.1 is on npm the user needs no overrides
       writePkg({ overrides: { "@unagents/messenger-core": `file:${tgz.core}` } });
       run(bun, ["install"], app);
       installed = `bun ${run(bun, ["--version"], app).trim()} install with overrides (npm failed; see INFO)`;
@@ -367,7 +367,7 @@ async function main() {
   if (!installed) return;
   const coreIn = JSON.parse(readFileSync(join(app, "node_modules", "@unagents", "messenger-core", "package.json"), "utf8")).version;
   const nested = existsSync(join(app, "node_modules", "@unagents", "messenger-nuxt", "node_modules", "@unagents", "messenger-core"));
-  check("the nuxt module uses the one core of the tarball (0.14.0, no nested copy)", coreIn === "0.14.0" && !nested, `core ${coreIn}, nested ${nested}`);
+  check("the nuxt module uses the one core of the tarball (0.14.1, no nested copy)", coreIn === "0.14.1" && !nested, `core ${coreIn}, nested ${nested}`);
   // every bare import of the nuxt tarball is declared (dependencies / peerDependencies) or comes with the host nuxt;
   // needed because the work dir is inside the monorepo, whose node_modules could resolve an undeclared one
   const modDir = join(app, "node_modules", "@unagents", "messenger-nuxt");

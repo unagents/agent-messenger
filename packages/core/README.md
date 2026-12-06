@@ -91,7 +91,11 @@ Before and after `connect()`:
   (the broker refused for another reason).
 
 Errors are `CodedError` (exported from `@unagents/messenger-core`, with the abort code `ABORTED`). They have a `code`,
-and `message` starts with `<CODE>: …`. Tell them apart with `instanceof CodedError` and `code`, not by the text:
+and `message` starts with `<CODE>: …`. Tell them apart with `instanceof CodedError` and `code`, not by the text.
+All errors the public methods throw are `CodedError`; a wrong argument is `INVALID_ARGUMENT` (it was a `TypeError` in
+0.14.0, so an importer that tests `instanceof TypeError` must test `code` instead), and a request the broker refused
+or that failed is `REQUEST_FAILED`. A second `connect()` while the first is still starting returns the same Promise;
+`close()` while `connect()` is running ends `connect()` with `ABORTED`.
 
 ```ts
 import { AgentMessenger, CodedError, ABORTED } from '@unagents/messenger-core'
@@ -151,13 +155,14 @@ through `state`.
 - **When it is acknowledged.** A handler that succeeds without calling `next()` acknowledges the message (you took it;
   `check_messages` no longer returns it). When it calls `next()`, the default behaviour's time of acknowledgement applies.
 - **Redelivery.** A handler that throws leaves the message unacknowledged; it is handed to the same handler again after
-  1 second, doubling up to 30 seconds. Handlers are called one message at a time, in order.
+  1 second, then 2, 4, 8, 16 and 30 seconds (30 from then on). A poll does not hand it over earlier, and the messages
+  behind it wait for it too. Handlers are called one message at a time, in order.
 - **Default behaviour** (an event you do not define). Passive: it keeps, announces or acknowledges what arrived, and it
   never sends a message to another peer (`/send-message` is not called) or makes a reply. Without `attach`:
   `message`, `push` and `peer_down` are kept unread for `check_messages`, and `ping` is dropped. With `attach` (and
   the channel): `message` is kept unread and announced (`kind=unread`) after the channel is confirmed, and acknowledged
   when `check_messages` takes it; `push` is written as a channel `kind=message` and acknowledged when written; `ping`
-  is written as `kind=ping` and acknowledged at once (up to 100 are held before the confirmation); `peer_down` is
+  is written as `kind=ping` and acknowledged at once (before the confirmation the gate holds up to 100 pings and writes them after it); `peer_down` is
   written as `kind=peer_down`. `state` does nothing (a log only) and never throws.
 
 ## Protocol definition: `protocol.json`
