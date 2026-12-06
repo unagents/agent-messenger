@@ -1,5 +1,5 @@
 import type { MessageMeta, PeerScope } from "@unagents/messenger-protocol";
-import { CLOSED, createMessengerClient, NOT_CONNECTED } from "./messenger.js";
+import { BROKER_TOO_OLD, CLOSED, createMessengerClient, NOT_CONNECTED } from "./messenger.js";
 import type { LinkStateEvent, MessengerClient, MessengerClientOptions, SendResult } from "./messenger.js";
 import { CodedError } from "./peer.js";
 import type { PeerState } from "./peer.js";
@@ -12,7 +12,8 @@ import type { LoadedDefinition } from "./load.js";
 import { normalizeVersion } from "./semver.js";
 import type { Logger } from "./resolve.js";
 import { normalizeBrokerUrl } from "./resolve.js";
-import { DEFAULT_HTTP_PORT } from "./constants.js";
+import { DEFAULT_HTTP_PORT, INVALID_ARGUMENT, REQUEST_FAILED } from "./constants.js";
+import { toCoded } from "./protocol-error.js";
 import { ALREADY_ATTACHED, attachTo, type AttachOptions, type McpServerLike } from "./attach.js";
 import { createToolSet, type ToolSet } from "./tools/toolset.js";
 import { INSTRUCTIONS } from "./tools/defs.js";
@@ -66,13 +67,20 @@ export type ProtocolArg =
 /** The startup notes `connect` uses (design 5.2, step 1 pin and step 5 protocols). */
 type StartupNotes = { checkFeatures: boolean; protocols: { repo: string; version?: string; name?: string; ref?: string }[]; pin: string | null; persist: boolean };
 
+/** the methods whose errors `toCoded` turns into CodedError (the constructor wraps them) */
+const CODED_METHODS = [
+  "set_name", "set_summary", "set_protocol", "unset_protocol", "set_broker", "list_peers", "send_message", "send_ping",
+  "check_messages", "get_protocol", "get_broker", "watch_peer", "unwatch_peer", "send", "ping", "listPeers", "setProtocol",
+  "unsetProtocol", "getProtocol", "getBroker", "setBroker", "setName", "setSummary", "checkMessages",
+];
+
 function fieldOf(arg: unknown, key: string): unknown {
   return typeof arg === "string" ? arg : arg !== null && typeof arg === "object" ? (arg as Record<string, unknown>)[key] : undefined;
 }
 
 function valueOf(arg: unknown, key: string): string {
   const v = fieldOf(arg, key);
-  if (typeof v !== "string") throw new TypeError(`${key} must be a string (got ${typeof v})`);
+  if (typeof v !== "string") throw new CodedError(`${INVALID_ARGUMENT}: ` + `${key} must be a string (got ${typeof v})`, INVALID_ARGUMENT);
   return v;
 }
 
@@ -81,9 +89,9 @@ function protocolOf(arg: unknown): string {
   if (typeof arg === "string") return arg;
   const p = optionalOf(arg, "protocol");
   const r = optionalOf(arg, "repo");
-  if (p !== undefined && r !== undefined && p !== r) throw new TypeError(`protocol and repo name the same thing (repo is an alias); got different values ("${p}", "${r}")`);
+  if (p !== undefined && r !== undefined && p !== r) throw new CodedError(`${INVALID_ARGUMENT}: ` + `protocol and repo name the same thing (repo is an alias); got different values ("${p}", "${r}")`, INVALID_ARGUMENT);
   const v = p ?? r;
-  if (v === undefined) throw new TypeError("protocol must be a string (got undefined)");
+  if (v === undefined) throw new CodedError(`${INVALID_ARGUMENT}: ` + "protocol must be a string (got undefined)", INVALID_ARGUMENT);
   return v;
 }
 
@@ -96,7 +104,7 @@ function noteOf(p: ProtocolArg): { repo: string; version?: string; name?: string
 
 function optionalOf(arg: unknown, key: string): string | undefined {
   const v = arg === undefined ? undefined : fieldOf(arg, key);
-  if (v !== undefined && typeof v !== "string") throw new TypeError(`${key} must be a string (got ${typeof v})`);
+  if (v !== undefined && typeof v !== "string") throw new CodedError(`${INVALID_ARGUMENT}: ` + `${key} must be a string (got ${typeof v})`, INVALID_ARGUMENT);
   return v;
 }
 
@@ -118,6 +126,19 @@ export class AgentMessenger {
     this.#startup = { checkFeatures: true, protocols: (protocols ?? []).map(noteOf), pin: null, persist: false };
     this.#log = rest.log ?? ((msg: string) => console.error(`[agent-messenger] ${msg}`));
     this.#c = createMessengerClient({ ...rest, startup: this.#startup, onState: (e) => this.#emitState(e) });
+    // every error a method gives out is a CodedError with a `<CODE>: …` message (spec messenger-methods); the tools keep their own text
+    const self = this as unknown as Record<string, unknown>;
+    for (const k of CODED_METHODS) {
+      const f = self[k] as (...a: unknown[]) => unknown;
+      self[k] = (...a: unknown[]): unknown => {
+        try {
+          const r = f.apply(this, a);
+          return r instanceof Promise ? r.catch((e: unknown) => Promise.reject(toCoded(e))) : r;
+        } catch (e) {
+          throw toCoded(e);
+        }
+      };
+    }
   }
 
   readonly #log: Logger;
@@ -334,7 +355,7 @@ export class AgentMessenger {
     else if (name in this.#msgHandlers) {
       this.#msgHandlers[name as MessageEventName].push(handler as MessageEventHandler);
       this.#syncInbox();
-    } else throw new TypeError(`unknown event: ${String(name)}`);
+    } else throw new CodedError(`${INVALID_ARGUMENT}: ` + `unknown event: ${String(name)}`, INVALID_ARGUMENT);
     return () => this.off(name as "state", handler as StateEventHandler);
   }
 
@@ -357,7 +378,7 @@ export class AgentMessenger {
     if (!this.#connecting) return "note";
     await this.#connecting;
     // close() won the race with connect (it resolves without a link): end like a closed client, send nothing
-    if (this.#closed) throw new Error("client closed");
+    if (this.#closed) throw new CodedError(`${CLOSED}: client closed`, CLOSED);
     return "send";
   }
 
@@ -366,15 +387,24 @@ export class AgentMessenger {
   }
 
   /** Start: find the broker, register (waiting out NAME_PENDING), open /events. Fails with a coded error (design 5.2). */
-  async connect(options: { signal?: AbortSignal } = {}): Promise<void> {
-    const p = this.#c.connect(options.signal ? { signal: options.signal } : undefined);
-    this.#connecting = p;
-    try {
-      await p;
-      this.#connected = true;
-    } finally {
-      if (this.#connecting === p) this.#connecting = null;
-    }
+  connect(options: { signal?: AbortSignal } = {}): Promise<void> {
+    // a second call during the start gets the same Promise (spec core-connection scenario 19); its signal is ignored
+    if (this.#connecting) return this.#connecting;
+    const inner = this.#c.connect(options.signal ? { signal: options.signal } : undefined);
+    const w: Promise<void> = inner.then(
+      () => {
+        if (!this.#closed) this.#connected = true;
+      },
+      (e) => {
+        throw toCoded(e);
+      }
+    );
+    this.#connecting = w;
+    const done = (): void => {
+      if (this.#connecting === w) this.#connecting = null;
+    };
+    w.then(done, done);
+    return w;
   }
 
   close(): Promise<void> {
@@ -486,7 +516,8 @@ export class AgentMessenger {
     try {
       r.watch = await this.watch_peer({ to: r.to_id ?? args.to });
     } catch (e) {
-      r.watch = { error: e instanceof Error ? e.message : String(e) };
+      // the data field keeps the 0.14.0 text ("Failed to watch: …"), without the code prefix of the thrown error
+      r.watch = { error: (e instanceof Error ? e.message : String(e)).replace(/^[A-Z_]+: (?=Failed to )/, "") };
     }
     return r;
   }
@@ -518,12 +549,12 @@ export class AgentMessenger {
     this.#ready();
     try {
       const r = await this.#c.watchPeer(String(args.to));
-      if (!r.ok) throw new Error(`Failed to watch: ${r.error ?? "unknown error"}`);
+      if (!r.ok) throw new CodedError(`${REQUEST_FAILED}: Failed to watch: ${r.error ?? "unknown error"}`, REQUEST_FAILED);
       return { target_id: r.target_id, target_name: r.target_name };
     } catch (e) {
-      if (isMissingRoute(e, WATCH_ROUTE)) throw new Error(unsupportedMessage(WATCH_ROUTE));
-      if (e instanceof Error && e.message.startsWith("Failed to watch: ")) throw e;
-      throw new Error(`Failed to watch: ${e instanceof Error ? e.message : String(e)}`);
+      if (isMissingRoute(e, WATCH_ROUTE)) throw new CodedError(`${BROKER_TOO_OLD}: ${unsupportedMessage(WATCH_ROUTE)}`, BROKER_TOO_OLD);
+      if (e instanceof CodedError) throw e;
+      throw new CodedError(`${REQUEST_FAILED}: Failed to watch: ${e instanceof Error ? e.message : String(e)}`, REQUEST_FAILED);
     }
   }
 
@@ -531,12 +562,12 @@ export class AgentMessenger {
     this.#ready();
     try {
       const r = await this.#c.unwatchPeer(String(args.to));
-      if (!r.ok) throw new Error(`Failed to unwatch: ${r.error ?? "unknown error"}`);
+      if (!r.ok) throw new CodedError(`${REQUEST_FAILED}: Failed to unwatch: ${r.error ?? "unknown error"}`, REQUEST_FAILED);
       return { removed: r.removed ?? 0 };
     } catch (e) {
-      if (isMissingRoute(e, UNWATCH_ROUTE)) throw new Error(unsupportedMessage(UNWATCH_ROUTE));
-      if (e instanceof Error && e.message.startsWith("Failed to unwatch: ")) throw e;
-      throw new Error(`Failed to unwatch: ${e instanceof Error ? e.message : String(e)}`);
+      if (isMissingRoute(e, UNWATCH_ROUTE)) throw new CodedError(`${BROKER_TOO_OLD}: ${unsupportedMessage(UNWATCH_ROUTE)}`, BROKER_TOO_OLD);
+      if (e instanceof CodedError) throw e;
+      throw new CodedError(`${REQUEST_FAILED}: Failed to unwatch: ${e instanceof Error ? e.message : String(e)}`, REQUEST_FAILED);
     }
   }
 

@@ -119,3 +119,8 @@ export function pushBodyError(mode: string | undefined, text: string | undefined
 
 /** The code before connect / before the registration (methods and tools; design 5.2, 形122 (5)). Re-exported by messenger.ts. */
 export const NOT_CONNECTED = "NOT_CONNECTED";
+
+/** A method called with an argument of the wrong type or value (AgentMessenger methods; message `INVALID_ARGUMENT: …`). */
+export const INVALID_ARGUMENT = "INVALID_ARGUMENT";
+/** The broker refused a request and gave no code of its own (message `REQUEST_FAILED: …`). */
+export const REQUEST_FAILED = "REQUEST_FAILED";

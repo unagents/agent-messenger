@@ -50,7 +50,7 @@ describe("AgentMessenger: before connect", () => {
 
   it("set_name rejects a non-string value", async () => {
     const m = make(fakeBroker(() => ({})));
-    await expect(m.set_name({ name: 1 as unknown as string })).rejects.toBeInstanceOf(TypeError);
+    await expect(m.set_name({ name: 1 as unknown as string })).rejects.toMatchObject({ name: "CodedError", code: "INVALID_ARGUMENT" });
   });
 });
 

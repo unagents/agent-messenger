@@ -7,7 +7,7 @@ import { createServer } from "node:net";
 import type { AddressInfo, Socket } from "node:net";
 import { Socket as UdpSocket } from "node:dgram";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AgentMessenger, loadConfig } from "../src/index.js";
+import { ABORTED, AgentMessenger, CodedError, loadConfig } from "../src/index.js";
 import type { LinkStateEvent } from "../src/index.js";
 import { discoverBrokers } from "../src/resolve.js";
 import { cfgEnv, fakeBroker, noLog, until } from "./helpers/fake-broker.js";
@@ -133,7 +133,7 @@ describe("19: connect() called twice during start", () => {
     const c2 = new AbortController();
     const p1 = m.connect({ signal: c1.signal });
     const p2 = m.connect({ signal: c2.signal });
-    // NOTE: AgentMessenger.connect is an async wrapper, so p2 is not the identical object (reported as a spec deviation)
+    expect(p2).toBe(p1); // the same Promise object
     await until(() => srv.opened() > 0);
     c2.abort();
     await new Promise((r) => setTimeout(r, 30));
@@ -146,15 +146,21 @@ describe("19: connect() called twice during start", () => {
 });
 
 describe("21: close() during connect()", () => {
-  it("the wait-for-hello timer is stopped and state is closed (the ABORTED rejection is a reported deviation)", async () => {
+  it("the connect() rejects with ABORTED, the wait-for-hello timer is stopped and state is closed", async () => {
     const srv = await holdServer();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
     const { m } = make(srv, {}, { keepaliveTimeoutMs: 600_000 });
     const p = m.connect();
-    p.catch(() => {});
+    const settled = p.then(
+      () => null,
+      (e: unknown) => e
+    );
     await vi.waitFor(() => expect(srv.opened()).toBeGreaterThan(0), { interval: 5 });
     await m.close();
-    await p.catch(() => {});
+    const err = await settled;
+    expect(err).toBeInstanceOf(CodedError);
+    expect((err as CodedError).code).toBe(ABORTED);
+    expect((err as CodedError).message.startsWith(`${ABORTED}: `)).toBe(true);
     expect(m.state().state).toBe("closed");
     expect(vi.getTimerCount()).toBe(0);
   });
@@ -197,6 +203,10 @@ describe("5/6 node face: UDP sends of the discovery", () => {
     expect(found).toEqual([]);
     const probes = send.mock.calls.filter((c) => [1, 2, 3].includes(c[1] as number));
     expect(probes).toHaveLength(3);
+    // same as 0.13.1 (tag v0.13.1, packages/client/src/resolve.ts: one sock.send(probe, port, host) per target, in the
+    // listed order, no resend): per destination 1 send, in order, with the same payload
+    expect(probes.map((c) => [c[1], c[2]])).toEqual([[1, "127.0.0.1"], [2, "127.0.0.1"], [3, "127.0.0.1"]]);
+    for (const c of probes) expect(JSON.parse(Buffer.from(c[0] as Buffer).toString())).toEqual({ "agent-messenger": "probe" });
   });
 });
 

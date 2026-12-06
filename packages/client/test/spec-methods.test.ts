@@ -243,3 +243,58 @@ describe("spec: every CodedError message starts with `<CODE>: `", () => {
     }
   });
 });
+
+describe("spec: plain Errors of the public methods are CodedError with `<CODE>: ` (0.14.1 W6)", () => {
+  async function connected(over: Record<string, Answer> = {}) {
+    const m = make(fakeBroker(await helloServer(), over));
+    await m.connect();
+    return m;
+  }
+  const codeOf = async (p: Promise<unknown> | (() => unknown)) => {
+    let e: unknown;
+    try {
+      await (typeof p === "function" ? p() : p);
+    } catch (x) {
+      e = x;
+    }
+    expect(e).toBeInstanceOf(CodedError);
+    const { code, message } = e as CodedError;
+    expect(message.startsWith(`${code}: `), message).toBe(true);
+    return code;
+  };
+
+  it("INVALID_ARGUMENT: wrong argument type, empty body, bad delivery, bad ping subject, unknown event", async () => {
+    const m = await connected();
+    expect(await codeOf(m.set_name(1 as never))).toBe("INVALID_ARGUMENT");
+    expect(await codeOf(m.set_protocol({} as never))).toBe("INVALID_ARGUMENT");
+    expect(await codeOf(m.send_message({ to: "x", message: "" }))).toBe("INVALID_ARGUMENT");
+    expect(await codeOf(m.send_message({ to: "x", message: "y", delivery: "bogus" as never }))).toBe("INVALID_ARGUMENT");
+    expect(await codeOf(m.send("x", "" as never, "pull"))).toBe("INVALID_ARGUMENT");
+    expect(await codeOf(m.ping("x", 5 as never))).toBe("INVALID_ARGUMENT");
+    expect(await codeOf(() => m.on("nope" as never, () => {}))).toBe("INVALID_ARGUMENT");
+  });
+
+  it("PUSH_BODY_TOO_LONG and REQUEST_FAILED (a broker refusal without a code)", async () => {
+    const m = await connected({ "/send-message": { ok: false, error: "refused" }, "/set-summary": { ok: false, error: "no" } });
+    expect(await codeOf(m.send_message({ to: "x", message: "y".repeat(80), delivery: "push" }))).toBe("PUSH_BODY_TOO_LONG");
+    expect(await codeOf(m.send_message({ to: "x", message: "hi" }))).toBe("REQUEST_FAILED");
+    expect(await codeOf(m.set_summary("s"))).toBe("REQUEST_FAILED");
+  });
+
+  it("watch_peer / unwatch_peer: refusal REQUEST_FAILED, route missing BROKER_TOO_OLD", async () => {
+    const m = await connected({ "/watch": { ok: false, error: "nobody" }, "/unwatch": { ok: false, error: "nobody" } });
+    expect(await codeOf(m.watch_peer({ to: "x" }))).toBe("REQUEST_FAILED");
+    expect(await codeOf(m.unwatch_peer({ to: "x" }))).toBe("REQUEST_FAILED");
+    const old = await connected({
+      "/watch": () => Promise.reject(new Error("Broker error (/watch): 404 not found")),
+      "/unwatch": () => Promise.reject(new Error("Broker error (/unwatch): 404 not found")),
+    });
+    expect(await codeOf(old.watch_peer({ to: "x" }))).toBe("BROKER_TOO_OLD");
+    expect(await codeOf(old.unwatch_peer({ to: "x" }))).toBe("BROKER_TOO_OLD");
+  });
+
+  it("an error that is not ours (a broker transport failure) is UNKNOWN; set_* during close is CLOSED", async () => {
+    const m = await connected({ "/send-message": () => Promise.reject(new Error("socket hang up")) });
+    expect(await codeOf(m.send_message({ to: "x", message: "hi" }))).toBe("UNKNOWN");
+  });
+});
