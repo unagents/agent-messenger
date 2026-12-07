@@ -28,6 +28,12 @@
 - `on("state", 5)` と `onMessage(5)` が、handler が関数かを確かめない。
 - `attach(null)` と `attach({})` が `MCP_ALREADY_CONNECTED` になる。
 
+## 既知の事: broker の揺れる test
+
+- `packages/broker/test/envelope.test.ts > mesh carries the envelope > a message sent on one broker reaches the peer of the other with its envelope` が、203 の確かめで 2 回のうち 1 回落ちた（17ms）。
+- broker の src は 0.14.0 から変わっておらず、今回は broker を出さない。
+- 202 で単独で 20 回続けて回した（`npx vitest run test/envelope.test.ts -t "<test の名前>"`）: 通った 20 回、落ちた 0 回。202 では再現しなかった。原因は未調査（203 での再現は未確認）。
+
 ## 足した test
 
 `it(` で数えて 40（`spec-methods` 14・`spec-events` 13・`spec-registration` 5・`spec-connection`（core）8）。R1 の直しで `packages/core/test/review-r1.test.ts` に 11 件（配り直しの順 1・constructor の `INVALID_ARGUMENT` 6・`carryOver` の待ち 1・`toCoded` と camelCase の `getProtocol` 3）。merge の後、`spec-events` の「未知の event 名で `on`」の期待を `TypeError` から `INVALID_ARGUMENT` の `CodedError` に合わせた。

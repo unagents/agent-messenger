@@ -68,12 +68,35 @@ differently.
 
 ## Methods
 
-`AgentMessenger` has thirteen methods with the names and the one-object argument of the MCP tools: `list_peers`,
+`AgentMessenger` has thirteen methods (and `state()`, below) with the names and the one-object argument of the MCP tools: `list_peers`,
 `send_message`, `send_ping`, `set_name`, `set_summary`, `check_messages`, `set_protocol`, `unset_protocol`,
 `get_protocol`, `get_broker`, `set_broker`, `watch_peer`, `unwatch_peer`. They return the data of the tool's result, not
 the tool's text (`list_peers` gives an array of peers). `set_name`, `set_summary`, `set_protocol`, `unset_protocol` and
 `set_broker` also take one string, used for the first key of the tool (`name`, `summary`, `repo`, `name`, `url`):
 `set_name('my-server')` is `set_name({ name: 'my-server' })` and returns `{ name: 'my-server' }`.
+
+The keys of the argument object are the keys of the MCP tool (`TOOL_DEFS`); `?` marks an optional key. A key not listed
+here (for example `text` for the message of `send_message`) is not read.
+
+| method | argument |
+| --- | --- |
+| `list_peers` | `{ scope?, protocol?, version? }` (`scope`: `all` / `host` / `directory` / `repo`) |
+| `send_message` | `{ to, message, delivery?, meta?, await_reply? }` (`delivery`: `pull` / `push`; `meta`: `{ protocol, version }`) |
+| `send_ping` | `{ to, subject? }` |
+| `set_name` | `{ name }` |
+| `set_summary` | `{ summary }` |
+| `check_messages` | none |
+| `set_protocol` | `{ repo, version? }` |
+| `unset_protocol` | `{ name? }` (all protocols when no name is given) |
+| `get_protocol` | `{ name, version? }` |
+| `get_broker` | none |
+| `set_broker` | `{ url?, persist? }` |
+| `watch_peer` / `unwatch_peer` | `{ to }` |
+
+`state()` is a fourteenth method, not an MCP tool, and takes no argument. It returns the link as it is now,
+`{ state, error }` (the same shape as the `state` event). `state` is one of `idle`, `starting`, `connected`,
+`reconnecting`, `old_broker`, `failed`, `closed`; `error` is a `CodedError` or `null`. `new AgentMessenger(...)` starts
+as `{ state: 'idle', error: null }`.
 
 Before and after `connect()`:
 
