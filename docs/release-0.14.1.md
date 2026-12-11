@@ -1,6 +1,6 @@
 # リリース 0.14.1（@unagents/messenger-core と @unagents/messenger-nuxt を出す）
 
-0.14.1 は 0.14.0 の直しの版。`@unagents/messenger-core` 0.14.1 と `@unagents/messenger-nuxt` 0.14.1 を一緒に npm に出す（nuxt は core 0.14.1 に普通の依存として頼る）。broker は 0.13 以降が要る（0.14.0 と同じ。0.12 の broker では `connect` が `BROKER_TOO_OLD` で失敗する）。公開（`npm publish`）は利用者の承認の後。tag は打っていない。
+0.14.1 は 0.14.0 の直しの版。`@unagents/messenger-core` 0.14.1 と `@unagents/messenger-nuxt` 0.14.1 を一緒に npm に出す（nuxt は core 0.14.1 に普通の依存として頼る）。broker は 0.13 以降が要る（0.14.0 と同じ。0.12 の broker では `connect` が `BROKER_TOO_OLD` で失敗する）。公開の承認: 2026-12-11、利用者の返事「出せ」で、core と nuxt の 0.14.1 の公開を承認。
 
 ## 版
 
@@ -28,6 +28,9 @@
 - `on("state", 5)` と `onMessage(5)` が、handler が関数かを確かめない。
 - `attach(null)` と `attach({})` が `MCP_ALREADY_CONNECTED` になる。
 
+- handler が失敗している最中に broker を切り替えると、retryWait の掃除の後に失敗した id が足される（`inbox.ts:292-300` 付近。switchCount の確かめが後ろに在る）。新しい broker に同じ id の message が来ると、retry の timer（最大 30 秒）まで止まる。message は失われず、順も崩れない。
+- `protocol-error.ts` の `toCoded` の comment は「cause keeps the original」と書くが、元の error に cause が在る時だけ引き継ぎ、元の error 自体は cause にならない。
+
 ## 既知の事: broker の揺れる test
 
 - `packages/broker/test/envelope.test.ts > mesh carries the envelope > a message sent on one broker reaches the peer of the other with its envelope` が、203 の確かめで 2 回のうち 1 回落ちた（17ms）。
@@ -53,5 +56,5 @@
 - nuxt の e2e（bun を含む）: 14 passed。
 - `core-release-check.mjs`: 39 passed, 0 failed。`nuxt-release-check.mjs`: 30 passed, 0 failed。
 - tarball（`release-0.14.1/`）:
-  - `unagents-messenger-core-0.14.1.tgz` shasum 0f95ed7cdbc67181a01f2b98f0672659f0dcaa5f、19 files
+  - `unagents-messenger-core-0.14.1.tgz` shasum 3d9019efffa00d86d8242bfba03e44cc356e44d8、19 files
   - `unagents-messenger-nuxt-0.14.1.tgz` shasum b51e6f68a1ec05aadba1c245d080ec72bd8d6354、21 files
