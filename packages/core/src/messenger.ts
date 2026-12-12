@@ -337,7 +337,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
   let startWatch: ((s: StreamState, e?: StreamError) => void) | null = null;
   const stream = createEventStream({
     getUrl: () => broker.getUrl(),
-    getOwner: () => ({ pid: process.pid, hostname: peer.hostname }),
+    getOwner: () => ({ pid: peer.pid ?? process.pid, hostname: peer.hostname }),
     getPeerId: () => {
       streamGen = regGen;
       return peer.id;
@@ -570,7 +570,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     }
     try {
       const decls = wireDecls(protocols);
-      const r = await broker.post("/heartbeat", { id: peer.id as string, pid: process.pid, hostname: peer.hostname, ...(decls === undefined ? {} : { protocols: decls }) });
+      const r = await broker.post("/heartbeat", { id: peer.id as string, pid: peer.pid ?? process.pid, hostname: peer.hostname, ...(decls === undefined ? {} : { protocols: decls }) });
       if (r && r.ok === false) {
         log(`Heartbeat rejected (${r.error}) — re-registering`);
         await reresolveFor(seen, "heartbeat rejected");
