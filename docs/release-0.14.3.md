@@ -43,4 +43,10 @@
 - `npm run build`・`npm run typecheck`: 通った（エラー 0）。
 - test: protocol 44、core 113、client 431、broker 225、nuxt 78、cli 36。全て通った。
 - `node scripts/e2e-mcp.mjs --no-native`: 103 passed, 0 failed。
-- e2e(bun)・nuxt の e2e・core-release-check・nuxt-release-check: 未（203 で取る）。
+- 203（host proA1706、bun 1.4.2）での実測。数は release/0.14.3 の 48b0a97 で取った物（fefe0c1 との差は version と記録だけ）。
+  - e2e(bun): 103 passed, 0 failed（`E2E_RUNTIME_BIN=<bun> node scripts/e2e-mcp.mjs --no-native`）。
+  - nuxt の e2e: 14 passed（`E2E_BUN=<bun> E2E_RUNTIME_BIN=<bun> npx vitest run -c vitest.e2e.config.ts`。E2E_BUN が無いと 11 passed・3 skipped）。
+  - core-release-check: 39 / 0。
+  - nuxt-release-check: 30 / 0（`NUXT_CHECK_BUN=<bun>`）。
+- 版をまたいだ確かめ（broker は 48b0a97、client は 0.12.5 の 52acc6c の JS 版）: pull の 3 通で知らせが毎回 1 回だけ出た。送り手が登録を外した後の知らせにも host が付いた。受け手を止めて 2 秒後に同じ名前で起こし直すと、残した未読が届いた。
+- 独立 review: R1（202）と R2（203）とも要修正 0。R2 は別の host で npm pack し、tarball の sha1 6 つが記録と一致した。
