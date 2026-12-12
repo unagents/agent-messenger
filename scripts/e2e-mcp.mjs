@@ -521,7 +521,7 @@ async function mcpFlow(a, b, aName, bName) {
   const t1 = `hello ${bName} from ${aName} ${Date.now()}`;
   const x1 = await exchange(a, b, bName, t1);
   check(`${a.label} → ${b.label}: send_message`, !x1.sent.isError && x1.sent.text.startsWith(`Message sent to ${bName} (`), x1.sent.text);
-  check(`${b.label}: kind=unread event (content, count, from_name, from_id)`, !!x1.unread && /^未読 \d+ 件。check_messages で読む$/.test(x1.unread.content) && !!x1.unread.meta.count && !!x1.unread.meta.from_id, JSON.stringify(x1.unread));
+  check(`${b.label}: kind=unread event (content, count, from_name, from_id)`, !!x1.unread && /^未読 \d+ 件（最新 #\d+・.+・通知 \d+）。check_messages で読む$/.test(x1.unread.content) && !!x1.unread.meta.count && !!x1.unread.meta.from_id, JSON.stringify(x1.unread));
   check(`${b.label}: receives (check_messages / channel)`, x1.viaCheck || x1.viaChannel, x1.viaCheck ? "via check_messages" : x1.viaChannel ? `via channel push; check_messages said "${x1.checkText}"` : x1.checkText);
 
   const t2 = `hello ${aName} from ${bName} ${Date.now()}`;
@@ -930,7 +930,7 @@ async function main() {
     const s3 = await sender.tool("send_message", { to: "e2e-channel", message: t3 });
     check(`${sender.label} → channel peer: send_message`, !s3.isError, s3.text);
     const u3 = await c.waitChannel((p) => p?.meta?.kind === "unread");
-    check("channel: kind=unread (pull: content and meta)", !!u3 && u3.content === "未読 1 件。check_messages で読む" && u3.meta.count === "1" && u3.meta.from_name === senderName && !!u3.meta.from_id && !u3.content.includes(t3), JSON.stringify(u3));
+    check("channel: kind=unread (pull: content and meta)", !!u3 && /^未読 1 件（最新 #\d+・.+・通知 1）。check_messages で読む$/.test(u3.content) && u3.meta.count === "1" && u3.meta.from_name === senderName && !!u3.meta.from_id && !u3.content.includes(t3), JSON.stringify(u3));
     const r3 = await c.tool("check_messages");
     check("channel: check_messages returns the pulled text", r3.text.includes(t3), r3.text.split("\n")[0]);
 
