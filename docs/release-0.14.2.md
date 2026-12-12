@@ -1,6 +1,18 @@
-# リリース 0.14.2（broker・protocol・core・nuxt。client（stdio）は利用者に確かめ中）
+# リリース 0.14.2（broker・protocol・core・nuxt を 2026-12-12 に publish）
 
-0.14.2 は broker の直し（名前の受け継ぎ・残した message・mesh）と、未読の知らせの文の直し。出す物は決めていない: broker・protocol・core・nuxt。client（stdio）は利用者に確かめ中。npm への公開・tag はまだしていない。
+0.14.2 は broker の直し（名前の受け継ぎ・残した message・mesh）と、未読の知らせの文の直し。出す物: broker・protocol・core・nuxt の 0.14.2（2026-12-12 に publish）。client（stdio）・native・cli は出さない（client の知らせの文の届け方は利用者に確かめ中）。master への取り込み・tag はまだしていない。
+
+## 公開の承認
+
+- 2026-12-12、利用者の返事「A」。内容: 未読が消える件を直す（停止・再起動の後に同じ名前で登録し直すと、それまでの未読が届く。知らせの文も毎回変える）。broker の新しい版を出し、202 の broker も入れ替える。
+
+## 公開した tarball
+
+- 作った commit: 0f0a15c（a005fd9 は cli の test だけの直しで、tarball に影響しない）。
+- protocol: shasum 8da269349056104f26f5b0e2586269dc112d23a6（file 4）
+- broker: shasum 476a32202e8de8c67c8a1d1ef8685eb76a9dfac1（file 8）
+- core: shasum f3562b0c7d4e5e7a0fc0bef1f4bd8c95efd2c441（file 19）
+- nuxt: shasum d9979e100fcca69eab719970959bc0bc9f7b5cda（file 21）
 
 ## 版
 
@@ -40,6 +52,9 @@
 - (c) 形103 の直しで、外れた複製は最長 10 秒（同期の間隔込みで 10〜15 秒）一覧に残り、その間の送信は受け付けられる（名前が在れば後で held になる）。`peer_down`(timeout) もその分遅れる。
 - (d) 同じ名前の古い複製が残っている間に新しい直接の peer が作られると、後でその複製が消えた時の message は held に入り、同じ名前の peer が居ても次の登録し直しまで渡らない（期限で消える）。
 - (e) bun の e2e の script（branch `feature/e2e-matrix` の `scripts/e2e-mcp.mjs`）は、新しい知らせの文に合わせて直した。
+- (f) 0.13 以降の client が `/events` の stream を張り直している最中（再接続の待ちは最大 10 秒）に、同じ名前で 2 つ目が来ると、生きていても名前を受け継がれる（`handlers.ts` の `isGoneFast`。受け継ぎで id と message は保たれる）。
+- (g) `movePeer`（set_name の受け継ぎ）と mesh の id の移りで、`lastReq`・`streamOpen` の古い id の entry が消えずに残る（broker の再起動まで。数は peer の入れ替わりの回数だけ）。
+- (h) client の test `resolve.test.ts > config file brokers list is used when no env` が 1 度だけ落ちた（再実行で通る）。
 
 ## 確かめ（2026-12-12、`release/0.14.2`）
 
@@ -48,3 +63,4 @@
 - `node scripts/e2e-mcp.mjs --no-native`: 97 passed, 0 failed。golden（`packages/client/test/fixtures/stdio-surface.json`）は不変。
 - `core-release-check.mjs`: 39 passed, 0 failed。`nuxt-release-check.mjs`: 30 passed, 0 failed。
 - 別の host（R2）: test 2 回とも全て通過。e2e(node) 97/0、e2e(bun) 103/0、nuxt の e2e 14。古い client 0.12.3・0.13.1 で、受け手を kill して 80 秒後に同じ名前で起こし直すと、未確認だった message が送り手の id・送った時刻・本文を変えずに届いた。
+- 最後の独立 review（R3、別の host、0f0a15c）: 要修正 0。古い client 0.12.3・0.13.1 の実物で、kill の 2 秒後の起こし直しが約 0.3〜0.4 秒で使え、未確認の message が本文・送り手の id・時刻を変えずに 1 通ずつ届いた。生きている持ち主の名前は取られなかった（0.13.1 で 5 秒、0.12.3 の poll 中に 10 秒）。tarball の shasum は 4 つとも一致。
