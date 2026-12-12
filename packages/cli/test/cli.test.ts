@@ -436,10 +436,11 @@ describe("status / peers / send / discover (real client package, TypeScript brok
   });
 
   it("status", async () => {
+    const BROKER_VERSION = (JSON.parse(readFileSync(fileURLToPath(new URL("../../broker/package.json", import.meta.url)), "utf8")) as { version: string }).version;
     const r = await runCli(["status"], env);
     expect(r.status, r.stderr).toBe(0);
     expect(r.stderr).toMatch(/installing @unagents\/messenger-client@latest/);
-    expect(r.stdout.trim()).toBe(`Broker: ok v0.13.1 id=test-broker (0 peer(s)) at http://127.0.0.1:${broker.port} (via env)`);
+    expect(r.stdout.trim()).toBe(`Broker: ok v${BROKER_VERSION} id=test-broker (0 peer(s)) at http://127.0.0.1:${broker.port} (via env)`);
   });
 
   it("peers", async () => {
