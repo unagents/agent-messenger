@@ -7,10 +7,11 @@
 #   systemctl --user enable --now agent-messenger-broker.service
 #   loginctl enable-linger $USER   # keep it running without a login session
 #
-# Runs through the loader: npx fetches @unagents/messenger (Verdaccio),
-# which fetches the legacy body @agent-hand/messenger-core (Gitea Packages;
-# see legacy/loader/loader.js — not the 0.14 core package @unagents/messenger-core). Adjust the npx
-# path if it differs on the host (`which npx`).
+# Runs through the CLI: npx fetches @unagents/messenger (the 0.9+ CLI,
+# packages/cli), which fetches and caches the broker package
+# @unagents/messenger-broker and runs it. (The legacy loader that fetches the
+# legacy body is @agent-hand/messenger, see legacy/loader/loader.js; not used
+# here.) Adjust the npx path if it differs on the host (`which npx`).
 
 [Unit]
 Description=agent-messenger broker (Claude Code session messaging)

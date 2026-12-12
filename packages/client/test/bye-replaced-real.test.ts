@@ -72,6 +72,8 @@ function makeClient(name: string, heartbeatMs: number, n: string) {
     AGENT_MESSENGER_CONFIG: join(dir, `c-${n}.json`),
     AGENT_MESSENGER_CLIENT_STATE: join(dir, `s-${n}.json`),
   });
+  // a holder silent past the NAME_PENDING wait (a stalled process): set directly, the env value is capped at 15 s (形87)
+  cfg.heartbeatIntervalMs = heartbeatMs;
   const rec = { events: [] as number[], states: [] as StreamState[], failed: [] as CodedError[] };
   const client = createMessengerClient({
     config: cfg,
@@ -156,6 +158,14 @@ it("(c) name inherited: the previous process gets no push for the new holder and
     await sleep((first.retry_after_ms ?? 20_000) + 200);
     const heir = await post<{ id: string }>("/register", req);
     expect(heir.id).toBe(oldId); // the takeover: the heir continues with the previous id (design 00 chapter 7)
+    // design 形82: the previous process's pid@hostname no longer matches the registration of that id
+    const hbOld = await post<{ ok: boolean; error?: string }>("/heartbeat", { id: oldId, pid: process.pid, hostname: client.peer.hostname });
+    expect(hbOld).toEqual({ ok: false, error: "unknown peer (re-register)" });
+    const evOld = await fetch(`http://127.0.0.1:${port}/events?id=${oldId}&pid=${process.pid}&hostname=${encodeURIComponent(client.peer.hostname)}`, {
+      headers: { authorization: `Bearer ${TOKEN}` },
+    });
+    expect(evOld.status).toBe(404);
+    await evOld.body?.cancel();
     // the new holder is alive: it heartbeats, so the old process's re-registration ends in NAME_TAKEN
     hb = setInterval(() => void post("/heartbeat", { id: heir.id }).catch(() => {}), 500);
     // the old process's stream was closed by bye(replaced) (quietly, no reconnect)

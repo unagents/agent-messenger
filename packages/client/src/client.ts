@@ -22,7 +22,7 @@ export interface StartClientOptions {
 export async function startClient(options: StartClientOptions = {}): Promise<void> {
   const env: Env = options.env ?? (process.env as Env);
   const log: Logger = options.log ?? ((msg: string) => console.error(`[agent-messenger] ${msg}`));
-  const cfg = loadConfig(env);
+  const cfg = loadConfig(env, options.log); // 形97 (5): the caller's log, else stderr
   let cleaningUp = false;
 
   const host = createStdioHost({

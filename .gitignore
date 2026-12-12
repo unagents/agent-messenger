@@ -4,3 +4,4 @@ node_modules/
 dist/
 release/
 packages/client-*/bin/
+.test-tmp/

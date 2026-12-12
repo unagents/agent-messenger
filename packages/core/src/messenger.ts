@@ -57,7 +57,7 @@ export interface MessengerClientOptions {
   env?: Env;
   /** Log sink (default: stderr, prefixed `[agent-messenger] `). */
   log?: Logger;
-  /** Already loaded configuration (used by startClient). Default `loadConfig(env)`. */
+  /** Already loaded configuration (used by startClient). Default `loadConfig(env, log)`. */
   config?: ClientConfig;
   /** Initial peer name (default: config name, `AGENT_MESSENGER_NAME`). */
   name?: string;
@@ -252,7 +252,7 @@ async function ensureBroker(
 export function createMessengerClient(options: MessengerClientOptions = {}): MessengerClient {
   const env: Env = options.env ?? (process.env as Env);
   const log: Logger = options.log ?? ((msg: string) => console.error(`[agent-messenger] ${msg}`));
-  const cfg: ClientConfig = options.config ?? loadConfig(env);
+  const cfg: ClientConfig = options.config ?? loadConfig(env, options.log); // 形97 (5): the caller's log, else stderr
   const autoStart = options.autoStartBroker === true;
   /** a broker named by AGENT_MESSENGER_HOST is named like options.brokers, except for the stdio host (UC5) */
   const envNamed = options.startEnvLocalBroker !== true;
@@ -337,6 +337,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
   let startWatch: ((s: StreamState, e?: StreamError) => void) | null = null;
   const stream = createEventStream({
     getUrl: () => broker.getUrl(),
+    getOwner: () => ({ pid: process.pid, hostname: peer.hostname }),
     getPeerId: () => {
       streamGen = regGen;
       return peer.id;
@@ -569,7 +570,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     }
     try {
       const decls = wireDecls(protocols);
-      const r = await broker.post("/heartbeat", decls === undefined ? { id: peer.id as string } : { id: peer.id as string, protocols: decls });
+      const r = await broker.post("/heartbeat", { id: peer.id as string, pid: process.pid, hostname: peer.hostname, ...(decls === undefined ? {} : { protocols: decls }) });
       if (r && r.ok === false) {
         log(`Heartbeat rejected (${r.error}) — re-registering`);
         await reresolveFor(seen, "heartbeat rejected");

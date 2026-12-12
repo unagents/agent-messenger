@@ -15,6 +15,7 @@ import type { Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { loadConfig } from "../../core/src/config.js";
 import { protocolHash } from "../../core/src/hash.js";
 import type { InboundMessage } from "../../core/src/inbox.js";
 import { createMessengerClient } from "../../core/src/messenger.js";
@@ -291,8 +292,12 @@ describe("library API as a server: re-sending definitions", () => {
   it("set_protocol that meets 'unknown peer' re-registers, re-sends what was declared, and then succeeds", async () => {
     // OS-picked port
     const { proc: b, port: p } = await startBrokerPort(brokerEnv(0, join(dir, "unk-broker.json")));
-    // no heartbeat within the test: only the explicit re-send after register can bring the first definition back
-    const c = createMessengerClient({ env: envFor(p, "unk-srv", { AGENT_MESSENGER_HEARTBEAT_MS: "60000" }), log: () => {} });
+    // no heartbeat within the test: only the explicit re-send after register can bring the first definition back.
+    // The env cap (形87, 15 s) does not reach a config set directly.
+    const env = envFor(p, "unk-srv");
+    const cfg = loadConfig(env);
+    cfg.heartbeatIntervalMs = 60_000;
+    const c = createMessengerClient({ env, config: cfg, log: () => {} });
     try {
       await c.connect();
       await c.setProtocol(repo("unk0", "1.0.0", "first doc", "unk-first"));
@@ -372,7 +377,7 @@ describe("a 0.9 broker (no protocol routes)", () => {
 
       await sleep(700); // a few heartbeats
       expect(seen.some((s) => s.path === "/heartbeat")).toBe(true);
-      for (const s of seen.filter((x) => x.path === "/heartbeat")) expect(s.body).toEqual({ id: "old-me" });
+      for (const s of seen.filter((x) => x.path === "/heartbeat")) expect(s.body).toEqual({ id: "old-me", pid: process.pid, hostname: expect.any(String) }); // pid@hostname: design 形82
       expect("protocols" in seen.filter((x) => x.path === "/register")[0].body).toBe(false);
       // the unfiltered listPeers() keeps the old request
       expect("protocol" in seen.filter((x) => x.path === "/list-peers").pop()!.body).toBe(false);

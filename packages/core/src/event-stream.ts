@@ -254,6 +254,8 @@ export interface EventStreamOptions {
   getUrl(): string;
   /** Current peer id (`null` = not registered). */
   getPeerId(): string | null;
+  /** The registering process's pid / hostname, sent with `/events` (design 形82). */
+  getOwner?(): { pid: number; hostname: string };
   token: string;
   log: Logger;
   /** GET /health of the current broker (`null` = unreachable). */
@@ -399,7 +401,9 @@ export function createEventStream(opts: EventStreamOptions): EventStream {
   function open(base: string, id: string, g: number) {
     let u: URL;
     try {
-      u = new URL(`${base}${EVENTS_ROUTE}?id=${encodeURIComponent(id)}`);
+      const owner = opts.getOwner?.();
+      const who = owner ? `&pid=${owner.pid}&hostname=${encodeURIComponent(owner.hostname)}` : "";
+      u = new URL(`${base}${EVENTS_ROUTE}?id=${encodeURIComponent(id)}${who}`);
     } catch (e) {
       lost(streamError("STREAM_LOST", String(e)));
       return;

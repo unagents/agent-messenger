@@ -15,6 +15,9 @@ export const EVENTS_ROUTE = "/events" as const;
 export interface EventsQuery {
   /** Peer id returned by `/register`. */
   id: string;
+  /** The registering process's `pid` / `hostname` (design 形82): a mismatch is answered 404 unknown peer. Optional. */
+  pid?: number;
+  hostname?: string;
 }
 
 /** `Content-Type` of a `/events` response. */
