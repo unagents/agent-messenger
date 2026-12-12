@@ -34,7 +34,8 @@
 
 ## 既知の事（0.14.x の候補）
 
-- (a) 古い client（0.12.3・0.13.1）は名前の衝突の答え（200 で `ok:false`、`NAME_PENDING`・`NAME_TAKEN`）を読めず、「Registered as peer undefined」のまま道具が使えない。持ち主が死んでいれば heartbeat の再登録で約 30〜40 秒後に使える様になる（別の host で 30.6 秒では未だ、40.6 秒で使えた）。broker の側だけでは古い client を見分けられないので、今は直さない。
+- (a) 古い client（0.12.3・0.13.1）は名前の衝突の答え（200 で `ok:false`、`NAME_PENDING`・`NAME_TAKEN`）を読めず、「Registered as peer undefined」のまま道具が使えない。ただし前の持ち主が死んでいれば、起こし直しの直後に名前を受け継ぐ（`fix/fast-takeover`。別の実測で、kill の 2 秒後の起こし直しが 0.13 秒・0.23 秒で使えた）。死んだとみなす条件: 直接の持ち主で、`/events` の stream が開いておらず、最後の要求（register・heartbeat・poll・stream）から 1.5 秒（`FAST_TAKEOVER_MS`）を超える。生きている持ち主の名前は今どおり `NAME_PENDING`・`NAME_TAKEN`。同じ名前が生きている間の 2 つ目は、古い client では今どおり「Registered as peer undefined」のまま。
+- (a2) 生きた持ち主が 1.5 秒を超えて黙っていた時（poll の止まり、stream の 1.5 秒を超える切断）は、持ち主が死んだ物とみなされ、同じ名前の後から来た物に名前を取られる。
 - (b) mesh をまたいで渡し直す時だけ、受け側の broker が message の id を振り直す（送り手の id・送った時刻・本文は保つ）。同じ broker の中の渡し直しでは id は変わらない。
 - (c) 形103 の直しで、外れた複製は最長 10 秒（同期の間隔込みで 10〜15 秒）一覧に残り、その間の送信は受け付けられる（名前が在れば後で held になる）。`peer_down`(timeout) もその分遅れる。
 - (d) 同じ名前の古い複製が残っている間に新しい直接の peer が作られると、後でその複製が消えた時の message は held に入り、同じ名前の peer が居ても次の登録し直しまで渡らない（期限で消える）。

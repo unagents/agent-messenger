@@ -28,6 +28,7 @@
 - 封筒（envelope。0.14.0〜）は mesh の同期と fallback の relay でもそのまま運ぶ。受け口（`/mesh/sync`・`/relay-messages`）で通らない封筒は封筒だけを落とし、message は積み、broker ログに warn を出す。
 - 既知の制限: `/send-message` は push の封筒と 51 文字以上の push を断るが、mesh と relay の受け口ではどちらも断らない（送り元の broker で確かめ済みの前提）。
 - 既知の制限: 名前を受け継いだ（0.14.0〜。`NAME_PENDING` の後の再試行で前の持ち主の複製 peer を引き取った）後も、元の broker には同じ id・同じ名前の直の登録が残る（元の broker の heartbeat 切れで消えるまで。手当てしない）。
+- 名前の早い受け継ぎ（0.14.2〜）: 同じ名前の直接の持ち主が全て死んだとみなせる時は、`NAME_PENDING` を挟まず、登録の要求でその場で名前を受け継ぐ。死んだとみなす条件は、直接の持ち主（mesh の複製でない）で、`/events` の stream が開いておらず、最後の要求（register・heartbeat・poll・stream の開閉）から 1.5 秒（`FAST_TAKEOVER_MS`）を超える事。生きている持ち主の名前は今どおり `NAME_PENDING`・`NAME_TAKEN`。既知の事: 生きた持ち主が 1.5 秒を超えて黙った時（poll の止まり、stream の 1.5 秒を超える切断）は、同じ名前の後から来た物に取られる。
 
 ## broker の接続制御（0.11.0〜）
 
