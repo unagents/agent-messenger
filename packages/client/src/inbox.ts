@@ -72,6 +72,13 @@ export function createInbox(opts: {
   let carriedNotified = false;
   let dispatching = false;
   let stopped = false;
+  /** poll / checkMessages / carryOver run one at a time: an overlapping fetch would send a second unread notice for the same message */
+  let chain: Promise<unknown> = Promise.resolve();
+  function exclusive<T>(fn: () => Promise<T>): Promise<T> {
+    const run = chain.then(fn, fn);
+    chain = run.catch(() => {});
+    return run;
+  }
 
   async function lookupSender(fromId: string): Promise<Peer | null> {
     try {
@@ -136,7 +143,7 @@ export function createInbox(opts: {
     }
   }
 
-  async function poll(push: boolean) {
+  async function pollOnce(push: boolean) {
     if (stopped || !peer.id) return;
     const result = await broker.post("/poll-messages", { id: peer.id });
     for (const msg of result.messages) {
@@ -145,7 +152,7 @@ export function createInbox(opts: {
       const entry: InboundMessage = {
         ...msg,
         from_name: msg.from_name || sender?.name || "",
-        from_hostname: sender?.hostname ?? "",
+        from_hostname: sender?.hostname || msg.from_hostname || "",
         from_summary: sender?.summary ?? "",
         from_cwd: sender?.cwd ?? "",
       };
@@ -166,8 +173,8 @@ export function createInbox(opts: {
     else if (push) await notifyUnread();
   }
 
-  async function checkMessages(): Promise<InboundMessage[]> {
-    await poll(false);
+  async function checkMessagesOnce(): Promise<InboundMessage[]> {
+    await pollOnce(false);
     const buffered = await broker.post("/get-buffered-messages", { id: peer.id as string });
     for (const m of buffered.messages) {
       if (m.mode === "ping") {
@@ -175,7 +182,7 @@ export function createInbox(opts: {
         continue;
       }
       if (!localBuffer.some((b) => b.id === m.id)) {
-        const entry: InboundMessage = { ...m, from_hostname: "", from_summary: "", from_cwd: "" };
+        const entry: InboundMessage = { ...m, from_hostname: m.from_hostname ?? "", from_summary: "", from_cwd: "" };
         markProtocol(entry);
         localBuffer.push(entry);
       }
@@ -195,9 +202,9 @@ export function createInbox(opts: {
     return out;
   }
 
-  async function carryOver() {
+  async function carryOverOnce() {
     try {
-      await poll(false);
+      await pollOnce(false);
     } catch {
       // old broker unreachable: keep what we already hold
     }
@@ -223,6 +230,10 @@ export function createInbox(opts: {
   function stop() {
     stopped = true;
   }
+
+  const poll = (push: boolean) => exclusive(() => pollOnce(push));
+  const checkMessages = () => exclusive(checkMessagesOnce);
+  const carryOver = () => exclusive(carryOverOnce);
 
   return { poll, checkMessages, onMessage, carryOver, stop };
 }
