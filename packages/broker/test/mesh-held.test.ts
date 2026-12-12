@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, test } from "vitest";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { request } from "node:http";
-import { createServer } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Message, Peer } from "@unagents/messenger-protocol";
@@ -23,15 +22,10 @@ function tmp(): string {
   return d;
 }
 
+// ports assigned to this work unit (brokers 7931-7934); used in turn, the tests run one after another
+let nextPort = 0;
 function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const s = createServer();
-    s.once("error", reject);
-    s.listen(0, "127.0.0.1", () => {
-      const port = (s.address() as { port: number }).port;
-      s.close(() => resolve(port));
-    });
-  });
+  return Promise.resolve(7931 + (nextPort++ % 4));
 }
 
 async function until<T>(fn: () => Promise<T | false | undefined> | T | false | undefined, what: string, ms = 4000): Promise<T> {
@@ -141,11 +135,6 @@ async function meshNodes(specs: (string | [string, { mesh?: boolean }])[]): Prom
   }
   return out;
 }
-
-afterEach(async () => {
-  while (brokers.length) await brokers.pop()!.close();
-  while (dirs.length) rmSync(dirs.pop()!, { recursive: true, force: true });
-});
 
 afterEach(async () => {
   while (brokers.length) await brokers.pop()!.close();
