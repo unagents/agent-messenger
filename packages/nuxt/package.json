@@ -1,6 +1,6 @@
 {
   "name": "@unagents/messenger-nuxt",
-  "version": "0.14.2",
+  "version": "0.14.3",
   "description": "Nuxt module for agent-messenger: one Nuxt server = one peer (the AgentMessenger of @unagents/messenger-core).",
   "type": "module",
   "license": "MIT",
@@ -30,7 +30,7 @@
     "test:e2e": "vitest run -c vitest.e2e.config.ts"
   },
   "dependencies": {
-    "@unagents/messenger-core": "0.14.2",
+    "@unagents/messenger-core": "0.14.3",
     "@nuxt/kit": "^4.5.2"
   },
   "peerDependencies": {
@@ -51,8 +51,8 @@
     "@nuxt/schema": "4.5.2",
     "@nuxt/test-utils": "^4.4.0",
     "@nuxtjs/mcp-toolkit": "0.24.2",
-    "@unagents/messenger-broker": "0.14.2",
-    "@unagents/messenger-core": "0.14.2",
+    "@unagents/messenger-broker": "0.14.3",
+    "@unagents/messenger-core": "0.14.3",
     "hookable": "^5.5.3",
     "nuxt": "4.5.2",
     "zod": "^4.1.13"

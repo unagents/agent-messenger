@@ -48,7 +48,8 @@ export function toCoded(e: unknown, fallback = "UNKNOWN"): CodedError {
   if (e instanceof CodedError) return e;
   const x = e as { codeHint?: unknown; code?: unknown } | null;
   // `codeHint` is ours; a bare `code` counts only when it is one of the codes of core / the broker (a Node system error's
-  // `ECONNREFUSED` and the like are not): anything else is the fallback, and `cause` keeps the original
+  // `ECONNREFUSED` and the like are not): anything else is the fallback. The original's own `cause` (if it has one) is
+  // carried over; the original error itself does not become the `cause`
   const code = typeof x?.codeHint === "string" ? x.codeHint : typeof x?.code === "string" && KNOWN_CODES.has(x.code) ? x.code : fallback;
   let msg = errorMessage(e);
   if (!msg.startsWith(`${code}: `)) {

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "vitest";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { FEATURE_ENVELOPE, INVALID_ENVELOPE } from "@unagents/messenger-protocol";
@@ -121,10 +122,21 @@ describe("broker carries the envelope", () => {
   });
 });
 
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const s = createServer();
+    s.once("error", reject);
+    s.listen(0, "127.0.0.1", () => {
+      const port = (s.address() as { port: number }).port;
+      s.close(() => resolve(port));
+    });
+  });
+}
+
 describe("mesh carries the envelope", () => {
   test("a message sent on one broker reaches the peer of the other with its envelope", async () => {
     mkdirSync(ROOT, { recursive: true });
-    const ports = [47931, 47932];
+    const ports = [await freePort(), await freePort()]; // not fixed numbers: a fixed port taken by another process fails the test at once
     const members = ports.map((p) => `http://127.0.0.1:${p}`);
     const posts = [];
     for (const [i, port] of ports.entries()) {

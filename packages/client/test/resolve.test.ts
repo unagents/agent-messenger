@@ -3,12 +3,38 @@
  * `broker=<url> (<local|remote>, via <source>)` on stderr at startup.
  */
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createSocket } from "node:dgram";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { baseEnv, BROKER_BIN, McpTestClient, sleep, startBroker } from "./helpers.js";
 
 const base = baseEnv();
+
+/** A port the OS just handed out and nobody listens on: not a number picked at random, which another process may hold. */
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const s = createServer();
+    s.once("error", reject);
+    s.listen(0, "127.0.0.1", () => {
+      const port = (s.address() as { port: number }).port;
+      s.close(() => resolve(port));
+    });
+  });
+}
+
+/** A UDP port the OS just handed out (discovery is UDP): a fixed one is answered by a broker left over from another run. */
+function freeUdpPort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const s = createSocket("udp4");
+    s.once("error", reject);
+    s.bind(0, "127.0.0.1", () => {
+      const port = s.address().port;
+      s.close(() => resolve(port));
+    });
+  });
+}
 
 async function startAndCapture(env: Record<string, string | undefined>) {
   const c = new McpTestClient(env);
@@ -42,9 +68,10 @@ describe("resolve", () => {
 
   it("config file brokers list is used when no env (source config)", async () => {
     const dir = mkdtempSync(join(tmpdir(), "am-resolve-"));
-    const port = String(18600 + Math.floor(Math.random() * 500));
+    const port = String(await freePort());
+    const deadPort = await freePort(); // the first entry of the list: nothing listens on it
     const cfg = join(dir, "config.json");
-    writeFileSync(cfg, JSON.stringify({ brokers: [`http://127.0.0.1:${Number(port) + 1}`, `127.0.0.1:${port}`] }));
+    writeFileSync(cfg, JSON.stringify({ brokers: [`http://127.0.0.1:${deadPort}`, `127.0.0.1:${port}`] }));
     const env = {
       ...base,
       AGENT_MESSENGER_PORT: port,
@@ -96,7 +123,7 @@ describe("resolve", () => {
 
   it("falls back to 127.0.0.1 and auto-launches a local broker with AGENT_MESSENGER_BROKER_CMD", async () => {
     const dir = mkdtempSync(join(tmpdir(), "am-resolve-"));
-    const port = String(19950 + Math.floor(Math.random() * 40));
+    const port = String(await freePort());
     // wrapper: record the broker pid so the test can stop the detached daemon
     const pidFile = join(dir, "broker.pid");
     const wrapper = join(dir, "broker-wrapper.mjs");
@@ -110,7 +137,7 @@ describe("resolve", () => {
       AGENT_MESSENGER_BIND: "127.0.0.1",
       AGENT_MESSENGER_STATE: join(dir, "b.json"),
       AGENT_MESSENGER_CONFIG: join(dir, "missing.json"),
-      AGENT_MESSENGER_DISCOVERY_PORT: "19998",
+      AGENT_MESSENGER_DISCOVERY_PORT: String(await freeUdpPort()),
       AGENT_MESSENGER_DISCOVERY_ADDR: "127.0.0.1",
       AGENT_MESSENGER_DISCOVERY_TIMEOUT_MS: "300",
       AGENT_MESSENGER_BROKER_CMD: `${process.execPath} ${wrapper}`,
@@ -123,12 +150,17 @@ describe("resolve", () => {
       expect(err).toMatch(/Starting local broker daemon\.\.\./);
       expect(err).toMatch(/Broker started/);
       expect(err).toMatch(new RegExp(`broker=http://127\\.0\\.0\\.1:${port} \\(local, via local fallback\\)`));
-      brokerPid = Number(readFileSync(pidFile, "utf8"));
       const h = await fetch(`http://127.0.0.1:${port}/health`).then((r) => r.json() as Promise<{ status: string; peers: number }>);
       expect(h.status).toBe("ok");
       expect(h.peers).toBe(1);
       await c.close();
     } finally {
+      // read the pid file first so the daemon is stopped even when an assertion failed
+      try {
+        brokerPid = Number(readFileSync(pidFile, "utf8")) || null;
+      } catch {
+        // wrapper never wrote it
+      }
       if (brokerPid) {
         try {
           process.kill(brokerPid, "SIGTERM");

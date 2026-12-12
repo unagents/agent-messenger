@@ -237,4 +237,33 @@ describe("inbox: a switch found in the fetch clears the acknowledged ids (A3 dec
     expect(out.map((m) => m.text)).toEqual(["from a"]);
     s.inbox.stop();
   });
+
+  // 0.14.3 (d): a handler that fails while the broker switched must not put its old id in retryWait: the new broker's
+  // message with the same id would wait for the retry timer (1 s, doubling up to 30 s)
+  for (const how of ["fetch", "carryOver"] as const) {
+    it(`0.14.3 (d): a handler failing across a ${how} switch does not hold the new broker's same id`, async () => {
+      const s = setup();
+      let release = () => {};
+      const gate = new Promise<void>((r) => (release = r));
+      s.inbox.onMessage(async (m: InboundMessage) => {
+        if (m.text === "from a") {
+          await gate;
+          throw new Error("handler failed");
+        }
+      });
+      s.next["http://a"] = [msg(12, "from a")];
+      const first = s.inbox.poll(false);
+      await new Promise((r) => setTimeout(r, 20));
+      if (how === "carryOver") await s.inbox.carryOver();
+      s.switchTo("http://b");
+      s.next["http://b"] = [msg(12, "from b")];
+      await s.inbox.poll(false);
+      release();
+      await first;
+      await new Promise((r) => setTimeout(r, 300)); // well under the 1 s retry delay
+      expect(s.seen).toContain("from b");
+      expect(s.acks.filter((a) => a.url === "http://b")).toEqual([{ url: "http://b", ids: [12] }]);
+      s.inbox.stop();
+    });
+  }
 });

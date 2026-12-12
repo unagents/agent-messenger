@@ -290,6 +290,9 @@ export function createInbox(opts: {
             ok = false;
           }
           if (!ok) {
+            // the broker switched while the handler ran: the entry is in `carried`, its id means nothing on the new
+            // one. Booking it in retryWait would hold the new broker's same id until the retry timer (up to 30 s)
+            if (switchCount !== switchSeen) continue;
             failed = true;
             retryWait.add(entry.id);
             // the ones behind it wait for the retry too (order): stop here from the first pass on
@@ -401,7 +404,7 @@ export function createInbox(opts: {
       const entry: InboundMessage = {
         ...msg,
         from_name: msg.from_name || sender?.name || "",
-        from_hostname: sender?.hostname ?? "",
+        from_hostname: sender?.hostname || msg.from_hostname || "",
         from_summary: sender?.summary ?? "",
         from_cwd: sender?.cwd ?? "",
       };
@@ -463,7 +466,7 @@ export function createInbox(opts: {
         continue;
       }
       if (!localBuffer.some((b) => b.id === m.id)) {
-        const entry: InboundMessage = { ...m, from_hostname: "", from_summary: "", from_cwd: "" };
+        const entry: InboundMessage = { ...m, from_hostname: m.from_hostname ?? "", from_summary: "", from_cwd: "" };
         markProtocol(entry);
         localBuffer.push(entry);
       }

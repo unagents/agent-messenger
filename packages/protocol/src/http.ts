@@ -91,6 +91,11 @@ export interface Message {
   /** Sender peer id, or `"cli"` when sent from the CLI. */
   from_id: string;
   from_name: string;
+  /**
+   * Host of the sender, kept by the broker when the message was sent by a registered peer (0.14.3): the receiver
+   * shows it even after the sender has unregistered. Missing for the CLI, an older broker, or a relayed message.
+   */
+  from_hostname?: string;
   to_id: string;
   text: string;
   /**

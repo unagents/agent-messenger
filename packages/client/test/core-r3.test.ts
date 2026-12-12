@@ -250,29 +250,33 @@ describe("形96: startup step 6 (hello) and the noted persist", () => {
 
 describe("形98: a stopped connect leaves no late work behind", () => {
   it("(1) an abort during the first health check does not start the local broker", async () => {
-    const { mkdtempSync, existsSync } = await import("node:fs");
+    const { mkdtempSync, existsSync, rmSync } = await import("node:fs");
     const { join } = await import("node:path");
     const { tmpdir } = await import("node:os");
     const dir = mkdtempSync(join(tmpdir(), "f98-"));
-    const marker = join(dir, "spawned");
-    let answerHealth: (v: unknown) => void = () => {};
-    const b = fakeBroker(() => ({ id: "a" }), () => new Promise((r) => (answerHealth = r)));
-    const m = new AgentMessenger({
-      env: cfgEnv,
-      log: noLog,
-      brokerClient: b as never,
-      autoStartBroker: true,
-      startEnvLocalBroker: true, // the stdio host's start path: without the abort check it would start the broker
-      config: { ...loadConfig(cfgEnv), stateDir: dir, brokerCmd: `touch ${marker}` },
-    });
-    const ac = new AbortController();
-    const p = m.connect({ signal: ac.signal });
-    await tick(10);
-    ac.abort();
-    await expect(p).rejects.toMatchObject({ code: "ABORTED" });
-    answerHealth(null); // the broker is not there: without the check the stopped connect would start it now
-    await tick(300);
-    expect(existsSync(marker)).toBe(false);
+    try {
+      const marker = join(dir, "spawned");
+      let answerHealth: (v: unknown) => void = () => {};
+      const b = fakeBroker(() => ({ id: "a" }), () => new Promise((r) => (answerHealth = r)));
+      const m = new AgentMessenger({
+        env: cfgEnv,
+        log: noLog,
+        brokerClient: b as never,
+        autoStartBroker: true,
+        startEnvLocalBroker: true, // the stdio host's start path: without the abort check it would start the broker
+        config: { ...loadConfig(cfgEnv), stateDir: dir, brokerCmd: `touch ${marker}` },
+      });
+      const ac = new AbortController();
+      const p = m.connect({ signal: ac.signal });
+      await tick(10);
+      ac.abort();
+      await expect(p).rejects.toMatchObject({ code: "ABORTED" });
+      answerHealth(null); // the broker is not there: without the check the stopped connect would start it now
+      await tick(300);
+      expect(existsSync(marker)).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("(2) a stopped connect's late resolution does not move the URL of the connect called again", async () => {

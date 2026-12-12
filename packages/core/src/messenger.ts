@@ -5,7 +5,7 @@ import type { MessageMeta, PeerScope, StreamError, StreamHandlers, StreamState, 
 import { createBrokerClient } from "./broker.js";
 import type { BrokerInfo } from "./broker-info.js";
 import type { BrokerClient } from "./broker.js";
-import { DEFAULT_HTTP_PORT, FALLBACK_ENV, INVALID_ARGUMENT, KEEPALIVE_TIMEOUT_MS, NOT_CONNECTED, PUSH_BODY_TOO_LONG, pushBodyError, REQUEST_FAILED, RESOLVE_RETRY_MS } from "./constants.js";
+import { DEFAULT_HTTP_PORT, FALLBACK_ENV, INVALID_ARGUMENT, KEEPALIVE_TIMEOUT_MS, NOT_CONNECTED, PUSH_BODY_TOO_LONG, pushBodyError, REQUEST_FAILED, RESOLVE_RETRY_MS, STREAM_TOUCH_MS } from "./constants.js";
 import { isLocalHost, loadConfig } from "./config.js";
 import type { ClientConfig, Env } from "./config.js";
 import { createEventStream } from "./event-stream.js";
@@ -357,6 +357,12 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       await fetchMessages();
     },
     onState: (s, e) => {
+      // 0.14.3: no stream open = the broker hears nothing from us but the 15 s heartbeat: touch it every second
+      if (s === "streaming") {
+        streamedOnce = true;
+        stopTouch();
+      } else if (s === "backoff" && e?.code === "UNAUTHORIZED") stopTouch();
+      else if (streamedOnce) startTouch();
       // the stream is the link now: a lost stream starts the grace period, a hello ends it
       if (s === "backoff" && e?.code === "STREAM_LOST") noteFailure();
       else if (s === "streaming") noteOk();
@@ -375,6 +381,37 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     beforeConnect: () => recoverLoop(),
     ...options.streamTiming,
   });
+
+  /** A heartbeat while the stream is down (answer ignored: the regular heartbeat acts on a rejection). */
+  let touchTimer: ReturnType<typeof setTimeout> | null = null;
+  /** the first hello came: from then on a stream that is not open is a re-opening, not the start (the start's wait is bounded by connect) */
+  let streamedOnce = false;
+  let touching = false;
+  function touch() {
+    if (touching || closed || failed || resolving || streamReplaced || !peer.id) return;
+    touching = true;
+    broker
+      .post("/heartbeat", { id: peer.id, pid: peer.pid ?? process.pid, hostname: peer.hostname })
+      .catch(() => {})
+      .finally(() => {
+        touching = false;
+      });
+  }
+  // a chain of timeouts, not an interval (the stream replaced the poll: the heartbeat is the only interval)
+  function touchTick() {
+    if (!touchTimer) return;
+    touchTimer = setTimeout(touchTick, STREAM_TOUCH_MS);
+    touch();
+  }
+  function startTouch() {
+    if (touchTimer || closed || failed || !peer.id) return;
+    touchTimer = setTimeout(touchTick, STREAM_TOUCH_MS);
+    touch();
+  }
+  function stopTouch() {
+    if (touchTimer) clearTimeout(touchTimer);
+    touchTimer = null;
+  }
 
   function noteFailure() {
     if (failSince !== null) return;
@@ -451,6 +488,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     log(`Re-registration failed, stopped: ${e.message}`);
     if (heartbeatTimer) clearInterval(heartbeatTimer);
     heartbeatTimer = null;
+    stopTouch();
     stream.stop();
     if (!closed) setLink("failed", e);
   }
@@ -639,6 +677,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
   async function undoStart(): Promise<void> {
     // the start has failed: stop its re-resolve before the undo, so a late /register cannot slip past it (形105 (1))
     startFail?.abort();
+    stopTouch();
     if (!peer.id) return;
     if (protocols.declared.length > 0) await unsetProtocolDef(protocolEnv).catch(() => {});
     await broker.post("/unregister", { id: peer.id }).catch(() => {});
@@ -791,6 +830,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
 
   async function doClose(cp: Promise<void>, error?: CodedError): Promise<void> {
     closed = true;
+    stopTouch();
     setLink("closed", error ?? null);
     closeAbort.abort();
     inbox.stop();

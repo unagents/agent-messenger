@@ -100,6 +100,12 @@ export const FEATURE_EVENTS = "events";
 export const KEEPALIVE_TIMEOUT_MS = 30_000;
 export const RECONNECT_MIN_MS = 500;
 export const RECONNECT_MAX_MS = 10_000;
+/**
+ * While the /events stream is not open, the client sends a heartbeat this often (0.14.3): the broker takes over the name
+ * of a holder with no stream and no request for 1.5 s, and a live client that is only re-opening its stream (backoff up
+ * to RECONNECT_MAX_MS) must not look gone. 1 s like the 0.12 poll.
+ */
+export const STREAM_TOUCH_MS = 1000;
 export const EVENT_LINE_MAX_BYTES = 64 * 1024;
 
 /**

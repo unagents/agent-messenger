@@ -351,6 +351,8 @@ export class BrokerHandlers {
   private movePeer(fromId: string, toId: string): void {
     this.state.peers.delete(fromId);
     this.disconnected.delete(fromId);
+    this.lastReq.delete(fromId);
+    this.streamOpen.delete(fromId);
     this.opts.onPeerRemoved?.(fromId);
     for (const m of this.state.messages) {
       if (m.to_id === fromId && m.acknowledged === 0) {
@@ -383,6 +385,7 @@ export class BrokerHandlers {
       id: this.state.nextMsgId++,
       from_id: target.id,
       from_name: target.name,
+      ...(target.hostname ? { from_hostname: target.hostname } : {}),
       to_id: watcherId,
       text: JSON.stringify(notice),
       mode: PEER_DOWN_MODE,
@@ -733,10 +736,13 @@ export class BrokerHandlers {
       if (!checked) return { ok: false, error: "invalid meta: expected {protocol: string, version: string}, each at most 128 characters" };
       meta = checked;
     }
+    // the sender's host is kept in the message: the sender may unregister before the receiver looks it up
+    const senderHost = body.from_id ? this.state.peers.get(body.from_id)?.hostname : undefined;
     const msg: Message = {
       id: this.state.nextMsgId++,
       from_id: body.from_id ?? "cli",
       from_name: body.from_name ?? "",
+      ...(senderHost ? { from_hostname: senderHost } : {}),
       to_id: peer.id,
       text: body.text ?? "",
       mode,
@@ -1045,6 +1051,8 @@ export class BrokerHandlers {
         // messages queued for it go to the origin (meshOutbox), the old process's stream is closed
         this.state.takenAt.delete(p.id);
         this.disconnected.delete(p.id);
+        this.lastReq.delete(p.id);
+        this.streamOpen.delete(p.id);
         this.opts.onPeerRemoved?.(p.id);
         for (const m of this.state.messages) if (m.to_id === p.id && m.acknowledged === 0) m.delivered = 0;
         if (this.state.watches.length) this.state.watches = this.state.watches.filter((w) => w.watcher_id !== p.id);
