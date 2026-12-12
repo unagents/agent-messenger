@@ -25,11 +25,13 @@ export function confirmEvent(token: string): ChannelEvent {
 /**
  * `seq`: the notice's serial number within the process (the gate counts it, +1 per notice), so two notices with the
  * same count and the same latest message still differ in text (the receiving side may drop a repeated text).
+ * Optional: without it (the 0.14.1 two-argument call) the text has no 「・通知 N」 and the meta has no `seq`.
  */
-export function unreadEvent(latest: InboundMessage, count: number, seq: number): ChannelEvent {
+export function unreadEvent(latest: InboundMessage, count: number, seq?: number): ChannelEvent {
   const from = latest.from_name || latest.from_id;
+  const notice = seq === undefined ? "" : `・通知 ${seq}`;
   return {
-    content: `未読 ${count} 件（最新 #${latest.id}・${from}・通知 ${seq}）。check_messages で読む`,
+    content: `未読 ${count} 件（最新 #${latest.id}・${from}${notice}）。check_messages で読む`,
     meta: channelMeta({ kind: "unread", count, latest_id: latest.id, seq, from_name: latest.from_name, from_id: latest.from_id, protocol: latest.meta?.protocol, protocol_warning: latest.protocol_warning }),
   };
 }

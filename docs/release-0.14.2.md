@@ -27,16 +27,23 @@
 
 ## 環境変数（broker、残した message）
 
-- `AGENT_MESSENGER_HELD_TTL_MS`: 残す期間。
+- `AGENT_MESSENGER_HELD_TTL_MS`: 残す期間（既定 43200000 = 12 時間）。
 - `AGENT_MESSENGER_HELD_MAX_PER_NAME`: 1 名前あたりの件数の上限（既定 200）。
 - `AGENT_MESSENGER_HELD_MAX_BYTES_PER_NAME`: 1 名前あたりの本文の合計の上限（既定 1 MiB）。
 - `AGENT_MESSENGER_HELD_MAX_TOTAL`: 全体の件数の上限（既定 1000）。
 
+## 既知の事（0.14.x の候補）
+
+- (a) 古い client（0.12.3・0.13.1）は名前の衝突の答え（200 で `ok:false`、`NAME_PENDING`・`NAME_TAKEN`）を読めず、「Registered as peer undefined」のまま道具が使えない。持ち主が死んでいれば heartbeat の再登録で約 30〜40 秒後に使える様になる（別の host で 30.6 秒では未だ、40.6 秒で使えた）。broker の側だけでは古い client を見分けられないので、今は直さない。
+- (b) mesh をまたいで渡し直す時だけ、受け側の broker が message の id を振り直す（送り手の id・送った時刻・本文は保つ）。同じ broker の中の渡し直しでは id は変わらない。
+- (c) 形103 の直しで、外れた複製は最長 10 秒（同期の間隔込みで 10〜15 秒）一覧に残り、その間の送信は受け付けられる（名前が在れば後で held になる）。`peer_down`(timeout) もその分遅れる。
+- (d) 同じ名前の古い複製が残っている間に新しい直接の peer が作られると、後でその複製が消えた時の message は held に入り、同じ名前の peer が居ても次の登録し直しまで渡らない（期限で消える）。
+- (e) bun の e2e の script（branch `feature/e2e-matrix` の `scripts/e2e-mcp.mjs`）は、新しい知らせの文に合わせて直した。
+
 ## 確かめ（2026-12-12、`release/0.14.2`）
 
 - `npm ci`・`npm run build`・`npm run typecheck`: 通った。
-- test を 3 回続けた: protocol 44、core 103、client 429、broker 208、nuxt 78。3 回とも全て通った。
+- test: protocol 44、core 104、client 429、broker 208、nuxt 78。全て通った。
 - `node scripts/e2e-mcp.mjs --no-native`: 97 passed, 0 failed。golden（`packages/client/test/fixtures/stdio-surface.json`）は不変。
-- e2e（bun 1.4.5、feature/e2e-matrix の `e2e-mcp.mjs`）: 101 passed, 2 failed。落ちた 2 件は古い知らせの文を期待する物（kind=unread event、channel kind=unread）で、新しい文になった為。現在の `scripts/e2e-mcp.mjs` は新しい文に合わせてある。
-- nuxt の e2e（bun を含む）: 14 passed。
 - `core-release-check.mjs`: 39 passed, 0 failed。`nuxt-release-check.mjs`: 30 passed, 0 failed。
+- 別の host（R2）: test 2 回とも全て通過。e2e(node) 97/0、e2e(bun) 103/0、nuxt の e2e 14。古い client 0.12.3・0.13.1 で、受け手を kill して 80 秒後に同じ名前で起こし直すと、未確認だった message が送り手の id・送った時刻・本文を変えずに届いた。
