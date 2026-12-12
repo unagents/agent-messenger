@@ -171,10 +171,29 @@ describe("channel event shapes (3.4)", () => {
   };
 
   it("unread", () => {
-    const ev = unreadEvent(msg({ meta: { protocol: "x", version: "1" } }), 3);
-    expect(ev.content).toBe("未読 3 件。check_messages で読む");
-    expect(ev.meta).toEqual({ kind: "unread", count: "3", from_name: "bob", from_id: "p-bob", protocol: "x" });
+    const ev = unreadEvent(msg({ id: 7, meta: { protocol: "x", version: "1" } }), 3, 2);
+    expect(ev.content).toBe("未読 3 件（最新 #7・bob・通知 2）。check_messages で読む");
+    expect(ev.meta).toEqual({ kind: "unread", count: "3", latest_id: "7", seq: "2", from_name: "bob", from_id: "p-bob", protocol: "x" });
     safe(ev);
+  });
+
+  it("unread: same count and sender, next notice differs (seq grows); warning line shape unchanged", async () => {
+    const sent: ChannelEvent[] = [];
+    const gate = createChannelGate({ send: async (ev) => void sent.push(ev), log: () => {}, onGiveUp: () => {}, newToken: () => "t" });
+    await gate.start();
+    await gate.call("confirm_channel", { token: "t" }, async () => ({ content: [] }));
+    const m = msg({ id: 7 });
+    await gate.notifier.unread(m, 2);
+    await gate.notifier.unread(m, 2);
+    const u = sent.filter((e) => e.meta.kind === "unread");
+    expect(u.length).toBe(2);
+    expect(u[0].content).not.toBe(u[1].content);
+    expect(u.map((e) => e.meta.seq)).toEqual(["1", "2"]);
+    expect(u[0].content).toMatch(/^未読 2 件（最新 #7・bob・通知 1）。check_messages で読む$/);
+    // the warning line (the center strips it with /^\[agent-messenger warning\][^\n]*\n?/) is not part of the unread text
+    const w = "[agent-messenger warning] protocol version mismatch: you sent a@1.0.0, this server serves a@1.1.0";
+    expect(w.replace(/^\[agent-messenger warning\][^\n]*\n?/, "")).toBe("");
+    expect(u[0].content).not.toContain("[agent-messenger warning]");
   });
 
   it("message", () => {

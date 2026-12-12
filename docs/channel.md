@@ -61,7 +61,7 @@ CHANNEL_UNCONFIRMED: channel の確認が済んでいない。確認の出来事
 | kind | 本文 | 属性 | 受け側の対応 |
 |---|---|---|---|
 | `confirm` | 起動時の確認の文 | `token` | `confirm_channel(token)` を呼ぶ |
-| `unread` | `未読 N 件。check_messages で読む` | `count`, `from_name`, `from_id`, `protocol`（在る時だけ） | `check_messages` で本文を読む |
+| `unread` | `未読 N 件（最新 #<id>・<送り手>・通知 <通し番号>）。check_messages で読む`（通し番号は process の中で知らせごとに増え、続けて届く知らせの文は同じ件数・同じ送り手でも変わる） | `count`, `latest_id`, `seq`, `from_name`, `from_id`, `protocol`（在る時だけ） | `check_messages` で本文を読む |
 | `message` | 送られた本文（`delivery: "push"`） | `message_id`, `from_name`, `from_id`, `reply_to`, `protocol`, `sent_at` | 読んで対応。返信は `send_message(to: reply_to)` |
 | `ping` | `subject`（無ければ `ping`） | `from_name`, `from_id` | 対応・返信は不要 |
 | `peer_down` | `<name> が落ちた（待っていた返答は来ない）` | `peer_name`, `peer_id`, `reason`（`timeout` / `unregistered`） | 返答は来ない前提で次を判断する |
@@ -76,7 +76,7 @@ CHANNEL_UNCONFIRMED: channel の確認が済んでいない。確認の出来事
 例:
 
 ```
-<channel source="agent-messenger" kind="unread" count="2" from_name="master-cap" from_id="a1b2c3">未読 2 件。check_messages で読む</channel>
+<channel source="agent-messenger" kind="unread" count="2" latest_id="41" seq="3" from_name="master-cap" from_id="a1b2c3">未読 2 件（最新 #41・master-cap・通知 3）。check_messages で読む</channel>
 <channel source="agent-messenger" kind="message" message_id="42" from_name="master-cap" from_id="a1b2c3" reply_to="a1b2c3" sent_at="…">本文</channel>
 <channel source="agent-messenger" kind="ping" from_name="cap-1" from_id="d4e5f6">task-12</channel>
 <channel source="agent-messenger" kind="peer_down" peer_name="cap-1" peer_id="d4e5f6" reason="timeout">cap-1 が落ちた（待っていた返答は来ない）</channel>

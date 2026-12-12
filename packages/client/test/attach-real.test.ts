@@ -168,7 +168,7 @@ describe("attach through AgentMessenger (real inbox, real broker)", () => {
     expect(await until(() => s.kinds().includes("unread"), 3000)).toBe(true);
     await sleep(300);
     const unread = s.channel().filter((n) => n.params.meta.kind === "unread");
-    expect(unread.map((n) => n.params.content)).toEqual(["未読 3 件。check_messages で読む"]);
+    expect(unread.map((n) => n.params.content)).toEqual([expect.stringMatching(/^未読 3 件（最新 #\d+・.+・通知 \d+）。check_messages で読む$/)]);
     await s.m.redeliverKept();
     await sleep(300);
     expect(s.kinds().filter((k) => k === "unread").length).toBe(1);
