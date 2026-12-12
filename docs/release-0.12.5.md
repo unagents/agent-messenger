@@ -79,3 +79,9 @@ Based on release/0.12.4 (52acc6c). Published set: `@unagents/messenger-client@0.
 - Re-point the dist-tag to the previous version: `npm dist-tag add <name>@0.12.4 release-0.12` (both names).
 - `npm unpublish` follows the registry rules (e.g. the 72-hour limit). Do not use it in principle; notify with `npm deprecate <name>@0.12.5 "<reason>"` instead.
 - To roll back the resident broker on 202 (if it was switched): set `AGENT_MESSENGER_BROKER_SPEC` in the systemd user unit to the previous version, then `systemctl --user daemon-reload` and `systemctl --user restart agent-messenger-broker.service`.
+
+## Publish result
+
+- Published on 2026-12-12 at 23:44Z from the user's Mac as user tamamushi; visible in the registry at 23:49Z. npm on the Mac is 8.11.0. No OTP was requested.
+- All four (`@unagents/messenger-client`, `-client-linux-x64`, `-client-darwin-arm64`, `@unagents/messenger`) exited 0 with `--tag release-0.12`; the registry dist.shasum matches the recorded sha1 for each.
+- `latest` stays 0.13.1 for all four; `release-0.12` is now 0.12.5. The `release-0.12` tags of client-linux-x64 and client-darwin-arm64 are newly created by this publish.
