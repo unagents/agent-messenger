@@ -401,7 +401,7 @@ export function createInbox(opts: {
       const entry: InboundMessage = {
         ...msg,
         from_name: msg.from_name || sender?.name || "",
-        from_hostname: sender?.hostname ?? "",
+        from_hostname: sender?.hostname || msg.from_hostname || "",
         from_summary: sender?.summary ?? "",
         from_cwd: sender?.cwd ?? "",
       };
@@ -463,7 +463,7 @@ export function createInbox(opts: {
         continue;
       }
       if (!localBuffer.some((b) => b.id === m.id)) {
-        const entry: InboundMessage = { ...m, from_hostname: "", from_summary: "", from_cwd: "" };
+        const entry: InboundMessage = { ...m, from_hostname: m.from_hostname ?? "", from_summary: "", from_cwd: "" };
         markProtocol(entry);
         localBuffer.push(entry);
       }
