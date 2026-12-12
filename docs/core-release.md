@@ -38,7 +38,7 @@ node scripts/core-release-check.mjs
 （`CORE_CHECK_KEEP=1` で残す）。npm の cache は `npm_config_cache` が在ればそれ、無ければ `.core-release-check/npmcache`。
 port は `CORE_CHECK_PORT`（既定 29911。常設の 79xx を避ける）。起こした broker は終わりに SIGTERM で止める。
 
-nuxt module（`@unagents/messenger-nuxt` 0.14.2。core と一緒に出す）の公開前の確かめは `node scripts/nuxt-release-check.mjs`
+nuxt module（`@unagents/messenger-nuxt` 0.14.3。core と一緒に出す）の公開前の確かめは `node scripts/nuxt-release-check.mjs`
 （全部 PASS で `NUXT RELEASE CHECK OK`）。中身と流し方は `docs/nuxt-release.md`。
 
 ## 版を上げる時に変える所（0.14.0）
@@ -57,7 +57,7 @@ nuxt module（`@unagents/messenger-nuxt` 0.14.2。core と一緒に出す）の�
 
 ```sh
 cd packages/core && npm publish --access public
-cd ../nuxt && npm publish --access public   # core の後（nuxt は core 0.14.2 に依る）
+cd ../nuxt && npm publish --access public   # core の後（nuxt は core 0.14.3 に依る）
 ```
 
 公開の後、`npm view @unagents/messenger-core@<版>` と、空の project への `npm install @unagents/messenger-core@<版>` で

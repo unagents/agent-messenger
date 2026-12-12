@@ -33,6 +33,6 @@
     "citty": "^0.1.6"
   },
   "devDependencies": {
-    "@unagents/messenger-protocol": "0.14.2"
+    "@unagents/messenger-protocol": "0.14.3"
   }
 }
