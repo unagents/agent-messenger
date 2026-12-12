@@ -5,3 +5,4 @@ dist/
 release/
 packages/client-*/bin/
 .test-tmp/
+.e2e/
