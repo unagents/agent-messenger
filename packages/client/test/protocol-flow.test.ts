@@ -429,7 +429,7 @@ describe("stdio clients over JSON-RPC", () => {
       await caller.callTool("send_message", { to: "p-srv", message: "pulled", meta: { protocol: "stdio-proto", version: "1.2.0" } });
       await srv.waitFor(() => srv.notifications.length >= 2, 5000);
       const notice = srv.notifications[1].params as { content: string; meta: Record<string, string> };
-      expect(notice.content).toBe("未読 1 件。check_messages で読む");
+      expect(notice.content).toMatch(/^未読 1 件（最新 #\d+・.+・通知 \d+）。check_messages で読む$/);
       expect(notice.meta).toMatchObject({ kind: "unread", count: "1", from_name: "p-caller", protocol: "stdio-proto" });
       expect(notice.meta.protocol_warning).toBeUndefined();
 

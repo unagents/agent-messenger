@@ -155,7 +155,7 @@ export type ChannelKind = (typeof CHANNEL_KINDS)[number];
 /** meta keys per kind (design 3.4). All values are strings; empty values are omitted. */
 export const CHANNEL_META_KEYS = {
   confirm: ["kind", "token"],
-  unread: ["kind", "count", "from_name", "from_id", "protocol", "protocol_warning"],
+  unread: ["kind", "count", "latest_id", "seq", "from_name", "from_id", "protocol", "protocol_warning"],
   message: ["kind", "message_id", "from_name", "from_id", "reply_to", "protocol", "protocol_warning", "sent_at"],
   ping: ["kind", "from_name", "from_id"],
   peer_down: ["kind", "peer_name", "peer_id", "reason"],

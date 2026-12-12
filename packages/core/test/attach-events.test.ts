@@ -148,7 +148,7 @@ describe("attach on the events (form 109)", () => {
     await a.confirm();
     const unread = a.sent.filter((n) => n.params?.meta?.kind === "unread");
     expect(unread.length).toBe(1);
-    expect(unread[0].params.content).toBe("未読 3 件。check_messages で読む");
+    expect(unread[0].params.content).toMatch(/^未読 3 件（最新 #\d+・.+・通知 \d+）。check_messages で読む$/);
     for (const id of [11, 12, 13]) expect(a.kept.has(id)).toBe(true);
     // a later one is its own notice, and the three are not noticed again
     await a.deliver(msg(14, "pull"));

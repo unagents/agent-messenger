@@ -72,7 +72,7 @@ describe("delivery=pull (default) and send_ping", () => {
     await master.callTool("send_message", { to: "cap-pull", message: "secret body one" });
     await cap.waitFor(() => events(cap, "unread").length >= 1, 5000);
     const u = () => events(cap, "unread");
-    expect(u()[0].content).toBe("未読 1 件。check_messages で読む");
+    expect(u()[0].content).toMatch(/^未読 1 件（最新 #\d+・.+・通知 \d+）。check_messages で読む$/);
     expect(u()[0].meta).toMatchObject({ kind: "unread", count: "1", from_name: "master-pull" });
     expect(JSON.stringify(u()[0])).not.toMatch(/secret body/);
     expect(events(cap, "message").length, "no message event").toBe(0);
@@ -84,7 +84,8 @@ describe("delivery=pull (default) and send_ping", () => {
     // 2nd message → the event is renewed with the unread total
     await master.callTool("send_message", { to: "cap-pull", message: "secret body two", delivery: "pull" });
     await cap.waitFor(() => u().length >= 2, 5000);
-    expect(u()[1].content).toBe("未読 2 件。check_messages で読む");
+    expect(u()[1].content).toMatch(/^未読 2 件（最新 #\d+・.+・通知 \d+）。check_messages で読む$/);
+    expect(u()[1].content).not.toBe(u()[0].content);
     expect(u()[1].meta.count).toBe("2");
     expect(JSON.stringify(u()[1])).not.toMatch(/secret body/);
 

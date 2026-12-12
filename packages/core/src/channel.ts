@@ -22,10 +22,15 @@ export function confirmEvent(token: string): ChannelEvent {
   return { content: CONFIRM_CONTENT, meta: channelMeta({ kind: "confirm" satisfies ChannelKind, token }) };
 }
 
-export function unreadEvent(latest: InboundMessage, count: number): ChannelEvent {
+/**
+ * `seq`: the notice's serial number within the process (the gate counts it, +1 per notice), so two notices with the
+ * same count and the same latest message still differ in text (the receiving side may drop a repeated text).
+ */
+export function unreadEvent(latest: InboundMessage, count: number, seq: number): ChannelEvent {
+  const from = latest.from_name || latest.from_id;
   return {
-    content: `未読 ${count} 件。check_messages で読む`,
-    meta: channelMeta({ kind: "unread", count, from_name: latest.from_name, from_id: latest.from_id, protocol: latest.meta?.protocol, protocol_warning: latest.protocol_warning }),
+    content: `未読 ${count} 件（最新 #${latest.id}・${from}・通知 ${seq}）。check_messages で読む`,
+    meta: channelMeta({ kind: "unread", count, latest_id: latest.id, seq, from_name: latest.from_name, from_id: latest.from_id, protocol: latest.meta?.protocol, protocol_warning: latest.protocol_warning }),
   };
 }
 
@@ -120,6 +125,8 @@ export function createChannelGate(opts: ChannelGateOptions) {
   /** a confirm is taken to have reached the client (see confirmOffered) */
   let offered = opts.confirmOffered ?? true;
   let held: ChannelEvent[] = [];
+  /** serial number of the unread notices (1, 2, ...), in the text of each */
+  let unreadSeq = 0;
   /** the inbox's redelivery (push + ack, unread + notified ids), run on confirm */
   let redeliver: ((first?: () => Promise<void>) => Promise<void>) | null = null;
   let streamError: StreamError | null = null;
@@ -150,7 +157,7 @@ export function createChannelGate(opts: ChannelGateOptions) {
   const notifier: Notifier = {
     async unread(latest, count) {
       if (!confirmed) return false;
-      return sendLogged(unreadEvent(latest, count));
+      return sendLogged(unreadEvent(latest, count, ++unreadSeq));
     },
     async ping(entry) {
       if (!confirmed) {
