@@ -66,3 +66,9 @@
 - dist-tag を前の版に付け直す: `npm dist-tag add <名>@0.14.2 latest`（4 つとも）。
 - `npm unpublish` は registry の決まり（72 時間の制限など）に従う。原則は使わず、`npm deprecate <名>@0.14.3 "<訳>"` で知らせる。
 - 202 の常設 broker を戻す時: systemd の user unit の `AGENT_MESSENGER_BROKER_SPEC` を前の版（0.14.2）にして、`systemctl --user daemon-reload` と `systemctl --user restart agent-messenger-broker.service` を行う。
+
+## 公開の結果
+
+- 2026-12-12 23:44Z に利用者の Mac から user tamamushi で publish した。23:49Z に registry に現れた。Mac の npm は 8.11.0。OTP は求められなかった。
+- protocol・core・broker・nuxt（@unagents/messenger-）の 4 つとも exit 0。registry の dist.shasum が記録の sha1 と一致した。
+- tag なしで出したので、4 つとも latest が 0.14.3 になった。protocol と broker の release-0.12 は 0.12.4 のまま。
