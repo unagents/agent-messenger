@@ -99,6 +99,10 @@ claude --dangerously-load-development-channels plugin:messenger@agent-messenger
 | `AGENT_MESSENGER_MESH_INTERVAL_MS` | `5000` | メッシュ同期の間隔 |
 | `AGENT_MESSENGER_MESH_ANNOUNCE_MS` | `10000` | メッシュ broker が自分を UDP で告知する間隔（相手の失効は間隔の 3 倍 + 5 秒） |
 | `AGENT_MESSENGER_MESH_PEER_TTL_MS` | `300000` | 他 broker から複製した peer が、その broker の同期途絶後に残る時間 |
+| `AGENT_MESSENGER_HELD_TTL_MS` | `43200000`（12 時間） | 名前の在る peer が外れた後、未確認の message を同じ名前宛てに残す時間 |
+| `AGENT_MESSENGER_HELD_MAX_PER_NAME` | `200` | 残す message の名前ごとの件数の上限 |
+| `AGENT_MESSENGER_HELD_MAX_BYTES_PER_NAME` | `1048576` | 残す message の名前ごとの本文の合計 byte の上限 |
+| `AGENT_MESSENGER_HELD_MAX_TOTAL` | `1000` | 残す message の全体の件数の上限 |
 
 ### CLI（loader）
 

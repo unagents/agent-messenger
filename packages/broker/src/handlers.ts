@@ -56,10 +56,15 @@ import type { Envelope, NameConflict } from "@unagents/messenger-protocol";
 import { HEARTBEAT_TIMEOUT_MS, INVALID_ENVELOPE, NAME_PENDING, NAME_PENDING_RETRY_MS, NAME_TAKEN, PEER_DOWN_MODE, PROTOCOL_MAX_STORED, PUSH_BODY_TOO_LONG, pushBodyError } from "@unagents/messenger-protocol";
 import { log } from "./log.js";
 import { checkDefinition, checkEnvelope, checkMeta, compareVersions, protocolHash, sanitizeDecls } from "./protocol.js";
-import type { BrokerState } from "./state.js";
+import type { BrokerState, HeldMessage } from "./state.js";
 
 /** A relayed message nobody claims within this time is dropped. */
 const PENDING_RELAY_TTL_MS = 60 * 60 * 1000;
+
+export const DEFAULT_HELD_TTL_MS = 12 * 60 * 60 * 1000;
+export const DEFAULT_HELD_MAX_PER_NAME = 200;
+export const DEFAULT_HELD_MAX_BYTES_PER_NAME = 1024 * 1024;
+export const DEFAULT_HELD_MAX_TOTAL = 1000;
 
 /** Replicated peers vanish this long after their origin broker last synced (default 5 min). */
 export const DEFAULT_MESH_PEER_TTL_MS = 300_000;
@@ -76,6 +81,14 @@ export interface HandlerOptions {
   id?: string;
   /** Mesh: how long replicated peers survive without a sync from their origin. */
   meshPeerTtlMs?: number;
+  /** Held messages: retention (ms, default 12 h). */
+  heldTtlMs?: number;
+  /** Held messages: max per name (default 200). */
+  heldMaxPerName?: number;
+  /** Held messages: max text bytes per name (default 1 MiB). */
+  heldMaxBytesPerName?: number;
+  /** Held messages: max in total (default 1000). */
+  heldMaxTotal?: number;
   /** Mesh: called after a message for a replicated peer was queued, to flush it early. */
   onRemoteMessage?: () => void;
   /** channel-push: called after a message was queued for a peer (send, relay, mesh, peer_down). */
@@ -151,7 +164,68 @@ export class BrokerHandlers {
       this.state.pending = kept;
       this.state.scheduleSave();
     }
+    if (this.pruneHeld()) this.state.scheduleSave();
     this.gcProtocols();
+  }
+
+  // --- held messages ---
+
+  /** Drop expired held messages, then enforce the limits (smallest message id first). Returns true when something changed. */
+  private pruneHeld(): boolean {
+    const before = this.state.held.length;
+    const oldest = new Date(Date.now() - (this.opts.heldTtlMs ?? DEFAULT_HELD_TTL_MS)).toISOString();
+    let held = this.state.held.filter((h) => h.held_at > oldest);
+    const maxN = this.opts.heldMaxPerName ?? DEFAULT_HELD_MAX_PER_NAME;
+    const maxB = this.opts.heldMaxBytesPerName ?? DEFAULT_HELD_MAX_BYTES_PER_NAME;
+    const drop = new Set<HeldMessage>();
+    const byName = new Map<string, HeldMessage[]>();
+    for (const h of held) (byName.get(h.name) ?? byName.set(h.name, []).get(h.name)!).push(h);
+    for (const list of byName.values()) {
+      list.sort((a, b) => a.message.id - b.message.id);
+      let bytes = list.reduce((n, h) => n + Buffer.byteLength(h.message.text ?? ""), 0);
+      let count = list.length;
+      for (const h of list) {
+        if (count <= maxN && bytes <= maxB) break;
+        drop.add(h);
+        count--;
+        bytes -= Buffer.byteLength(h.message.text ?? "");
+      }
+    }
+    held = held.filter((h) => !drop.has(h));
+    const maxT = this.opts.heldMaxTotal ?? DEFAULT_HELD_MAX_TOTAL;
+    if (held.length > maxT) {
+      const byId = [...held].sort((a, b) => a.message.id - b.message.id);
+      const cut = new Set(byId.slice(0, held.length - maxT));
+      held = held.filter((h) => !cut.has(h));
+    }
+    this.state.held = held;
+    const n = before - held.length;
+    if (n) log.info(`Dropped ${n} held message(s) (expired or over the limit)`);
+    return n > 0;
+  }
+
+  /** Give `peer` the messages held for its name: id, sender, sent_at and text unchanged; only `to_id` and `delivered` are set. */
+  private deliverHeld(peer: Peer): void {
+    if (!peer.name || this.state.held.length === 0) return;
+    this.pruneHeld();
+    const mine = this.state.held.filter((h) => h.name === peer.name);
+    if (mine.length === 0) return;
+    // a replica (mesh) gets only what was never announced: another broker would renumber the rest (design 1.7)
+    const give = peer.origin ? mine.filter((h) => h.message.delivered === 0) : mine;
+    if (give.length === 0) return;
+    const given = new Set(give);
+    this.state.held = this.state.held.filter((h) => !given.has(h));
+    for (const h of give) {
+      h.message.to_id = peer.id;
+      h.message.delivered = 0;
+      h.message.acknowledged = 0;
+      this.state.messages.push(h.message);
+      if (peer.origin) this.opts.onRemoteMessage?.();
+      else this.opts.onQueued?.(h.message);
+    }
+    this.state.messages.sort((a, b) => a.id - b.id);
+    this.state.scheduleSave();
+    log.info(`Delivered ${give.length} held message(s) to ${peer.name} (${peer.id})`);
   }
 
   // --- protocol store ---
@@ -232,8 +306,15 @@ export class BrokerHandlers {
     this.state.peers.delete(id);
     this.disconnected.delete(id);
     this.opts.onPeerRemoved?.(id);
-    // drop messages that can never be delivered or acknowledged (announced on /events = delivered, still unacked)
+    // messages that can never be delivered or acknowledged (announced on /events = delivered, still unacked) are dropped;
+    // a named peer's pull/push messages are held for its name instead (ping and peer_down are state notices: dropped)
+    const keep = gone?.name ? this.state.messages.filter((m) => m.to_id === id && m.acknowledged === 0 && m.mode !== "ping" && m.mode !== PEER_DOWN_MODE && (!gone.origin || m.delivered === 0)) : [];
     this.state.messages = this.state.messages.filter((m) => !(m.to_id === id && m.acknowledged === 0));
+    if (keep.length) {
+      const at = new Date().toISOString();
+      for (const m of keep) this.state.held.push({ name: gone!.name, held_at: at, message: m });
+      this.pruneHeld();
+    }
     if (this.state.watches.length === 0) return;
     const kept = [];
     for (const w of this.state.watches) {
@@ -487,6 +568,7 @@ export class BrokerHandlers {
     const peer = this.state.peers.get(id)!;
     if (body.protocols !== undefined) this.mergeDecls(peer, sanitizeDecls(body.protocols));
     this.deliverPending(peer);
+    this.deliverHeld(peer);
     this.gcProtocols(); // the replaced registration of the same session may have been the only declarer
     this.state.scheduleSave();
     return { id };
@@ -550,6 +632,7 @@ export class BrokerHandlers {
     }
     p.name = body.name ?? "";
     this.deliverPending(p);
+    this.deliverHeld(p);
     this.state.scheduleSave();
     return { ok: true };
   }
@@ -911,6 +994,7 @@ export class BrokerHandlers {
       this.movePeer(m.from, m.to);
     }
     const incoming = new Set<string>();
+    const newcomers: string[] = [];
     for (const p of peers) {
       const local = this.state.peers.get(p.id);
       const theirs = takenAt && typeof takenAt[p.id] === "string" ? Date.parse(takenAt[p.id]!) : NaN;
@@ -929,11 +1013,18 @@ export class BrokerHandlers {
       const moved = [...this.state.peers.values()].some((q) => !q.origin && q.pid === p.pid && q.hostname === p.hostname);
       if (moved) continue;
       incoming.add(p.id);
+      const isNew = !this.state.peers.has(p.id);
       this.state.peers.set(p.id, { ...p, origin, last_seen: now });
+      if (isNew) newcomers.push(p.id);
     }
     for (const p of [...this.state.peers.values()]) {
       // the origin does not tell why a peer left its list; it lists only alive peers, so a missing one counts as "timeout"
       if (p.origin === origin && !incoming.has(p.id)) this.removePeer(p.id, "timeout");
+    }
+    // after the removals: a name that moved from one origin to another is held first, then handed to the new copy
+    for (const id of newcomers) {
+      const np = this.state.peers.get(id);
+      if (np) this.deliverHeld(np);
     }
     this.gcProtocols();
     this.state.scheduleSave();

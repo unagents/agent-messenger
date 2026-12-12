@@ -53,6 +53,10 @@ export async function startBroker(options: BrokerOptions & { keepaliveMs?: numbe
   const handlers = new BrokerHandlers(state, {
     id: cfg.id,
     meshPeerTtlMs: cfg.meshPeerTtlMs,
+    heldTtlMs: cfg.heldTtlMs,
+    heldMaxPerName: cfg.heldMaxPerName,
+    heldMaxBytesPerName: cfg.heldMaxBytesPerName,
+    heldMaxTotal: cfg.heldMaxTotal,
     onRemoteMessage: () => mesh?.kick(),
     onQueued: (m) => events.notify(m),
     onPeerRemoved: (id) => events.drop(id),

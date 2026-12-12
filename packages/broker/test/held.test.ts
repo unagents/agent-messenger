@@ -1,0 +1,275 @@
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { HEARTBEAT_TIMEOUT_MS } from "@unagents/messenger-protocol";
+import { BrokerHandlers } from "../src/handlers.js";
+import { BrokerState } from "../src/state.js";
+
+const ROOT = fileURLToPath(new URL("../.test-tmp/", import.meta.url));
+const dirs: string[] = [];
+
+function make(opts: ConstructorParameters<typeof BrokerHandlers>[1] = {}, dir?: string) {
+  mkdirSync(ROOT, { recursive: true });
+  const d = dir ?? mkdtempSync(join(ROOT, "held-"));
+  if (!dir) dirs.push(d);
+  const state = new BrokerState(join(d, "broker.json"));
+  return { h: new BrokerHandlers(state, { id: "me", ...opts }), state, dir: d };
+}
+const reg = (h: BrokerHandlers, pid: number, name?: string) => (h.register({ pid, hostname: "h", cwd: "/", ...(name ? { name } : {}) }) as any).id as string;
+const send = (h: BrokerHandlers, to: string, text: string, mode?: "pull" | "push" | "ping") =>
+  (h.sendMessage({ from_id: "snd", from_name: "sender", to, text, ...(mode ? { mode } : {}) }) as any);
+const mine = (state: BrokerState, id: string) => state.messages.filter((m) => m.to_id === id);
+
+afterEach(() => {
+  vi.useRealTimers();
+  while (dirs.length) rmSync(dirs.pop()!, { recursive: true, force: true });
+});
+
+describe("broker-held-messages (design msg-hold)", () => {
+  test("unregister then register the same name: message returns with id, from_id, sent_at, text unchanged", () => {
+    vi.useFakeTimers();
+    const { h, state } = make();
+    const a = reg(h, 1, "alice");
+    const r = send(h, "alice", "hello");
+    const before = { ...state.messages[0]! };
+    h.unregister({ id: a });
+    expect(state.messages).toHaveLength(0);
+    expect(state.held).toHaveLength(1);
+    vi.advanceTimersByTime(20_000);
+    const b = reg(h, 2, "alice");
+    const got = mine(state, b);
+    expect(got).toHaveLength(1);
+    expect(got[0]).toMatchObject({ id: r.message_id, from_id: before.from_id, sent_at: before.sent_at, text: "hello", delivered: 0, acknowledged: 0, to_id: b });
+    expect(state.held).toHaveLength(0);
+    expect((h.pollMessages({ id: b }) as any).messages[0].id).toBe(r.message_id);
+  });
+
+  test("stale expiry (sweep) holds; re-register delivers", () => {
+    vi.useFakeTimers();
+    const { h, state } = make();
+    const a = reg(h, 1, "alice");
+    send(h, "alice", "x");
+    vi.advanceTimersByTime(HEARTBEAT_TIMEOUT_MS + 1000);
+    h.cleanStalePeers();
+    expect(state.peers.has(a)).toBe(false);
+    expect(state.held).toHaveLength(1);
+    const b = reg(h, 2, "alice");
+    expect(mine(state, b)).toHaveLength(1);
+  });
+
+  test("same pid+host re-register: same name gets them back, a different name does not", () => {
+    const { h, state } = make();
+    reg(h, 1, "alice");
+    send(h, "alice", "x");
+    const again = reg(h, 1, "alice");
+    expect(mine(state, again)).toHaveLength(1);
+    send(h, "alice", "y");
+    const other = reg(h, 1, "bob");
+    expect(mine(state, other)).toHaveLength(0);
+    expect(state.held.map((x) => `${x.name}:${x.message.text}`)).toEqual(["alice:x", "alice:y"]);
+  });
+
+  test("delivered=1 unacked comes back as delivered=0", () => {
+    const { h, state } = make();
+    const a = reg(h, 1, "alice");
+    send(h, "alice", "x");
+    h.pollMessages({ id: a });
+    expect(state.messages[0]!.delivered).toBe(1);
+    h.unregister({ id: a });
+    const b = reg(h, 2, "alice");
+    expect(mine(state, b)[0]!.delivered).toBe(0);
+  });
+
+  test("a peer without a name, ping and peer_down are not held; push is", () => {
+    const { h, state } = make();
+    const anon = reg(h, 1);
+    send(h, anon, "x");
+    h.unregister({ id: anon });
+    expect(state.held).toHaveLength(0);
+    const a = reg(h, 2, "alice");
+    send(h, "alice", "p", "ping");
+    send(h, "alice", "short", "push");
+    send(h, "alice", "pull1");
+    state.messages.push({ id: 99, from_id: "x", from_name: "", to_id: a, text: "down", mode: "peer_down" as any, sent_at: "", delivered: 0, acknowledged: 0 });
+    h.unregister({ id: a });
+    expect(state.held.map((x) => x.message.text)).toEqual(["short", "pull1"]);
+  });
+
+  test("order by id; messages sent after re-register come later", () => {
+    const { h, state } = make();
+    const a = reg(h, 1, "alice");
+    for (const t of ["1", "2", "3"]) send(h, "alice", t);
+    h.unregister({ id: a });
+    const b = reg(h, 2, "alice");
+    send(h, "alice", "4");
+    expect(mine(state, b).map((m) => m.text)).toEqual(["1", "2", "3", "4"]);
+    expect(state.messages.map((m) => m.id)).toEqual([...state.messages.map((m) => m.id)].sort((x, y) => x - y));
+  });
+
+  test("set_name to a held name delivers", () => {
+    const { h, state } = make();
+    const a = reg(h, 1, "alice");
+    send(h, "alice", "x");
+    h.unregister({ id: a });
+    const c = reg(h, 3);
+    expect(mine(state, c)).toHaveLength(0);
+    h.setName({ id: c, name: "alice" });
+    expect(mine(state, c)).toHaveLength(1);
+  });
+
+  test("another name's held messages are not delivered", () => {
+    const { h, state } = make();
+    const a = reg(h, 1, "alice");
+    send(h, "alice", "x");
+    h.unregister({ id: a });
+    const b = reg(h, 2, "bob");
+    expect(mine(state, b)).toHaveLength(0);
+    expect(state.held).toHaveLength(1);
+  });
+
+  test("expiry: kept just before the TTL, dropped by the sweep after it", () => {
+    vi.useFakeTimers();
+    const { h, state } = make({ heldTtlMs: 60_000 });
+    const a = reg(h, 1, "alice");
+    send(h, "alice", "x");
+    h.unregister({ id: a });
+    vi.advanceTimersByTime(59_000);
+    h.cleanStalePeers();
+    expect(state.held).toHaveLength(1);
+    vi.advanceTimersByTime(2_000);
+    h.cleanStalePeers();
+    expect(state.held).toHaveLength(0);
+  });
+
+  test("default TTL is 12 hours", () => {
+    vi.useFakeTimers();
+    const { h, state } = make();
+    const a = reg(h, 1, "alice");
+    send(h, "alice", "x");
+    h.unregister({ id: a });
+    vi.advanceTimersByTime(12 * 3600_000 - 1000);
+    h.cleanStalePeers();
+    expect(state.held).toHaveLength(1);
+    vi.advanceTimersByTime(2000);
+    h.cleanStalePeers();
+    expect(state.held).toHaveLength(0);
+  });
+
+  test("limit per name (count): smallest ids dropped first", () => {
+    const { h, state } = make({ heldMaxPerName: 3 });
+    const a = reg(h, 1, "alice");
+    for (const t of ["1", "2", "3", "4", "5"]) send(h, "alice", t);
+    h.unregister({ id: a });
+    expect(state.held.map((x) => x.message.text)).toEqual(["3", "4", "5"]);
+  });
+
+  test("limit per name (bytes)", () => {
+    const { h, state } = make({ heldMaxBytesPerName: 10 });
+    const a = reg(h, 1, "alice");
+    send(h, "alice", "aaaaaa");
+    send(h, "alice", "bbbbbb");
+    h.unregister({ id: a });
+    expect(state.held.map((x) => x.message.text)).toEqual(["bbbbbb"]);
+  });
+
+  test("limit total", () => {
+    const { h, state } = make({ heldMaxTotal: 2 });
+    const a = reg(h, 1, "alice");
+    const b = reg(h, 2, "bob");
+    send(h, "alice", "a1");
+    send(h, "bob", "b1");
+    send(h, "alice", "a2");
+    h.unregister({ id: a });
+    h.unregister({ id: b });
+    expect(state.held.map((x) => x.message.text).sort()).toEqual(["a2", "b1"]);
+  });
+
+  test("mesh: a replica that vanishes holds only delivered=0; a new copy of the name gets it", () => {
+    const { h, state } = make();
+    const now = new Date().toISOString();
+    const remote = { id: "r1", name: "alice", pid: 5, hostname: "o", cwd: "/", git_root: null, tty: null, summary: "", registered_at: now, last_seen: now } as any;
+    h.meshApplyPeers("brk-a", [remote]);
+    send(h, "alice", "x");
+    h.meshApplyPeers("brk-a", []);
+    expect(state.held).toHaveLength(1);
+    h.meshApplyPeers("brk-b", [{ ...remote, id: "r2" }]);
+    expect(mine(state, "r2")).toHaveLength(1);
+    expect(state.held).toHaveLength(0);
+  });
+
+  test("mesh: delivered=1 held is not handed to a replica", () => {
+    const { h, state } = make();
+    const a = reg(h, 1, "alice");
+    send(h, "alice", "x");
+    h.pollMessages({ id: a });
+    h.unregister({ id: a });
+    const now = new Date().toISOString();
+    h.meshApplyPeers("brk-b", [{ id: "r2", name: "alice", pid: 5, hostname: "o", cwd: "/", git_root: null, tty: null, summary: "", registered_at: now, last_seen: now } as any]);
+    expect(mine(state, "r2")).toHaveLength(0);
+    expect(state.held).toHaveLength(1);
+  });
+
+  test("send to the old name stays 'Peer not found'", () => {
+    const { h } = make();
+    const a = reg(h, 1, "alice");
+    h.unregister({ id: a });
+    expect(send(h, "alice", "x").ok).toBe(false);
+  });
+
+  test("state file: held survives a restart; an old file without held loads", () => {
+    const { h, state, dir } = make();
+    const a = reg(h, 1, "alice");
+    send(h, "alice", "x");
+    h.unregister({ id: a });
+    state.saveNow();
+    const { h: h2, state: s2 } = make({}, dir);
+    s2.load();
+    expect(s2.held).toHaveLength(1);
+    const b = reg(h2, 2, "alice");
+    expect(mine(s2, b)[0]).toMatchObject({ text: "x", from_id: "snd" });
+    const { state: s3 } = make();
+    s3.load();
+    expect(s3.held).toEqual([]);
+  });
+
+  test("invariant: while a peer holds the name, held for it is empty", () => {
+    const { h, state } = make();
+    const a = reg(h, 1, "alice");
+    send(h, "alice", "x");
+    h.unregister({ id: a });
+    reg(h, 2, "alice");
+    expect(state.held.filter((x) => x.name === "alice")).toHaveLength(0);
+  });
+});
+
+describe("broker-held-messages over a real broker (HTTP)", () => {
+  test("unregister, restart the broker, register again with the same name: the unread arrives (also via /poll-messages)", async () => {
+    const { startBroker } = await import("../src/index.js");
+    mkdirSync(ROOT, { recursive: true });
+    const dir = mkdtempSync(join(ROOT, "real-"));
+    dirs.push(dir);
+    const stateFile = join(dir, "broker.json");
+    const boot = async () => {
+      const b = await startBroker({ port: 0, bind: "127.0.0.1", token: "", id: "t", stateFile, discovery: false });
+      const post = async (path: string, body: unknown) =>
+        (await (await fetch(`http://127.0.0.1:${b.port}${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).json()) as any;
+      return { b, post };
+    };
+    const one = await boot();
+    const a = await one.post("/register", { pid: 1, hostname: "h", cwd: "/", name: "alice" });
+    const sent = await one.post("/send-message", { from_id: "snd", from_name: "sender", to: "alice", text: "hello" });
+    await one.post("/unregister", { id: a.id });
+    expect((await one.post("/send-message", { from_id: "snd", to: "alice", text: "z" })).ok).toBe(false);
+    await one.b.close();
+    const two = await boot();
+    try {
+      const b = await two.post("/register", { pid: 2, hostname: "h", cwd: "/", name: "alice" });
+      const polled = await two.post("/poll-messages", { id: b.id });
+      expect(polled.messages).toHaveLength(1);
+      expect(polled.messages[0]).toMatchObject({ id: sent.message_id, from_id: "snd", from_name: "sender", text: "hello" });
+    } finally {
+      await two.b.close();
+    }
+  });
+});

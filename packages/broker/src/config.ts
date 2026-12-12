@@ -56,6 +56,14 @@ export interface BrokerOptions {
   meshIntervalMs?: number;
   /** Replicated peers disappear this long after their origin stopped syncing (`AGENT_MESSENGER_MESH_PEER_TTL_MS`, default 300000). */
   meshPeerTtlMs?: number;
+  /** How long unacked messages of a departed named peer are kept for its name (`AGENT_MESSENGER_HELD_TTL_MS`, default 43200000 = 12 h). */
+  heldTtlMs?: number;
+  /** Max held messages per name (`AGENT_MESSENGER_HELD_MAX_PER_NAME`, default 200). */
+  heldMaxPerName?: number;
+  /** Max total text bytes held per name (`AGENT_MESSENGER_HELD_MAX_BYTES_PER_NAME`, default 1048576). */
+  heldMaxBytesPerName?: number;
+  /** Max held messages in total (`AGENT_MESSENGER_HELD_MAX_TOTAL`, default 1000). */
+  heldMaxTotal?: number;
 }
 
 export type BrokerConfig = Required<Omit<BrokerOptions, "onSupersede">> & Pick<BrokerOptions, "onSupersede">;
@@ -76,6 +84,14 @@ export const MESH_ENV = {
   MESH: "AGENT_MESSENGER_MESH",
   INTERVAL_MS: "AGENT_MESSENGER_MESH_INTERVAL_MS",
   PEER_TTL_MS: "AGENT_MESSENGER_MESH_PEER_TTL_MS",
+} as const;
+
+/** Held-message environment variables (0.14.2). Broker-private. */
+export const HELD_ENV = {
+  TTL_MS: "AGENT_MESSENGER_HELD_TTL_MS",
+  MAX_PER_NAME: "AGENT_MESSENGER_HELD_MAX_PER_NAME",
+  MAX_BYTES_PER_NAME: "AGENT_MESSENGER_HELD_MAX_BYTES_PER_NAME",
+  MAX_TOTAL: "AGENT_MESSENGER_HELD_MAX_TOTAL",
 } as const;
 
 /** Read the broker-side environment exactly like `legacy/src/config.js`. */
@@ -100,6 +116,10 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): BrokerConfi
     meshAnnounceMs: parseInt(env[MESH_ANNOUNCE_ENV] ?? "10000", 10),
     meshIntervalMs: parseInt(env[MESH_ENV.INTERVAL_MS] ?? "5000", 10),
     meshPeerTtlMs: parseInt(env[MESH_ENV.PEER_TTL_MS] ?? "300000", 10),
+    heldTtlMs: parseInt(env[HELD_ENV.TTL_MS] ?? "43200000", 10),
+    heldMaxPerName: parseInt(env[HELD_ENV.MAX_PER_NAME] ?? "200", 10),
+    heldMaxBytesPerName: parseInt(env[HELD_ENV.MAX_BYTES_PER_NAME] ?? "1048576", 10),
+    heldMaxTotal: parseInt(env[HELD_ENV.MAX_TOTAL] ?? "1000", 10),
   };
 }
 

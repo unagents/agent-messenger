@@ -37,3 +37,11 @@
 - `set_broker()`（url 省略）は固定を外して再解決する。`persist: true` を付けると保存した接続先（`client.json`）を書き換える（url 省略時は削除）。
 - エラー: `INVALID_BROKER_URL` / `BROKER_UNREACHABLE`（変更なし）/ `BROKER_SWITCH_FAILED`（旧 broker に復帰）/ `BROKER_SWITCH_BUSY` / `SAVE_FAILED`（切替自体は成功）。
 - ライブラリ: `MessengerClient.getBroker()` / `setBroker(url?, { persist? })`。Nuxt の `useMessenger()` からも同じ。
+
+## 登録が外れても未読を残す（held、0.14.2）
+
+- 名前の在る peer が外れる（`/unregister`・失効・同じ pid と host の再登録・mesh で複製が消えた時）と、その peer 宛ての未確認の pull・push の message は消さず、名前ごとに broker の state の file（`held`）へ移す。名前の無い peer の分、ping、peer_down は今まで通り消す。
+- 同じ名前の登録（`/register`・`/set-name`・mesh の複製）で、残した message を新しい peer に渡す。message の id・送り手の id・送った時刻・本文は変えない（変わるのは宛先の id と delivered=0）。順は id の順。
+- 外れた名前宛ての `/send-message` は今まで通り `Peer not found`。改名は救わない（旧名で登録し直すと届く）。mesh では未配信（delivered=0）の物だけ別 broker の複製に渡す。別 broker への relay はしない。
+- 期限は 12 時間（`AGENT_MESSENGER_HELD_TTL_MS`）。期限切れは 30 秒ごとの sweep で消す。上限は名前ごと 200 件・1 MiB、全体 1000 件で、超えたら id の小さい順に捨てる。値は環境変数 `AGENT_MESSENGER_HELD_MAX_PER_NAME`・`AGENT_MESSENGER_HELD_MAX_BYTES_PER_NAME`・`AGENT_MESSENGER_HELD_MAX_TOTAL`。
+- state の file に残るので broker の再起動をまたぐ（期限は外れた時刻から数え、停止中も進む）。`held` の無い古い file も読める。

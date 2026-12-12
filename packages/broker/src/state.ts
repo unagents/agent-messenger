@@ -19,6 +19,8 @@ export interface BrokerStateFile {
   watches?: Watch[];
   /** Design 形97 (1): name takeovers that dropped an id (形88 `moved`; absent when empty or in older files). */
   moves?: MeshMove[];
+  /** Unacked pull/push messages of peers that left while named, kept per name (absent when empty or in older files). */
+  held?: HeldMessage[];
   /** Design 形97 (1): when a takeover gave a direct peer its current process (形88 `taken_at`; id -> ISO time). */
   taken_at?: Record<string, string>;
 }
@@ -27,6 +29,14 @@ export interface BrokerStateFile {
 export interface Watch {
   watcher_id: string;
   target_id: string;
+}
+
+/** An unacked message of a named peer that left; handed to the next registration of the same name with id, sender, sent_at and text unchanged. */
+export interface HeldMessage {
+  name: string;
+  /** ISO 8601; the retention period counts from here (also across a broker restart). */
+  held_at: string;
+  message: Message;
 }
 
 /** A message relayed from a fallback broker whose recipient has not registered here yet. */
@@ -47,6 +57,8 @@ export class BrokerState {
   messages: Message[] = [];
   nextMsgId = 1;
   pending: PendingRelay[] = [];
+  /** Held messages by recipient name (kept per name until re-registered, expired or over the limits). */
+  held: HeldMessage[] = [];
   /** Wait ledger (`/watch`); one entry per `(watcher_id, target_id)` pair. */
   watches: Watch[] = [];
   /** Protocol definitions by `"name@version"`. Kept while at least one alive peer declares them (see `BrokerHandlers.gcProtocols`). */
@@ -74,6 +86,9 @@ export class BrokerState {
       this.messages = raw.messages ?? [];
       this.nextMsgId = raw.nextMsgId ?? 1;
       this.pending = raw.pending ?? [];
+      this.held = (Array.isArray(raw.held) ? raw.held : []).filter(
+        (h) => h && typeof h.name === "string" && typeof h.held_at === "string" && h.message && typeof h.message.id === "number"
+      );
       // a pair whose watcher or target is no longer a peer can never fire or be cleared, so it is dropped
       this.watches = (raw.watches ?? []).filter(
         (w) =>
@@ -124,6 +139,7 @@ export class BrokerState {
         nextMsgId: this.nextMsgId,
         ...(this.pending.length ? { pending: this.pending } : {}),
         ...(this.protocols.size ? { protocols: [...this.protocols.values()] } : {}),
+        ...(this.held.length ? { held: this.held } : {}),
         ...(this.watches.length ? { watches: this.watches } : {}),
         ...(this.moves.length ? { moves: this.moves } : {}),
         ...(this.takenAt.size ? { taken_at: Object.fromEntries(this.takenAt) } : {}),
