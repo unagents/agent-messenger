@@ -93,11 +93,11 @@ describe("(a) one notice per message", () => {
   });
 
   it("(c) a message checkMessages took while a poll held it is not told about again; the next one is told as 1", async () => {
-    const b = queueBroker(30);
+    const b = queueBroker(60);
     const { inbox, told } = make(b);
     b.give(7);
     const p1 = inbox.poll(true); // /poll-messages returns 7 at ~5ms, then the sender lookup takes 30ms
-    await tick(8);
+    await tick(10);
     const read = inbox.checkMessages(); // overlapping: it would fetch 7 from the broker buffer before p1 has put it in its own
     const [, got] = await Promise.all([p1, read]);
     expect(got.map((m) => m.id)).toEqual([7]);
