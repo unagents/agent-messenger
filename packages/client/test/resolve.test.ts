@@ -150,12 +150,17 @@ describe("resolve", () => {
       expect(err).toMatch(/Starting local broker daemon\.\.\./);
       expect(err).toMatch(/Broker started/);
       expect(err).toMatch(new RegExp(`broker=http://127\\.0\\.0\\.1:${port} \\(local, via local fallback\\)`));
-      brokerPid = Number(readFileSync(pidFile, "utf8"));
       const h = await fetch(`http://127.0.0.1:${port}/health`).then((r) => r.json() as Promise<{ status: string; peers: number }>);
       expect(h.status).toBe("ok");
       expect(h.peers).toBe(1);
       await c.close();
     } finally {
+      // read the pid file first so the daemon is stopped even when an assertion failed
+      try {
+        brokerPid = Number(readFileSync(pidFile, "utf8")) || null;
+      } catch {
+        // wrapper never wrote it
+      }
       if (brokerPid) {
         try {
           process.kill(brokerPid, "SIGTERM");
