@@ -32,6 +32,7 @@ describe("name uniqueness, broker side (design 00 chapter 7)", () => {
     vi.useFakeTimers();
     const h = make();
     const a = h.register({ pid: 1, hostname: "h", cwd: "/a", name: "x" }) as any;
+    h.streamOpened(a.id); // a live holder: its /events stream is open (a silent one is taken over fast)
     const r1 = h.register({ pid: 2, hostname: "h", cwd: "/b", name: "x" }) as any;
     expect(r1).toMatchObject({ ok: false, code: NAME_PENDING, retry_after_ms: NAME_PENDING_RETRY_MS });
     expect(r1.id).toBeUndefined();
@@ -87,7 +88,7 @@ describe("name uniqueness, broker side (design 00 chapter 7)", () => {
   test("a retry sooner than retry_after_ms is still pending", () => {
     vi.useFakeTimers();
     const h = make();
-    h.register({ pid: 1, hostname: "h", cwd: "/a", name: "x" });
+    h.streamOpened((h.register({ pid: 1, hostname: "h", cwd: "/a", name: "x" }) as any).id);
     h.register({ pid: 2, hostname: "h", cwd: "/b", name: "x" });
     vi.advanceTimersByTime(5000);
     const r = h.register({ pid: 2, hostname: "h", cwd: "/b", name: "x" }) as any;
@@ -297,7 +298,7 @@ describe("name uniqueness, broker side (design 00 chapter 7)", () => {
   test("形86: a mark older than twice retry_after_ms is dropped on the next check; retry_after_ms stays positive", () => {
     vi.useFakeTimers();
     const { h } = withState();
-    h.register({ pid: 1, hostname: "h", cwd: "/a", name: "x" });
+    h.streamOpened((h.register({ pid: 1, hostname: "h", cwd: "/a", name: "x" }) as any).id);
     expect(h.register({ pid: 2, hostname: "h", cwd: "/b", name: "x" })).toMatchObject({ code: NAME_PENDING });
     vi.advanceTimersByTime(NAME_PENDING_RETRY_MS + 1);
     // another request while the first request's mark (past its wait, not retried) is still there: positive wait

@@ -76,6 +76,8 @@ const MESH_MOVED_KEEP_MS = 10 * 60 * 1000;
 /** Design 形89: `retry_after_ms` when the holder is a replica (20 s + the mesh sync interval of 5 s). */
 /** 形103: how long a replica dropped by its origin waits for the other origins to say where it went. */
 const MESH_DROP_GRACE_MS = 10_000;
+/** Fast takeover: a holder with no stream open and no request for this long is gone (poll is 1 s, so a live poller never idles this long). */
+export const FAST_TAKEOVER_MS = 1_500;
 export const NAME_PENDING_RETRY_REPLICA_MS = NAME_PENDING_RETRY_MS + 5_000;
 
 export interface HandlerOptions {
@@ -111,6 +113,12 @@ export class BrokerHandlers {
   private readonly disconnected = new Map<string, number>();
   /** Name marks (design 00 chapter 7): name → the waiting request and the holder. Memory only. */
   private readonly nameMarks = new Map<string, { at: number; requester: string; holderId: string; dropped: boolean; retryMs: number }>();
+  /** Fast takeover: id -> ms of the last request that carries it (register, heartbeat, poll, `/events` open). Memory only. */
+  private readonly lastReq = new Map<string, number>();
+  /** Fast takeover: ids whose `/events` stream is open now. Memory only. */
+  private readonly streamOpen = new Set<string>();
+  /** Fast takeover: a peer with no request seen since this broker started is judged from here, not from its stored `last_seen`. */
+  private readonly startedAt = Date.now();
   /** 形103: replicas their origin dropped, waiting for the other origins to say whether the id moved (id -> origin, origins still to sync). */
   private readonly dropWaits = new Map<string, { origin: string; waiting: Set<string>; since: number }>();
 
@@ -309,6 +317,8 @@ export class BrokerHandlers {
     const gone = this.state.peers.get(id);
     this.state.peers.delete(id);
     this.disconnected.delete(id);
+    this.lastReq.delete(id);
+    this.streamOpen.delete(id);
     this.opts.onPeerRemoved?.(id);
     // messages that can never be delivered or acknowledged (announced on /events = delivered, still unacked) are dropped;
     // a named peer's pull/push messages are held for its name instead (ping and peer_down are state notices: dropped)
@@ -424,6 +434,8 @@ export class BrokerHandlers {
     if (!p) return false;
     p.last_seen = new Date().toISOString();
     this.disconnected.delete(id);
+    this.lastReq.set(id, Date.now());
+    this.streamOpen.add(id);
     this.state.scheduleSave();
     return true;
   }
@@ -433,6 +445,7 @@ export class BrokerHandlers {
    * The peer stays; a flag left `HEARTBEAT_TIMEOUT_MS` or longer makes `cleanStalePeers` drop it ("timeout").
    */
   streamClosed(id: string): void {
+    this.streamOpen.delete(id);
     if (this.state.peers.has(id)) this.disconnected.set(id, Date.now());
   }
 
@@ -461,6 +474,17 @@ export class BrokerHandlers {
    * First request: mark the name and answer `NAME_PENDING`. The holder's heartbeat (or its origin's mesh sync)
    * drops the mark. The same request's retry: mark dropped = `NAME_TAKEN`; mark still there = take over the holder.
    */
+  /**
+   * Fast takeover: a direct holder that is surely gone. No `/events` stream is open, and nothing has come from it
+   * (heartbeat, poll, stream open or close) for `FAST_TAKEOVER_MS`. A killed 0.12.3 client stops its 1 s poll; a killed
+   * 0.13.1 / core client closes its stream. A live client has a stream open, or polls, or heartbeats within that time.
+   */
+  private isGoneFast(p: Peer, now: number): boolean {
+    if (p.origin || this.streamOpen.has(p.id)) return false;
+    const seen = Math.max(this.lastReq.get(p.id) ?? 0, this.disconnected.get(p.id) ?? 0, this.startedAt);
+    return now - seen > FAST_TAKEOVER_MS;
+  }
+
   private claimName(name: string | undefined, requester: string, selfId?: string): { conflict: NameConflict } | { takeover: Peer } | null {
     if (!name) return null;
     const now = Date.now();
@@ -477,6 +501,13 @@ export class BrokerHandlers {
         this.removePeer(p.id, "timeout");
         this.state.scheduleSave();
       }
+    }
+    // fast takeover: every direct holder of the name is gone (no stream, silent) and no live one is left: take it over now
+    const holders = [...this.state.peers.values()].filter((p) => p.name === name && p.id !== selfId && this.isAlive(p, cutoff));
+    const gone = holders.find((p) => this.isGoneFast(p, now));
+    if (gone && holders.every((p) => p === gone || this.isGoneFast(p, now))) {
+      this.nameMarks.delete(name);
+      return { takeover: gone };
     }
     if (mark && mark.requester === requester) {
       const holder = this.state.peers.get(mark.holderId);
@@ -540,6 +571,8 @@ export class BrokerHandlers {
         last_seen: now,
       });
       this.disconnected.delete(prev.id);
+      this.lastReq.set(prev.id, Date.now());
+      this.streamOpen.delete(prev.id);
       this.state.takenAt.set(prev.id, now); // 形88
       // the id stays, its process changes: the previous process's /events gets bye(replaced) (design 形80), so
       // pushes for the new process do not reach it before the new process connects its own stream
@@ -569,6 +602,7 @@ export class BrokerHandlers {
       registered_at: now,
       last_seen: now,
     });
+    this.lastReq.set(id, Date.now());
     const peer = this.state.peers.get(id)!;
     if (body.protocols !== undefined) this.mergeDecls(peer, sanitizeDecls(body.protocols));
     this.deliverPending(peer);
@@ -582,6 +616,7 @@ export class BrokerHandlers {
     const p = this.ownPeer(body.id, typeof body.pid === "number" ? body.pid : undefined, typeof body.hostname === "string" ? body.hostname : undefined);
     if (!p) return { ok: false, error: "unknown peer (re-register)" };
     p.last_seen = new Date().toISOString();
+    this.lastReq.set(p.id, Date.now());
     this.dropNameMarks(p.id);
     if (body.protocols !== undefined) this.mergeDecls(p, sanitizeDecls(body.protocols));
     this.state.scheduleSave(); // keep last_seen fresh on disk so peers survive a broker restart
@@ -620,6 +655,8 @@ export class BrokerHandlers {
         ...(p.protocols ? { protocols: p.protocols } : {}),
       });
       this.disconnected.delete(prev.id);
+      this.lastReq.set(prev.id, Date.now());
+      this.streamOpen.delete(prev.id);
       // the previous process's /events of prev.id gets bye(replaced) before pushes move there (design 形80・形74)
       this.opts.onPeerRemoved?.(prev.id);
       this.resetUnacked(prev.id); // design 形81
@@ -717,6 +754,7 @@ export class BrokerHandlers {
   }
 
   pollMessages(body: PollMessagesRequest): PollMessagesResponse {
+    if (this.localPeer(body.id)) this.lastReq.set(body.id, Date.now());
     const out = this.state.messages.filter((m) => m.to_id === body.id && m.delivered === 0);
     for (const m of out) m.delivered = 1;
     if (out.length) this.state.scheduleSave();
