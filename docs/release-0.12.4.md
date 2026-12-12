@@ -38,3 +38,12 @@ The stdio client's unread notice (`packages/client/src/hosts/stdio.ts`, used for
 
 - Publish only `@unagents/messenger-client@0.12.4` with npm dist-tag `release-0.12` (`latest` is not moved).
 - Use: `AGENT_MESSENGER_CLIENT_SPEC=0.12.4` with the 0.12.3 loader. No native `@unagents/messenger-client-<platform>-<arch>@0.12.4` exists, so the loader falls back to the node client (`packages/cli/src/commands.ts` runMcp → optional install fails → `nodeClient`).
+
+### cli (loader) 0.12.4
+
+`@unagents/messenger` (packages/cli) is also versioned 0.12.4 so that `npx -y @unagents/messenger@0.12.4 mcp` exists. Only the version changes (package.json, devDependency protocol 0.12.4, `plugins/messenger` plugin.json / .mcp.json via `scripts/build-plugin.mjs`, `cli.test.ts` VERSION check). The loader's behaviour is the same as 0.12.3 (client / native / broker spec defaults and env handling are unchanged).
+
+- Use (as bantou does): `npx -y @unagents/messenger@0.12.4 mcp` with env `AGENT_MESSENGER_CLIENT_SPEC=0.12.4`.
+- No native `@unagents/messenger-client-<platform>-<arch>@0.12.4` is published, so the loader falls back to the JS client 0.12.4 (`packages/cli/src/commands.ts:29-47` runMcp: optional native install fails → `nodeClient`; `packages/cli/src/pkgs.ts:152-186`).
+- Publish with npm dist-tag `release-0.12`; `latest` is not moved.
+- The client tarball (`@unagents/messenger-client@0.12.4`) is byte-identical to the previous pack (shasum d2046e169116f9ed6a23a3dca67433c6669713b6).

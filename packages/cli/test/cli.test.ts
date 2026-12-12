@@ -68,7 +68,7 @@ describe("help / version", () => {
     const v = await runCli(["--version"], env);
     expect(v.status).toBe(0);
     expect(v.stdout.trim()).toBe(VERSION);
-    expect(VERSION).toBe("0.12.3");
+    expect(VERSION).toBe("0.12.4");
     const u = await runCli(["nosuchcommand"], env);
     expect(u.status).toBe(1);
     expect(u.stdout).toMatch(/USAGE/);
