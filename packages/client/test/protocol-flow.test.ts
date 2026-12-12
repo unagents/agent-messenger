@@ -434,7 +434,7 @@ describe("stdio clients over JSON-RPC", () => {
       await caller.callTool("send_message", { to: "p-srv", message: "pulled", meta: { protocol: "stdio-proto", version: "1.2.0" } });
       await srv.waitFor(() => srv.notifications.length >= 2, 5000);
       const notice = (srv.notifications[1].params as { content: string }).content;
-      expect(notice).toMatch(/^\[agent-messenger\] 未読 1 件（from p-caller@.*）。check_messages で受信してください\nProtocol: stdio-proto@1\.2\.0$/);
+      expect(notice).toMatch(/^\[agent-messenger\] 未読 1 件（最新 #\d+・from p-caller@.*・通知 1）。check_messages で受信してください\nProtocol: stdio-proto@1\.2\.0$/);
 
       const cm = await srv.callTool("check_messages", {});
       expect(cm.content[0].text).toMatch(/^1 message\(s\):\n\nFrom p-caller \(\w+\)@\S+ at .*:\nProtocol: stdio-proto@1\.2\.0\npulled$/s);

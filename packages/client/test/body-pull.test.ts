@@ -78,7 +78,8 @@ describe("delivery=pull (default) and send_ping", () => {
     await cap.waitFor(() => lines.filter((l) => l.type === "user").length >= 1, 5000);
     const users = () => lines.filter((l) => l.type === "user").map((l) => l.message.content as string);
     expect(lines[0]).toEqual({ type: "auth", token: "tok" });
-    expect(users()).toEqual([`[agent-messenger] 未読 1 件（from master-pull@${hostname()}）。check_messages で受信してください`]);
+    expect(users().length).toBe(1);
+    expect(users()[0]).toMatch(new RegExp(`^\\[agent-messenger\\] 未読 1 件（最新 #\\d+・from master-pull@${hostname()}・通知 1）。check_messages で受信してください$`));
     expect(users()[0]).not.toMatch(/secret body/);
     expect(cap.notifications.length, "no channel push").toBe(0);
 
@@ -89,7 +90,8 @@ describe("delivery=pull (default) and send_ping", () => {
     // 2nd message → the notice is renewed with the unread total
     await master.callTool("send_message", { to: "cap-pull", message: "secret body two", delivery: "pull" });
     await cap.waitFor(() => users().length >= 2, 5000);
-    expect(users()[1]).toBe(`[agent-messenger] 未読 2 件（from master-pull@${hostname()}）。check_messages で受信してください`);
+    expect(users()[1]).toMatch(new RegExp(`^\\[agent-messenger\\] 未読 2 件（最新 #\\d+・from master-pull@${hostname()}・通知 2）。check_messages で受信してください$`));
+    expect(users()[1]).not.toBe(users()[0]);
     expect(users()[1]).not.toMatch(/secret body/);
 
     // check_messages returns both texts (not acknowledged before this call)
@@ -119,7 +121,7 @@ describe("delivery=pull (default) and send_ping", () => {
     await cap.waitFor(() => cap.notifications.length > 0, 5000);
     expect(cap.notifications.length).toBe(1);
     const params = cap.notifications[0].params as { content: string; meta: Record<string, string> };
-    expect(params.content).toBe(`[agent-messenger] 未読 1 件（from master-pull-ch@${hostname()}）。check_messages で受信してください`);
+    expect(params.content).toMatch(new RegExp(`^\\[agent-messenger\\] 未読 1 件（最新 #\\d+・from master-pull-ch@${hostname()}・通知 1）。check_messages で受信してください$`));
     expect(params.meta.from_name).toBe("master-pull-ch");
     await sleep(2500);
     expect(cap.notifications.length).toBe(1);

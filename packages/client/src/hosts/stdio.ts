@@ -48,6 +48,9 @@ export function createStdioHost(opts: { cfg: ClientConfig; log: Logger; onClose:
     onClose: opts.onClose,
   });
 
+  /** Unread notice serial in this process: the notice text differs from the previous one even for the same count and sender. */
+  let noticeSeq = 0;
+
   const notifier: Notifier = {
     /**
      * body=pull: put one unread notice into the session (session socket → channel).
@@ -55,7 +58,8 @@ export function createStdioHost(opts: { cfg: ClientConfig; log: Logger; onClose:
      */
     async unread(latest: InboundMessage, count: number): Promise<boolean> {
       const who = senderLabel(latest);
-      const notice = `[agent-messenger] 未読 ${count} 件（from ${who}）。check_messages で受信してください${latest.protocol_line ? `\n${latest.protocol_line}` : ""}`;
+      noticeSeq += 1;
+      const notice = `[agent-messenger] 未読 ${count} 件（最新 #${latest.id}・from ${who}・通知 ${noticeSeq}）。check_messages で受信してください${latest.protocol_line ? `\n${latest.protocol_line}` : ""}`;
       let delivered = false;
       const useSocket = cfg.delivery === "socket" || (cfg.delivery === "auto" && cfg.sessionSocket);
       if (useSocket) {

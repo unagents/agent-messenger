@@ -20,3 +20,21 @@ Note: the earlier `feature/push-body-limit` branch used 500 (refusing 501+). Thi
 ## Mesh
 
 The mesh entry points (`/mesh/sync`, `/relay-messages`) are not changed and do not refuse long push messages.
+
+## client 0.12.4 (unread notice text)
+
+Based on the v0.12.4 commit (protocol, broker 0.12.4). Only `@unagents/messenger-client` is versioned 0.12.4 here (devDependency protocol 0.12.4); cli, native platform packages, broker and protocol are not republished by this entry.
+
+### What changes
+
+The stdio client's unread notice (`packages/client/src/hosts/stdio.ts`, used for both the session socket and the channel route) now changes text on every notice, because the receiving side may drop a notice whose text equals the previous one.
+
+- before: `[agent-messenger] 未読 2 件（from name@host）。check_messages で受信してください`
+- after: `[agent-messenger] 未読 2 件（最新 #41・from name@host・通知 3）。check_messages で受信してください`
+- `最新 #N` = id of the latest message, `通知 N` = serial of the notice in this process (increases per notice).
+- The head `[agent-messenger]`, the tail `check_messages で受信してください`, the `Protocol:` line and the `[agent-messenger warning]` line are unchanged. The ping and push notices are unchanged.
+
+### Publish / use
+
+- Publish only `@unagents/messenger-client@0.12.4` with npm dist-tag `release-0.12` (`latest` is not moved).
+- Use: `AGENT_MESSENGER_CLIENT_SPEC=0.12.4` with the 0.12.3 loader. No native `@unagents/messenger-client-<platform>-<arch>@0.12.4` exists, so the loader falls back to the node client (`packages/cli/src/commands.ts` runMcp → optional install fails → `nodeClient`).
