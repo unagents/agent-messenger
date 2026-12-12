@@ -40,3 +40,18 @@ Based on release/0.12.4 (52acc6c). Published set: `@unagents/messenger-client@0.
 
 - Broker 48b0a97 (release/0.14.3) with the 0.12.5 client (52acc6c, JS client): three pulls gave exactly one notice each; a notice after the sender had unregistered still carried the host; stopping the receiver and restarting it under the same name 2 s later delivered the unread messages left behind.
 - Independent review: R1 (202) and R2 (203): 0 fixes required. R2 ran npm pack on another host; all 6 tarball sha1 matched the records.
+
+## How to publish (approval still pending; do this only after approval)
+
+- Current npm dist-tags, for both `@unagents/messenger` and `@unagents/messenger-client`: latest=0.13.1, release-0.12=0.12.4.
+- Publish 0.12.5 with `npm publish <tarball> --tag release-0.12`. `latest` stays 0.13.1 (never publish this without `--tag`).
+- Order: client (`@unagents/messenger-client`) first, then loader (`@unagents/messenger`).
+- Verify after publishing (both names):
+  - `npm view <name> dist-tags` (release-0.12=0.12.5, latest=0.13.1)
+  - `npm view <name>@0.12.5 dist.shasum` (matches the sha1 above)
+
+## How to roll back
+
+- Re-point the dist-tag to the previous version: `npm dist-tag add <name>@0.12.4 release-0.12` (both names).
+- `npm unpublish` follows the registry rules (e.g. the 72-hour limit). Do not use it in principle; notify with `npm deprecate <name>@0.12.5 "<reason>"` instead.
+- To roll back the resident broker on 202 (if it was switched): set `AGENT_MESSENGER_BROKER_SPEC` in the systemd user unit to the previous version, then `systemctl --user daemon-reload` and `systemctl --user restart agent-messenger-broker.service`.
