@@ -50,3 +50,19 @@
   - nuxt-release-check: 30 / 0（`NUXT_CHECK_BUN=<bun>`）。
 - 版をまたいだ確かめ（broker は 48b0a97、client は 0.12.5 の 52acc6c の JS 版）: pull の 3 通で知らせが毎回 1 回だけ出た。送り手が登録を外した後の知らせにも host が付いた。受け手を止めて 2 秒後に同じ名前で起こし直すと、残した未読が届いた。
 - 独立 review: R1（202）と R2（203）とも要修正 0。R2 は別の host で npm pack し、tarball の sha1 6 つが記録と一致した。
+
+## 出し方（承認は未。承認後に行う）
+
+- 出す順は docs/development.md の順に合わせ、protocol → core → broker → nuxt。
+  - `npm publish <tarball>` を 1 つずつ行う（tarball は上の 4 つ）。
+- tag は付けない。`latest` が 0.14.2 から 0.14.3 に進む。
+- 出した後の確かめ（4 つとも）:
+  - `npm view <名> dist-tags`（latest が 0.14.3）
+  - `npm view <名>@0.14.3 dist.shasum`（上の shasum と一致）
+  - 名は @unagents/messenger-protocol、-core、-broker、-nuxt。
+
+## 戻し方
+
+- dist-tag を前の版に付け直す: `npm dist-tag add <名>@0.14.2 latest`（4 つとも）。
+- `npm unpublish` は registry の決まり（72 時間の制限など）に従う。原則は使わず、`npm deprecate <名>@0.14.3 "<訳>"` で知らせる。
+- 202 の常設 broker を戻す時: systemd の user unit の `AGENT_MESSENGER_BROKER_SPEC` を前の版（0.14.2）にして、`systemctl --user daemon-reload` と `systemctl --user restart agent-messenger-broker.service` を行う。
