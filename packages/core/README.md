@@ -187,6 +187,11 @@ through `state`.
   when `check_messages` takes it; `push` is written as a channel `kind=message` and acknowledged when written; `ping`
   is written as `kind=ping` and acknowledged at once (before the confirmation the gate holds up to 100 pings and writes them after it); `peer_down` is
   written as `kind=peer_down`. `state` does nothing (a log only) and never throws.
+- **The unread notice (`kind=unread`).** Its text now has the form `未読 N 件（最新 #id・送り手・通知 seq）。check_messages で読む`
+  (N = the unread count, `#id` = the latest message, then its sender, then the notice's serial number `seq` within the
+  process), so two notices never read the same. Do not parse `content`: the wording may change. Read `meta.kind === "unread"`
+  and `meta.count` (all meta values are strings; `meta.latest_id`, `meta.seq` and `meta.from_name` are there too), and
+  call `check_messages` to read the messages.
 - **The held pings (before the confirmation).** Over 100, the oldest ping is dropped without a word. If the channel is
   never confirmed (`onGiveUp`, or `close()` first), the held pings are not written: they are gone.
 

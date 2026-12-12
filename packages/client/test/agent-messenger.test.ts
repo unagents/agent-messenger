@@ -162,30 +162,34 @@ describe("形96 (1): unset_protocol before connect matches a note naming an inde
   });
 
   it("connect loads the named entry of a local index repo", async () => {
-    const { mkdtempSync, mkdirSync, writeFileSync } = await import("node:fs");
+    const { mkdtempSync, mkdirSync, rmSync, writeFileSync } = await import("node:fs");
     const { join } = await import("node:path");
     const { tmpdir } = await import("node:os");
     const dir = mkdtempSync(join(tmpdir(), "f96-"));
-    mkdirSync(join(dir, ".protocol"));
-    writeFileSync(join(dir, ".protocol/protocol.json"), JSON.stringify({ protocols: [{ name: "one", path: "p/one" }, { name: "two", path: "p/two" }] }));
-    for (const n of ["one", "two"]) {
-      mkdirSync(join(dir, "p", n), { recursive: true });
-      writeFileSync(join(dir, "p", n, "protocol.json"), JSON.stringify({ name: n, description: n, version: "1.0.0" }));
+    try {
+      mkdirSync(join(dir, ".protocol"));
+      writeFileSync(join(dir, ".protocol/protocol.json"), JSON.stringify({ protocols: [{ name: "one", path: "p/one" }, { name: "two", path: "p/two" }] }));
+      for (const n of ["one", "two"]) {
+        mkdirSync(join(dir, "p", n), { recursive: true });
+        writeFileSync(join(dir, "p", n, "protocol.json"), JSON.stringify({ name: n, description: n, version: "1.0.0" }));
+      }
+      const b = fakeBroker((route) => (route === "/register" ? { id: "a" } : { ok: true }));
+      const m = make(b, { protocols: [{ repo: dir, name: "two" }] });
+      const p = m.connect();
+      p.catch(() => {});
+      const t0 = Date.now();
+      while (!b.calls.some((x) => x.route === "/set-protocol") && Date.now() - t0 < 3000) await new Promise((r) => setTimeout(r, 10));
+      const sp = b.calls.find((x) => x.route === "/set-protocol");
+      expect((sp?.body as { name?: string } | undefined)?.name).toBe("two");
+      // connect does not finish against this fake broker (no event stream): wait for step 5 instead
+      while (m.protocols().length === 0 && Date.now() - t0 < 3000) await new Promise((r) => setTimeout(r, 10));
+      // 決25 の段 (3): what connect loaded is read back, in the shape of loadProtocol; not reloaded
+      expect(m.protocols()).toEqual([{ name: "two", version: "1.0.0", ref: "local", json: { name: "two", description: "two", version: "1.0.0" }, markdown: "" }]);
+      writeFileSync(join(dir, "p", "two", "protocol.json"), JSON.stringify({ name: "two", description: "changed", version: "1.0.0" }));
+      expect(m.protocols()[0].json.description).toBe("two");
+      await m.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
-    const b = fakeBroker((route) => (route === "/register" ? { id: "a" } : { ok: true }));
-    const m = make(b, { protocols: [{ repo: dir, name: "two" }] });
-    const p = m.connect();
-    p.catch(() => {});
-    const t0 = Date.now();
-    while (!b.calls.some((x) => x.route === "/set-protocol") && Date.now() - t0 < 3000) await new Promise((r) => setTimeout(r, 10));
-    const sp = b.calls.find((x) => x.route === "/set-protocol");
-    expect((sp?.body as { name?: string } | undefined)?.name).toBe("two");
-    // connect does not finish against this fake broker (no event stream): wait for step 5 instead
-    while (m.protocols().length === 0 && Date.now() - t0 < 3000) await new Promise((r) => setTimeout(r, 10));
-    // 決25 の段 (3): what connect loaded is read back, in the shape of loadProtocol; not reloaded
-    expect(m.protocols()).toEqual([{ name: "two", version: "1.0.0", ref: "local", json: { name: "two", description: "two", version: "1.0.0" }, markdown: "" }]);
-    writeFileSync(join(dir, "p", "two", "protocol.json"), JSON.stringify({ name: "two", description: "changed", version: "1.0.0" }));
-    expect(m.protocols()[0].json.description).toBe("two");
-    await m.close();
   });
 });

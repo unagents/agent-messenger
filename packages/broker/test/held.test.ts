@@ -2,8 +2,10 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { HEARTBEAT_TIMEOUT_MS } from "@unagents/messenger-protocol";
+import { createServer } from "node:http";
+import { HEARTBEAT_TIMEOUT_MS, NAME_PENDING, NAME_PENDING_RETRY_MS } from "@unagents/messenger-protocol";
 import { BrokerHandlers } from "../src/handlers.js";
+import { relayUndelivered } from "../src/relay.js";
 import { BrokerState } from "../src/state.js";
 
 const ROOT = fileURLToPath(new URL("../.test-tmp/", import.meta.url));
@@ -291,5 +293,97 @@ describe("broker-held-messages over a real broker (HTTP)", () => {
     expect(got).toHaveLength(1);
     expect(got[0]).toMatchObject({ id: r.message_id, from_id: s1, sent_at: before.sent_at, text: "hi" });
     expect((h.pollMessages({ id: b }) as any).messages[0]).toMatchObject({ id: r.message_id, from_id: s1, sent_at: before.sent_at, text: "hi" });
+  });
+});
+
+describe("broker-held-messages during NAME_PENDING (tasks 2.4)", () => {
+  test("the old holder expires between the NAME_PENDING and the retry: the retry's register gets the held message, id kept", () => {
+    vi.useFakeTimers();
+    const { h, state } = make();
+    const a = reg(h, 1, "alice");
+    h.streamOpened(a); // a live holder: its /events stream is open (not taken over fast)
+    const r = send(h, "alice", "hello");
+    const before = { ...state.messages[0]! };
+    const pending = h.register({ pid: 2, hostname: "h", cwd: "/", name: "alice" }) as any;
+    expect(pending).toMatchObject({ ok: false, code: NAME_PENDING });
+    expect(state.held).toHaveLength(0); // the holder is still there: nothing is held yet
+    // no heartbeat: the holder expires before the retry
+    vi.advanceTimersByTime(HEARTBEAT_TIMEOUT_MS + 1000);
+    h.cleanStalePeers();
+    expect(state.peers.has(a)).toBe(false);
+    expect(state.held).toHaveLength(1);
+    const b = (h.register({ pid: 2, hostname: "h", cwd: "/", name: "alice" }) as any).id as string;
+    expect(b).toBeDefined();
+    expect(b).not.toBe(a);
+    const got = mine(state, b);
+    expect(got).toHaveLength(1);
+    expect(got[0]).toMatchObject({ id: r.message_id, from_id: before.from_id, sent_at: before.sent_at, text: "hello", delivered: 0, acknowledged: 0 });
+    expect(state.held.filter((x) => x.name === "alice")).toHaveLength(0);
+  });
+
+  test("the retry takes the holder's registration over: the id is kept, so the message is still on it and nothing is held", () => {
+    vi.useFakeTimers();
+    const { h, state } = make();
+    const a = reg(h, 1, "alice");
+    const r = send(h, "alice", "hello");
+    expect((h.register({ pid: 2, hostname: "h2", cwd: "/", name: "alice" }) as any).code).toBe(NAME_PENDING);
+    expect(state.held).toHaveLength(0);
+    vi.advanceTimersByTime(NAME_PENDING_RETRY_MS);
+    expect(h.register({ pid: 2, hostname: "h2", cwd: "/", name: "alice" })).toEqual({ id: a });
+    const got = mine(state, a);
+    expect(got).toHaveLength(1);
+    expect(got[0]).toMatchObject({ id: r.message_id, to_id: a, text: "hello" });
+    expect(state.held).toHaveLength(0);
+  });
+
+  test("while a peer holds the name directly, held for it stays empty (pending, taken over, expired and re-registered)", () => {
+    vi.useFakeTimers();
+    const { h, state } = make();
+    const a = reg(h, 1, "alice");
+    h.streamOpened(a);
+    send(h, "alice", "x");
+    h.register({ pid: 2, hostname: "h", cwd: "/", name: "alice" });
+    expect(state.held.filter((x) => x.name === "alice")).toHaveLength(0);
+    vi.advanceTimersByTime(HEARTBEAT_TIMEOUT_MS + 1000);
+    h.cleanStalePeers();
+    expect(state.held.filter((x) => x.name === "alice")).toHaveLength(1);
+    const b = (h.register({ pid: 2, hostname: "h", cwd: "/", name: "alice" }) as any).id as string;
+    expect([...state.peers.values()].some((p) => p.name === "alice" && p.id === b)).toBe(true);
+    expect(state.held.filter((x) => x.name === "alice")).toHaveLength(0);
+  });
+});
+
+describe("/relay-messages does not send held (tasks 2.6)", () => {
+  test("relayUndelivered posts only the undelivered messages of live peers; held stays where it is", async () => {
+    const bodies: any[] = [];
+    const stub = createServer((req, res) => {
+      let body = "";
+      req.on("data", (d) => (body += d));
+      req.on("end", () => {
+        bodies.push({ url: req.url, body: JSON.parse(body) });
+        res.setHeader("content-type", "application/json");
+        res.end('{"ok":true,"delivered":0,"queued":1,"dropped":0}');
+      });
+    });
+    await new Promise<void>((r) => stub.listen(0, "127.0.0.1", r));
+    try {
+      const { h, state } = make();
+      const a = reg(h, 1, "alice");
+      const c = reg(h, 3, "carol");
+      send(h, "alice", "to the gone one");
+      h.unregister({ id: a }); // alice's message is held
+      send(h, "carol", "to carol");
+      expect(state.held).toHaveLength(1);
+      const r = await relayUndelivered(state, `http://127.0.0.1:${(stub.address() as { port: number }).port}`, "");
+      expect(r).toEqual({ sent: 1, dropped: 0 });
+      expect(bodies).toHaveLength(1);
+      expect(bodies[0].url).toBe("/relay-messages");
+      expect(bodies[0].body.messages.map((m: any) => m.text)).toEqual(["to carol"]);
+      expect(state.held).toHaveLength(1);
+      expect(state.held[0]).toMatchObject({ name: "alice", message: { text: "to the gone one" } });
+      expect(mine(state, c)).toHaveLength(0);
+    } finally {
+      await new Promise((r) => stub.close(r));
+    }
   });
 });
