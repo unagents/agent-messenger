@@ -47,3 +47,26 @@ The stdio client's unread notice (`packages/client/src/hosts/stdio.ts`, used for
 - No native `@unagents/messenger-client-<platform>-<arch>@0.12.4` is published, so the loader falls back to the JS client 0.12.4 (`packages/cli/src/commands.ts:29-47` runMcp: optional native install fails → `nodeClient`; `packages/cli/src/pkgs.ts:152-186`).
 - Publish with npm dist-tag `release-0.12`; `latest` is not moved.
 - The client tarball (`@unagents/messenger-client@0.12.4`) is byte-identical to the previous pack (shasum d2046e169116f9ed6a23a3dca67433c6669713b6).
+
+## Publish record (client・loader 0.12.4)
+
+### Approval
+
+- 2026-12-12, user reply "A": publish 0.12.4 (only the unread notice text fix) to the 0.12 line that bantou uses. Not extended to other sessions.
+
+### Published tarballs
+
+- `@unagents/messenger-client@0.12.4`: shasum d2046e169116f9ed6a23a3dca67433c6669713b6, 14 files.
+- `@unagents/messenger@0.12.4` (loader): shasum 29abe587fddab28ce457323269e91dfbd0f08fcc, 8 files.
+- Built from commit e7f6505. npm dist-tag `release-0.12`.
+- Git tag: `messenger--v0.12.4`.
+
+### Independent check (another host, 0 fixes needed)
+
+- New broker 0.14.2 with client 0.12.4: 4 notices to a fake session socket at intervals of 5, 13 and 16 seconds all arrived with different texts.
+- Wake-up 2 seconds after kill: unconfirmed messages were delivered.
+- Client 0.12.3 ran with loader 0.12.4.
+
+### Known behaviour
+
+- The notice serial (`通知 N`) is per process and returns to 1 after a restart. The latest id is also in the text, so identical texts are rare.
