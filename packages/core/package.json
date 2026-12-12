@@ -1,6 +1,6 @@
 {
   "name": "@unagents/messenger-core",
-  "version": "0.14.1",
+  "version": "0.14.2",
   "description": "agent-messenger core: connect one peer to the broker and talk to other peers. Node built-in APIs only, zero runtime dependencies.",
   "type": "module",
   "license": "MIT",
@@ -36,7 +36,7 @@
   },
   "dependencies": {},
   "devDependencies": {
-    "@unagents/messenger-protocol": "0.13.1",
+    "@unagents/messenger-protocol": "0.14.2",
     "@modelcontextprotocol/sdk": "^1.32.1"
   }
 }

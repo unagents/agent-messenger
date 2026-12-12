@@ -272,4 +272,24 @@ describe("broker-held-messages over a real broker (HTTP)", () => {
       await two.b.close();
     }
   });
+  test("the sender re-registering (new id) or leaving does not change id, from_id, sent_at, text of a held message", () => {
+    vi.useFakeTimers();
+    const { h, state } = make();
+    const alice = reg(h, 1, "alice");
+    const s1 = reg(h, 10, "sender");
+    const r = h.sendMessage({ from_id: s1, from_name: "sender", to: "alice", text: "hi" }) as any;
+    const before = { ...state.messages[0]! };
+    h.unregister({ id: alice });
+    expect(state.held).toHaveLength(1);
+    // the sender registers again (same pid: a new id) and then its old id is gone
+    const s2 = reg(h, 10, "sender");
+    expect(s2).not.toBe(s1);
+    vi.advanceTimersByTime(HEARTBEAT_TIMEOUT_MS + 1000);
+    h.cleanStalePeers();
+    const b = reg(h, 2, "alice");
+    const got = mine(state, b);
+    expect(got).toHaveLength(1);
+    expect(got[0]).toMatchObject({ id: r.message_id, from_id: s1, sent_at: before.sent_at, text: "hi" });
+    expect((h.pollMessages({ id: b }) as any).messages[0]).toMatchObject({ id: r.message_id, from_id: s1, sent_at: before.sent_at, text: "hi" });
+  });
 });

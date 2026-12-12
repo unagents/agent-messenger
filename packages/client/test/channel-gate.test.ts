@@ -225,7 +225,7 @@ describe("channel event shapes (3.4)", () => {
   });
 
   it("no event content starts with the old [agent-messenger] prefix", () => {
-    for (const ev of [unreadEvent(msg(), 1), messageEvent(msg()), pingEvent(msg()), peerDownEvent(msg())]) {
+    for (const ev of [unreadEvent(msg(), 1, 1), messageEvent(msg()), pingEvent(msg()), peerDownEvent(msg())]) {
       expect(ev.content.startsWith("[agent-messenger]")).toBe(false);
     }
   });
