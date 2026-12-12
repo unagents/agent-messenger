@@ -74,6 +74,8 @@ const MESH_KEY_MEMORY = 2000;
 /** Design 形88・形97 (3): how long a takeover's `moved` entry is sent in the mesh sync, at least (the longer of this and `meshPeerTtlMs`). */
 const MESH_MOVED_KEEP_MS = 10 * 60 * 1000;
 /** Design 形89: `retry_after_ms` when the holder is a replica (20 s + the mesh sync interval of 5 s). */
+/** 形103: how long a replica dropped by its origin waits for the other origins to say where it went. */
+const MESH_DROP_GRACE_MS = 10_000;
 export const NAME_PENDING_RETRY_REPLICA_MS = NAME_PENDING_RETRY_MS + 5_000;
 
 export interface HandlerOptions {
@@ -109,6 +111,8 @@ export class BrokerHandlers {
   private readonly disconnected = new Map<string, number>();
   /** Name marks (design 00 chapter 7): name → the waiting request and the holder. Memory only. */
   private readonly nameMarks = new Map<string, { at: number; requester: string; holderId: string; dropped: boolean; retryMs: number }>();
+  /** 形103: replicas their origin dropped, waiting for the other origins to say whether the id moved (id -> origin, origins still to sync). */
+  private readonly dropWaits = new Map<string, { origin: string; waiting: Set<string>; since: number }>();
 
   constructor(
     private readonly state: BrokerState,
@@ -1017,9 +1021,33 @@ export class BrokerHandlers {
       this.state.peers.set(p.id, { ...p, origin, last_seen: now });
       if (isNew) newcomers.push(p.id);
     }
+    // 形103: a replica another origin lists now (a takeover moved it there) is no longer waiting on a drop
+    for (const id of [...this.dropWaits.keys()]) {
+      const w = this.dropWaits.get(id)!;
+      const cur = this.state.peers.get(id);
+      if (!cur || cur.origin !== w.origin) this.dropWaits.delete(id);
+      else if (incoming.has(id)) this.dropWaits.delete(id); // listed again by the origin itself
+      else if (origin !== w.origin) w.waiting.delete(origin);
+    }
     for (const p of [...this.state.peers.values()]) {
       // the origin does not tell why a peer left its list; it lists only alive peers, so a missing one counts as "timeout"
-      if (p.origin === origin && !incoming.has(p.id)) this.removePeer(p.id, "timeout");
+      if (p.origin === origin && !incoming.has(p.id)) {
+        if (this.dropWaits.has(p.id)) continue;
+        // 形103: with 3+ brokers the id may have moved to another broker's copy (takeover there) that we have not heard of yet:
+        // wait until every other live origin has synced since (or the grace ends) before treating it as gone
+        const others = [...this.state.originSeen].filter(([o, at]) => o !== origin && Date.now() - at <= MESH_DROP_GRACE_MS).map(([o]) => o);
+        if (others.length) {
+          this.dropWaits.set(p.id, { origin, waiting: new Set(others), since: Date.now() });
+          continue;
+        }
+        this.removePeer(p.id, "timeout");
+      }
+    }
+    for (const [id, w] of [...this.dropWaits]) {
+      if (w.waiting.size === 0 || Date.now() - w.since > MESH_DROP_GRACE_MS) {
+        this.dropWaits.delete(id);
+        if (this.state.peers.get(id)?.origin === w.origin) this.removePeer(id, "timeout");
+      }
     }
     // after the removals: a name that moved from one origin to another is held first, then handed to the new copy
     for (const id of newcomers) {
