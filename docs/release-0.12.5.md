@@ -28,10 +28,15 @@ Based on release/0.12.4 (52acc6c). Published set: `@unagents/messenger-client@0.
 - Old clients still show "Registered as peer undefined" on a name conflict (not fixed; candidate for the next protocol change).
 - vitest/vite ssr cache goes to /tmp.
 - No native `@unagents/messenger-client-<platform>-<arch>@0.12.5` is built; the loader falls back to the JS client, same as 0.12.4.
-- Whether the first notice is hidden in Claude Code (case c) cannot be checked from inside agent-messenger; the (c) test shape also passes on the old inbox.
+- Whether the first notice is hidden in Claude Code (case c) cannot be checked from inside agent-messenger; the (c) test (strengthened in a715fc9/d1de648) fails on the old inbox. With only the src fix reverted (`git apply -R` of the inbox.ts diff), notice-dup.test.ts fails 4 of 5: (a) 1, (c) 1, (b) 2 (re-run on r0125).
 
 ## Checks (release/0.12.5, linux-x64)
 
 - build, typecheck: 0 errors.
 - test: protocol 18, client 208, broker 92, nuxt 63, cli 36. All pass.
 - `node scripts/e2e-mcp.mjs --no-native`: 83 passed, 0 failed.
+
+## Cross-version check and reviews (203 proA1706, bun 1.4.2)
+
+- Broker 48b0a97 (release/0.14.3) with the 0.12.5 client (52acc6c, JS client): three pulls gave exactly one notice each; a notice after the sender had unregistered still carried the host; stopping the receiver and restarting it under the same name 2 s later delivered the unread messages left behind.
+- Independent review: R1 (202) and R2 (203): 0 fixes required. R2 ran npm pack on another host; all 6 tarball sha1 matched the records.
