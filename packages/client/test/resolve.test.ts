@@ -3,12 +3,25 @@
  * `broker=<url> (<local|remote>, via <source>)` on stderr at startup.
  */
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { baseEnv, BROKER_BIN, McpTestClient, sleep, startBroker } from "./helpers.js";
 
 const base = baseEnv();
+
+/** A port the OS just handed out and nobody listens on: not a number picked at random, which another process may hold. */
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const s = createServer();
+    s.once("error", reject);
+    s.listen(0, "127.0.0.1", () => {
+      const port = (s.address() as { port: number }).port;
+      s.close(() => resolve(port));
+    });
+  });
+}
 
 async function startAndCapture(env: Record<string, string | undefined>) {
   const c = new McpTestClient(env);
@@ -42,9 +55,10 @@ describe("resolve", () => {
 
   it("config file brokers list is used when no env (source config)", async () => {
     const dir = mkdtempSync(join(tmpdir(), "am-resolve-"));
-    const port = String(18600 + Math.floor(Math.random() * 500));
+    const port = String(await freePort());
+    const deadPort = await freePort(); // the first entry of the list: nothing listens on it
     const cfg = join(dir, "config.json");
-    writeFileSync(cfg, JSON.stringify({ brokers: [`http://127.0.0.1:${Number(port) + 1}`, `127.0.0.1:${port}`] }));
+    writeFileSync(cfg, JSON.stringify({ brokers: [`http://127.0.0.1:${deadPort}`, `127.0.0.1:${port}`] }));
     const env = {
       ...base,
       AGENT_MESSENGER_PORT: port,
