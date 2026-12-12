@@ -4,11 +4,11 @@
       "command": "npx",
       "args": [
         "-y",
-        "@unagents/messenger@0.12.4",
+        "@unagents/messenger@0.12.5",
         "mcp"
       ],
       "env": {
-        "AGENT_MESSENGER_CLIENT_SPEC": "0.12.4"
+        "AGENT_MESSENGER_CLIENT_SPEC": "0.12.5"
       }
     }
   }

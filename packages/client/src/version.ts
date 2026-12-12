@@ -5,4 +5,4 @@
  * binary has no file dependency. `test/version.test.ts` checks it matches
  * `package.json`.
  */
-export const VERSION = "0.12.4";
+export const VERSION = "0.12.5";

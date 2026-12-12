@@ -1,6 +1,6 @@
 {
   "name": "@unagents/messenger",
-  "version": "0.12.4",
+  "version": "0.12.5",
   "description": "agent-messenger CLI: fetches the broker / client packages from Gitea Packages, caches them and runs them.",
   "type": "module",
   "license": "MIT",
