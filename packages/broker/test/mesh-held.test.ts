@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "vitest";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { request } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -166,6 +166,16 @@ describe("mesh: held messages across two brokers (task 3.3)", () => {
     const m2 = (await a.post("/send-message", { to: "a", from_id: s, from_name: "sender", text: "unseen" })).json;
     expect(m1.ok && m2.ok).toBe(true);
 
+    // A's own sent_at of "unseen" (polling it on A would mark it delivered=1 and keep it from moving, so read A's saved state)
+    const sentAtOnA = await until(async () => {
+      try {
+        const saved = JSON.parse(readFileSync(a.stateFile, "utf8")) as { messages: Message[] };
+        return saved.messages.find((m) => m.id === m2.message_id)?.sent_at ?? false;
+      } catch {
+        return false;
+      }
+    }, "A's saved state has the unseen message");
+
     await a.post("/unregister", { id: pa });
     await until(async () => (await b.peers()).every((p) => p.name !== "a"), "a gone from B's list");
     const pb = await b.join("a", 301);
@@ -177,7 +187,7 @@ describe("mesh: held messages across two brokers (task 3.3)", () => {
     expect(await poll(b, pb)).toEqual([]); // delivered=1 did not follow (the "seen" message is not on B)
     // what the forwarding kept and changed (recorded): sender id, name, sent_at and text are kept; the id is B's own
     expect(moved[0]).toMatchObject({ from_id: s, from_name: "sender", text: "unseen", to_id: pb });
-    expect(moved[0]!.sent_at).toBeTruthy();
+    expect(moved[0]!.sent_at).toBe(sentAtOnA); // the send time from A is kept as is
     expect(moved[0]!.id).not.toBe(m2.message_id);
 
     // a leaves B too and registers directly on A: the delivered=1 message comes back (same id), the forwarded one does not
