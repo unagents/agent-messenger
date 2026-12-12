@@ -351,6 +351,8 @@ export class BrokerHandlers {
   private movePeer(fromId: string, toId: string): void {
     this.state.peers.delete(fromId);
     this.disconnected.delete(fromId);
+    this.lastReq.delete(fromId);
+    this.streamOpen.delete(fromId);
     this.opts.onPeerRemoved?.(fromId);
     for (const m of this.state.messages) {
       if (m.to_id === fromId && m.acknowledged === 0) {
@@ -1045,6 +1047,8 @@ export class BrokerHandlers {
         // messages queued for it go to the origin (meshOutbox), the old process's stream is closed
         this.state.takenAt.delete(p.id);
         this.disconnected.delete(p.id);
+        this.lastReq.delete(p.id);
+        this.streamOpen.delete(p.id);
         this.opts.onPeerRemoved?.(p.id);
         for (const m of this.state.messages) if (m.to_id === p.id && m.acknowledged === 0) m.delivered = 0;
         if (this.state.watches.length) this.state.watches = this.state.watches.filter((w) => w.watcher_id !== p.id);

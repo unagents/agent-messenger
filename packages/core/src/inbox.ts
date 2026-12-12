@@ -290,6 +290,9 @@ export function createInbox(opts: {
             ok = false;
           }
           if (!ok) {
+            // the broker switched while the handler ran: the entry is in `carried`, its id means nothing on the new
+            // one. Booking it in retryWait would hold the new broker's same id until the retry timer (up to 30 s)
+            if (switchCount !== switchSeen) continue;
             failed = true;
             retryWait.add(entry.id);
             // the ones behind it wait for the retry too (order): stop here from the first pass on
