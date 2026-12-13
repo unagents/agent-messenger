@@ -1,6 +1,6 @@
 # リリース 0.14.0（@unagents/messenger-core と @unagents/messenger-nuxt を出す）
 
-0.14.0 は `@unagents/messenger-core` 0.14.0 と、その上に作り直した `@unagents/messenger-nuxt` 0.14.0 を一緒に npm に出す（nuxt は core 0.14.0 に普通の依存として頼る。形121・形122 (6)）。broker は 0.13 以降が要る。0.12 の broker では `connect` が `BROKER_TOO_OLD` で失敗する（[互換](#互換)）。設計の正本は core-module の 20-open-and-settled の形102（範囲）・形104（公開の形）。確かめ方と公開の細部は [core-release.md](core-release.md)。公開（`npm publish`）は利用者の承認の後。
+0.14.0 は `@unagents/messenger-core` 0.14.0 と、その上に作り直した `@unagents/messenger-nuxt` 0.14.0 を一緒に npm に出す（nuxt は core 0.14.0 に普通の依存として頼る。形121・形122 (6)）。broker は 0.13 以降が要る。0.12 の broker では `connect` が `BROKER_TOO_OLD` で失敗する（[互換](#互換)）。設計の正本は core-module の 20-open-and-settled の形102（範囲）・形104（公開の形）。確かめ方と公開の細部は [core-release.md](core-release.md)。公開の承認: 2026-12-02、利用者の返事「ok」で、最後の確かめが通ったら npm に publish する事を承認。確かめ（core-release-check 39/0、nuxt-release-check 30/0、独立 review の要修正 0）が通り、2026-12-02 22:20Z ごろに `@unagents/messenger-core@0.14.0` と `@unagents/messenger-nuxt@0.14.0` を publish した。
 
 ## 範囲（形102）
 
