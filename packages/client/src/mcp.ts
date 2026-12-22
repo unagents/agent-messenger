@@ -1,5 +1,6 @@
 /**
- * Minimal MCP stdio server: newline-delimited JSON-RPC 2.0 over stdin/stdout.
+ * Minimal MCP server: a transport independent JSON-RPC 2.0 dispatcher, and the stdio transport on top of it
+ * (newline-delimited JSON over stdin/stdout). The Streamable HTTP transport (`web/http.ts`) uses the same dispatcher.
  *
  * Replaces `@modelcontextprotocol/sdk` (`Server` + `StdioServerTransport`) with
  * the subset agent-messenger uses, keeping the SDK's observable behaviour
@@ -32,23 +33,50 @@ export interface JsonRpcNotification {
   params?: unknown;
 }
 
-export type RequestHandler = (params: unknown) => unknown | Promise<unknown>;
+export interface JsonRpcResponse {
+  jsonrpc: "2.0";
+  id: JsonRpcId;
+  result?: unknown;
+  error?: { code: number; message: string; data?: unknown };
+}
+
+/** What a transport knows about the request (stdio: nothing; HTTP: the session and the authenticated principal). */
+export interface RequestContext {
+  session?: string;
+  principal?: string;
+  signal?: AbortSignal;
+}
+
+export type RequestHandler = (params: unknown, ctx?: RequestContext) => unknown | Promise<unknown>;
 
 export interface McpServerInfo {
   name: string;
   version: string;
 }
 
-export interface McpStdioServerOptions {
+export interface McpDispatcherOptions {
   serverInfo: McpServerInfo;
   capabilities: Record<string, unknown>;
   instructions?: string;
   /** Called with a received `initialize` request's params. */
-  onInitialize?: (params: unknown) => void;
+  onInitialize?: (params: unknown, ctx?: RequestContext) => void;
+}
+
+export interface McpStdioServerOptions extends McpDispatcherOptions {
   /** Called when stdin closes. */
   onClose?: () => void;
   /** Called for ignored malformed input and write failures. */
   onError?: (err: Error) => void;
+}
+
+export interface McpDispatcher {
+  /** Register a request handler; the result becomes the JSON-RPC `result`. */
+  setRequestHandler(method: string, handler: RequestHandler): void;
+  /**
+   * Handle one parsed JSON-RPC message. Resolves with the response of a request, or null for what gets none
+   * (a notification, a response to a request we never sent). Rejects for a message that is not JSON-RPC 2.0.
+   */
+  dispatch(msg: unknown, ctx?: RequestContext): Promise<JsonRpcResponse | null>;
 }
 
 export interface McpStdioServer {
@@ -66,8 +94,68 @@ interface ErrorLike {
   data?: unknown;
 }
 
-export function createStdioServer(opts: McpStdioServerOptions): McpStdioServer {
+function errorResponse(id: JsonRpcId, code: number, message: string, data?: unknown): JsonRpcResponse {
+  return { jsonrpc: "2.0", id, error: data === undefined ? { code, message } : { code, message, data } };
+}
+
+/** The part shared by every transport: the built-in handlers and the request → response mapping. */
+export function createMcpDispatcher(opts: McpDispatcherOptions): McpDispatcher {
   const handlers = new Map<string, RequestHandler>();
+
+  // Built-in handlers (SDK `Server` / `Protocol` defaults).
+  handlers.set("initialize", (params: unknown, ctx?: RequestContext) => {
+    const p = (params ?? {}) as { protocolVersion?: unknown };
+    const requested = typeof p.protocolVersion === "string" ? p.protocolVersion : "";
+    const protocolVersion = SUPPORTED_PROTOCOL_VERSIONS.includes(requested) ? requested : LATEST_PROTOCOL_VERSION;
+    if (opts.onInitialize) opts.onInitialize(params, ctx);
+    const result: Record<string, unknown> = {
+      protocolVersion,
+      capabilities: opts.capabilities,
+      serverInfo: opts.serverInfo,
+    };
+    if (opts.instructions) result.instructions = opts.instructions;
+    return result;
+  });
+  handlers.set("ping", () => ({}));
+
+  const run = (req: JsonRpcRequest, ctx?: RequestContext): Promise<JsonRpcResponse> => {
+    const handler = handlers.get(req.method);
+    if (!handler) return Promise.resolve(errorResponse(req.id, -32601, "Method not found"));
+    return Promise.resolve()
+      .then(() => handler(req.params, ctx))
+      .then(
+        (result): JsonRpcResponse => ({ jsonrpc: "2.0", id: req.id, result }),
+        (err: unknown) => {
+          const e = (err ?? {}) as ErrorLike;
+          const code = typeof e.code === "number" && Number.isSafeInteger(e.code) ? e.code : -32603;
+          const message = typeof e.message === "string" ? e.message : "Internal error";
+          return errorResponse(req.id, code, message, e.data);
+        }
+      );
+  };
+
+  return {
+    setRequestHandler(method, handler) {
+      handlers.set(method, handler);
+    },
+    dispatch(msg, ctx) {
+      if (typeof msg !== "object" || msg === null || Array.isArray(msg)) return Promise.reject(new Error("invalid JSON-RPC message"));
+      const m = msg as Record<string, unknown>;
+      if (m.jsonrpc !== "2.0") return Promise.reject(new Error("invalid JSON-RPC message"));
+      const hasId = typeof m.id === "number" || typeof m.id === "string";
+      if (typeof m.method === "string") {
+        if (hasId) return run(m as unknown as JsonRpcRequest, ctx);
+        // notifications: nothing subscribed (initialized / cancelled / progress are no-ops)
+        return Promise.resolve(null);
+      }
+      // response or error to a request we never sent: ignore
+      return Promise.resolve(null);
+    },
+  };
+}
+
+export function createStdioServer(opts: McpStdioServerOptions): McpStdioServer {
+  const core = createMcpDispatcher(opts);
   const onError = opts.onError ?? (() => {});
 
   const write = (msg: unknown): Promise<void> =>
@@ -80,46 +168,6 @@ export function createStdioServer(opts: McpStdioServerOptions): McpStdioServer {
       else process.stdout.once("drain", () => resolve());
     });
 
-  const sendResult = (id: JsonRpcId, result: unknown) => write({ jsonrpc: "2.0", id, result });
-  const sendError = (id: JsonRpcId, code: number, message: string, data?: unknown) =>
-    write({ jsonrpc: "2.0", id, error: data === undefined ? { code, message } : { code, message, data } });
-
-  // Built-in handlers (SDK `Server` / `Protocol` defaults).
-  handlers.set("initialize", (params: unknown) => {
-    const p = (params ?? {}) as { protocolVersion?: unknown };
-    const requested = typeof p.protocolVersion === "string" ? p.protocolVersion : "";
-    const protocolVersion = SUPPORTED_PROTOCOL_VERSIONS.includes(requested) ? requested : LATEST_PROTOCOL_VERSION;
-    if (opts.onInitialize) opts.onInitialize(params);
-    const result: Record<string, unknown> = {
-      protocolVersion,
-      capabilities: opts.capabilities,
-      serverInfo: opts.serverInfo,
-    };
-    if (opts.instructions) result.instructions = opts.instructions;
-    return result;
-  });
-  handlers.set("ping", () => ({}));
-
-  const dispatchRequest = (req: JsonRpcRequest) => {
-    const handler = handlers.get(req.method);
-    if (!handler) {
-      sendError(req.id, -32601, "Method not found").catch(onError);
-      return;
-    }
-    Promise.resolve()
-      .then(() => handler(req.params))
-      .then(
-        (result) => sendResult(req.id, result),
-        (err: unknown) => {
-          const e = (err ?? {}) as ErrorLike;
-          const code = typeof e.code === "number" && Number.isSafeInteger(e.code) ? e.code : -32603;
-          const message = typeof e.message === "string" ? e.message : "Internal error";
-          return sendError(req.id, code, message, e.data);
-        }
-      )
-      .catch(onError);
-  };
-
   const handleLine = (raw: string) => {
     const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
     let msg: unknown;
@@ -129,27 +177,15 @@ export function createStdioServer(opts: McpStdioServerOptions): McpStdioServer {
       onError(e instanceof Error ? e : new Error(String(e)));
       return;
     }
-    if (typeof msg !== "object" || msg === null) {
-      onError(new Error("invalid JSON-RPC message"));
-      return;
-    }
-    const m = msg as Record<string, unknown>;
-    if (m.jsonrpc !== "2.0") {
-      onError(new Error("invalid JSON-RPC message"));
-      return;
-    }
-    const hasId = typeof m.id === "number" || typeof m.id === "string";
-    if (typeof m.method === "string") {
-      if (hasId) dispatchRequest(m as unknown as JsonRpcRequest);
-      // notifications: nothing subscribed (initialized / cancelled / progress are no-ops)
-      return;
-    }
-    // response or error to a request we never sent: ignore
+    core
+      .dispatch(msg)
+      .then((response) => (response ? write(response) : undefined))
+      .catch((e: unknown) => onError(e instanceof Error ? e : new Error(String(e))));
   };
 
   return {
     setRequestHandler(method, handler) {
-      handlers.set(method, handler);
+      core.setRequestHandler(method, handler);
     },
     notification(method, params) {
       const n: JsonRpcNotification = { jsonrpc: "2.0", method, params };

@@ -1,18 +1,23 @@
 #!/usr/bin/env node
 /**
- * `npx -y @unagents/messenger <mcp|broker|status|peers|send|discover>`
+ * `npx -y @unagents/messenger <mcp|web|broker|status|peers|send|discover>`
  *
  * Fetches the broker / client packages from Gitea Packages (see config.ts / pkgs.ts),
  * caches them under ~/.agent-messenger/pkgs/ and runs them. `mcp` is the default.
  */
 import { defineCommand, runMain } from "citty";
-import { runBroker, runDiscover, runMcp, runPeers, runSend, runStatus } from "./commands.js";
+import { runBroker, runDiscover, runMcp, runPeers, runSend, runStatus, runWeb } from "./commands.js";
 import { DEFAULT_REGISTRY, ENV, loadLoaderConfig } from "./config.js";
 import { VERSION } from "./version.js";
 
 const mcp = defineCommand({
   meta: { name: "mcp", description: "stdio MCP server (register in Claude Code); native client if available, else node" },
   run: () => runMcp(loadLoaderConfig()),
+});
+
+const web = defineCommand({
+  meta: { name: "web", description: "MCP server over Streamable HTTP with MCP Events (webhooks): web [--host <addr>] [--port <n>]; node client, token from the environment" },
+  run: ({ rawArgs }) => runWeb(loadLoaderConfig(), rawArgs),
 });
 
 const broker = defineCommand({
@@ -46,7 +51,7 @@ const main = defineCommand({
     version: VERSION,
     description: `agent-messenger — Claude Code session messaging (cross-host). Packages: ${ENV.REGISTRY} (default ${DEFAULT_REGISTRY}), specs ${ENV.BROKER_SPEC} / ${ENV.CLIENT_SPEC} (default latest), cache ${ENV.PKGS_DIR}, ${ENV.REFRESH}=1 reinstalls, ${ENV.CLIENT}=node|native`,
   },
-  subCommands: { mcp, broker, status, peers, send, discover },
+  subCommands: { mcp, web, broker, status, peers, send, discover },
   run: ({ rawArgs }) => {
     // citty runs the parent after a sub-command; only act when none was named (default = mcp)
     if (rawArgs.some((a) => !a.startsWith("-"))) return;

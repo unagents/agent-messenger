@@ -1,0 +1,102 @@
+# web サブコマンド（Streamable HTTP の MCP と MCP Events）
+
+`agent-messenger web` は、`mcp`（stdio）と同じ peer・同じツール定義を Streamable HTTP で出す。着信は MCP Events の webhook で外へ知らせる。stdio の process を起こして HTTP へ中継する構成ではない（MCP の共通ディスパッチャ `createMcpDispatcher` に HTTP の受け口を付けている）。
+
+`mcp`（stdio）と Claude channel の動作は変わらない。`web` は channel を宣言しない（capabilities は `tools` と `events` だけ）。
+
+## 起動
+
+```bash
+AGENT_MESSENGER_WEB_TOKEN=<16 文字以上の秘密> npx -y @unagents/messenger web [--host <addr>] [--port <n>]
+```
+
+| 環境変数 | 既定 | 内容 |
+|---|---|---|
+| `AGENT_MESSENGER_WEB_TOKEN` | なし（必須） | Bearer token。16 文字以上。引数では渡せない（process 一覧に出るため） |
+| `AGENT_MESSENGER_WEB_HOST` | `127.0.0.1` | 待ち受けアドレス（`--host` が優先） |
+| `AGENT_MESSENGER_WEB_PORT` | `7910` | 待ち受け port（`--port` が優先） |
+| `AGENT_MESSENGER_WEB_ALLOWED_HOSTS` | なし | 追加で許す `Host` header（カンマ区切り）。loopback と待ち受けアドレスは常に許す |
+| `AGENT_MESSENGER_WEB_ALLOWED_ORIGINS` | なし | 許す `Origin`（カンマ区切り）。`Origin` つきの要求は、ここに無ければ 403 |
+| `AGENT_MESSENGER_WEB_STATE` | `~/.agent-messenger/web/events-<port>.json` | 購読と配信待ちの state file（実際の path は起動ログの `state <path>` に出る） |
+| `AGENT_MESSENGER_WEB_ALLOW_PRIVATE_CALLBACKS` | 無効 | 開発・テスト専用。`http:` と private address への配信も許す |
+
+broker の解決は `mcp` と同じ環境変数に従う（[setup.md](setup.md)）。TLS は終端しない。loopback 以外へ出すときは TLS を終端する reverse proxy の後ろに置き、その host 名を `AGENT_MESSENGER_WEB_ALLOWED_HOSTS` に入れる。
+
+## HTTP
+
+| 要求 | 応答 |
+|---|---|
+| `GET /health` | 認証なしで 200 |
+| `POST /mcp` | JSON-RPC を 1 要求に 1 件（batch なし）。request には `application/json`、notification には 202 |
+| `DELETE /mcp` | その HTTP session を終える |
+| `GET /mcp` | 405（server から HTTP で送るものは無い。event は webhook で出る） |
+
+- `/mcp` は全要求に `Authorization: Bearer <token>` が要る（無い・違うと 401）。
+- `initialize` の応答の `Mcp-Session-Id` を以後の要求に付ける。無いと 400、知らない・期限切れの id は 404（client は `initialize` からやり直す）。
+- HTTP session は無通信 30 分で消える。上限は 1000（超えると 503）。要求 body は 1 MiB まで（413）。
+- `Host` が許可外なら 403（DNS rebinding 対策）。
+
+## 寿命の分離
+
+| もの | 寿命 | 持ち主 |
+|---|---|---|
+| peer（broker への登録、受信箱、ツール） | `web` process と同じ。process に 1 つ | process |
+| HTTP session | `initialize` から `DELETE`・無通信の期限まで | HTTP client |
+| 購読 | `events/subscribe` から期限・`events/unsubscribe`・callback の 410 まで。state file に残り、再起動を越える | principal（token） |
+
+HTTP session を作る・消す・失うことは、peer にも購読にも触れない。session が 1 つも無くても peer は受信を続け、event は配信される。token を変えて起動すると、前の token の購読は読み込み時に捨てる。
+
+## MCP Events
+
+event は `message.received` の 1 種類。method は `events/list`・`events/subscribe`・`events/unsubscribe`。
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"events/subscribe","params":{
+  "name":"message.received",
+  "arguments":{"from":"other-session"},
+  "delivery":{"mode":"webhook","url":"https://example.com/hook","secret":"whsec_<24〜64 byte の base64>"},
+  "ttlMs":86400000
+}}
+```
+
+- `arguments.from`（省略可）: その送信者（peer 名か peer id）の着信だけ。
+- `ttlMs`: 既定 24 時間、下限 1 分、上限 30 日。`null` は上限になる（期限なしの購読は無い）。応答の `refreshBefore` までに同じ引数で subscribe し直すと延長される。
+- 購読 id は principal・url・event 名・arguments から決まる。同じ内容の subscribe は同じ id を返し、二重にはならない。上限は 100 件。
+- subscribe のとき、callback へ署名つきの `{"type":"verification","challenge":"..."}` を POST する。2xx で `{"challenge":"<同じ値>"}` を返さない callback は登録しない（error `-32015`、`data.reason`）。
+- secret を変えて subscribe し直すと、5 分間は新旧両方の署名を付ける。
+
+### 配信
+
+callback への POST（1 要求に 1 event、body は 256 KiB まで）:
+
+| header | 内容 |
+|---|---|
+| `webhook-id` | event id（`evt_...`）。同じ着信の再送は同じ id |
+| `webhook-timestamp` | 送信時刻（秒） |
+| `webhook-signature` | `v1,<base64(HMAC-SHA256(key, "<id>.<timestamp>.<body>"))>`。空白区切りで複数のことがある |
+| `x-mcp-subscription-id` | 購読 id |
+
+```json
+{"eventId":"evt_...","name":"message.received","timestamp":"...","cursor":null,
+ "data":{"message_id":1,"from_id":"...","from_name":"...","to_id":"...","to_name":"...","mode":"pull","sent_at":"..."}}
+```
+
+本文は event に入れない。本文は `check_messages` で読む（event にした着信は未読のまま残る）。
+
+- callback は `https:` の公開アドレスだけ。接続のたびに名前を引き直し、検査を通ったアドレスへだけつなぐ。private・loopback・予約済みアドレスは断る。redirect は追わない。応答待ちは 10 秒。
+- 2xx で配信済み。それ以外と接続失敗は、同じ `webhook-id` で 1 秒から最長 5 分の間隔まで倍々に空けて再送する。購読ごとに順番を守り、先頭が済むまで次を送らない。ある購読の失敗は他の購読を止めない。
+- 12 回失敗した event、413 を返された event は捨てて次へ進む（log に残る。着信は未読のままなので `check_messages` で読める）。410 を返すと購読を消す。
+- 購読ごとの配信待ちは 1000 件まで。超えると古い待ちを捨てる。
+
+### 重複・取りこぼし
+
+- 配信は at-least-once。受け手は `webhook-id` で重複を捨てること。
+- 同じ着信（broker と message id の組）は 1 度しか event にしない。broker からの再配信で二重にはならない。
+- 配信待ちは着信の handler が返る前に state file へ書く（一時 file に書いて fsync し rename。mode 0600）。書けなければ handler は失敗し、受信箱がその着信をもう一度渡す。
+- 配信の成否を state file に書けなかった直後に process が落ちると、再起動後に同じ `webhook-id` でもう一度届くことがある。
+- 購読が無い間の着信は event にならない（後から購読しても過去分は届かない。`cursor` は常に `null`）。未読は `check_messages` で読む。
+- state file が読めない・形式が違うときは起動しない（空の状態で上書きしない）。
+
+## 停止
+
+SIGINT・SIGTERM で、HTTP を閉じ、送信中の配信を待ち、peer を閉じて終了する。配信待ちは state file に残り、次の起動で続きから送る。peer が名前を失って登録し直せないときは exit 1。

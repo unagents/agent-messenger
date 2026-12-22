@@ -28,6 +28,7 @@ npx -y @unagents/messenger <command>
 | command | 内容 |
 |---|---|
 | `mcp` | stdio MCP サーバーとして起動（Claude Code から呼ばれる） |
+| `web [--host <addr>] [--port <n>]` | Streamable HTTP の MCP サーバーとして起動（`/mcp`。MCP Events の webhook 配信つき。[web.md](web.md)） |
 | `broker` | broker を起動 |
 | `status` | broker の `/health` を表示 |
 | `peers` | 接続中 peer の一覧 |

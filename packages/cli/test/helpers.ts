@@ -138,7 +138,7 @@ export function makeStub(
 }
 
 /** Stub `@unagents/messenger-client`: node entry prints its version and argv. */
-export function clientStub(root: string, version: string): string {
+export function clientStub(root: string, version: string, opts: { web?: boolean } = {}): string {
   return makeStub(
     root,
     "@unagents/messenger-client",
@@ -146,6 +146,7 @@ export function clientStub(root: string, version: string): string {
     { exports: { ".": { import: "./dist/index.mjs" } } },
     {
       "dist/index.mjs": { content: "export const stub = true;\n" },
+      ...(opts.web === false ? {} : { "dist/web.mjs": { content: `console.log("node-web v${version} argv=" + JSON.stringify(process.argv.slice(2)));\n` } }),
       "dist/main.mjs": {
         content: `console.log("node-client v${version} argv=" + JSON.stringify(process.argv.slice(2)));\n`,
       },
