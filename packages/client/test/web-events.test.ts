@@ -631,6 +631,42 @@ describe("web: secret is required and rotation is one previous key", () => {
     expect(signatureParts(afterRec.events()[0])).not.toContain(independentSignature(oldSecret, afterRec.events()[0]));
   });
 
+  it("a secret change inside the default verification cache is stored without another challenge and starts dual-signing", async () => {
+    const rec = recorder();
+    const h = hub(rec);
+    const oldSecret = newSecret();
+    const nextSecret = newSecret();
+    await h.subscribe(P, sub(URL_A, oldSecret));
+    expect(rec.verifications()).toHaveLength(1);
+
+    rec.challenge = "status";
+    const rotated = await h.subscribe(P, sub(URL_A, nextSecret));
+    expect(rotated.id).toBeTruthy();
+    expect(rec.verifications()).toHaveLength(1);
+    const stored = storedSubscriptions()[0];
+    expect(stored.secret).toBe(nextSecret);
+    expect(stored.previousSecret).toBe(oldSecret);
+  });
+
+  it("after the verification cache a failed secret change is rejected and the stored secret stays", async () => {
+    const rec = recorder();
+    let skew = 0;
+    const h = hub(rec, { now: () => Date.now() + skew });
+    const oldSecret = newSecret();
+    const nextSecret = newSecret();
+    await h.subscribe(P, sub(URL_A, oldSecret));
+    await h.subscribe(P, sub(URL_A, nextSecret));
+    expect(rec.verifications()).toHaveLength(1);
+    const before = storedSubscriptions()[0];
+
+    skew = 10 * 60_000 + 1;
+    rec.challenge = "status";
+    const failed = await rejection(h.subscribe(P, sub(URL_A, newSecret())));
+    expect(failed.code).toBe(CALLBACK_ENDPOINT_ERROR);
+    expect(rec.verifications()).toHaveLength(2);
+    expect(storedSubscriptions()).toEqual([before]);
+  });
+
   it("a secret change whose challenge fails keeps the stored secret and does not start dual-signing", async () => {
     const rec = recorder();
     const h = hub(rec, { verifyCacheMs: 0, retryMinMs: 60_000 });

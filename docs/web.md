@@ -64,6 +64,7 @@ event は `message.received` の 1 種類。method は `events/list`・`events/s
 - 購読 id は principal・url・event 名・arguments から決まる。同じ内容の subscribe は同じ id を返し、二重にはならない。上限は 100 件。
 - subscribe のとき、callback へ署名つきの `{"type":"verification","challenge":"..."}` を POST する。2xx で `{"challenge":"<同じ値>"}` を返さない callback は登録しない（error `-32015`、`data.reason`）。
 - `delivery.secret` は subscribe のたび必須（新規も、既存購読の更新も）。省略するか形式が違うと `-32602` で、既存の購読（secret・期限・旧 secret）は変わらない。callback の challenge に失敗した交換も保存しない。
+- 同じ principal・url の challenge は、通過後 `verifyCacheMs`（既定 10 分）の間は再送しない。その間の secret 交換は challenge なしで保存され、rotation の両方署名が始まる。cache が切れたあと、または `verifyCacheMs: 0` で cache を無効にした場合は、交換のときも challenge を送り、失敗すれば保存しない。
 - 同じ secret で subscribe し直すと、同じ購読 id のまま期限だけ更新する。dual-sign は始まらない。rotation の期間中に、いまの secret と同じ値で更新しても、期間は延びず、旧 secret も消えない。
 - secret を変えて subscribe し直すと、5 分間は直前の secret と新しい secret の両方で署名する。覚えている旧 secret は 1 つだけで、交換のたびに期間は 5 分へ戻る。期間中にさらに別の secret へ替えると（A→B→C）、署名は B と C だけで、A は直後から付かない。元の secret へ戻すと（A→B→A）、現行が A・直前が B になり、5 分間は A と B の両方で署名する（rotation はそこで終わらない）。期間を過ぎた配信、および期間を過ぎてから再起動したあとの配信には旧 secret の署名は無い。期間中に再起動しても、state file に残っている間は両方で署名する。
 - replay は提供しない。`events/subscribe` の戻り値の `cursor` は `null`、`truncated` は `false`（過去分を切り詰めて返すことはない）。
