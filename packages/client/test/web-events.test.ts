@@ -3,7 +3,7 @@
  * de-duplication and persistence. The webhook POST is replaced by a recorder; nothing leaves the process.
  */
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -442,5 +442,48 @@ describe("web: MCP Events hub, review A3 findings", () => {
     expect(await until(() => rec.events().length === 1)).toBe(true);
     await sleep(100);
     expect(rec.events()).toHaveLength(1);
+  });
+});
+
+describe("web: MCP Events hub, review B minor 4", () => {
+  it("a 410 removal that could not be written comes back after a restart and ends again on the next 410", async () => {
+    const rec = recorder();
+    const logs: string[] = [];
+    const h = hub(rec, { log: (m) => logs.push(m) });
+    await h.subscribe(P, sub(URL_A, newSecret()));
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    rec.answer = async () => {
+      await gate;
+      return 410;
+    };
+    // queued and stored while the directory is still writable; the request is out and waits at the gate
+    expect(h.publish(ev("g1"))).toBe(1);
+    expect(await until(() => rec.events().length === 1)).toBe(true);
+    chmodSync(dir, 0o500);
+    try {
+      release();
+      expect(await until(() => h.stats().subscriptions === 0)).toBe(true);
+      expect(await until(() => logs.some((l) => l.includes("could not write the events state after a removal")))).toBe(true);
+      // while it runs, nothing more goes to the removed subscription
+      expect(h.stats().queued).toBe(0);
+    } finally {
+      chmodSync(dir, 0o700);
+    }
+    await h.stop();
+    const onDisk = JSON.parse(readFileSync(stateFile, "utf8")) as { subscriptions: unknown[]; deliveries: unknown[] };
+    expect(onDisk.subscriptions).toHaveLength(1);
+    expect(onDisk.deliveries).toHaveLength(1);
+    const firstId = rec.events()[0].headers["webhook-id"];
+    // restart: the subscription and its queued event are back; the same event id goes out once more and 410 ends it for good
+    rec.answer = () => 410;
+    const h2 = hub(rec);
+    expect(await until(() => h2.stats().subscriptions === 0)).toBe(true);
+    await sleep(80);
+    expect(rec.events()).toHaveLength(2);
+    expect(rec.events()[1].headers["webhook-id"]).toBe(firstId);
+    const after = JSON.parse(readFileSync(stateFile, "utf8")) as { subscriptions: unknown[]; deliveries: unknown[] };
+    expect(after.subscriptions).toHaveLength(0);
+    expect(after.deliveries).toHaveLength(0);
   });
 });

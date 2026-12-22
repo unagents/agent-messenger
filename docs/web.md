@@ -95,6 +95,7 @@ callback への POST（1 要求に 1 event、body は 256 KiB まで）:
 - 保証は peer が broker に登録されている間に限る。heartbeat が約 60 秒途絶えると broker は peer を消し、その peer 宛ての未配信メッセージも捨てる（[architecture.md](architecture.md)）。その間の着信は event にも未読にも残らない。`web` はこの timeout を延ばさない。
 - 配信待ちは着信の handler が返る前に state file へ書く（一時 file に書いて fsync し rename。mode 0600）。書けなければ handler は失敗し、受信箱がその着信をもう一度渡す。
 - 配信の成否を state file に書けなかった直後に process が落ちると、再起動後に同じ `webhook-id` でもう一度届くことがある。
+- 410 や期限切れで購読を消したことを state file に書けなかった場合（log に残る）、動いている間はその購読へ送らない。そのまま再起動すると購読と配信待ちが state file から戻る。410 だった購読には同じ `webhook-id` でもう一度送り、callback がまた 410 を返せば消える。期限切れの購読には送らずに消す。
 - 購読が無い間の着信は event にならない（後から購読しても過去分は届かない。`cursor` は常に `null`）。未読は `check_messages` で読む。
 - state file が読めない・形式が違うときは起動しない（空の状態で上書きしない）。
 
