@@ -27,6 +27,10 @@
 - 受入スクリプト（workspace 外へ `npm pack` した cli / client / broker / protocol を入れ、CLI から実 broker・`web`・別の stdio peer を起動）: 33 PASS / 0 FAIL。実行はコミット `1459669`。その後の差分は試験と文書だけで、実行された `web.mjs` の sha256 は workspace の dist と一致した。
   - 含むもの: HTTP の initialize / tools/list / tools/call、list_peers・send_message・check_messages の双方向、stdio と HTTP のツール定義の一致（HTTP 13、stdio 14。差の 1 つは channel 専用）、stdio が Claude channel を宣言し続けること、購読→challenge→実 broker の着信→受信側で独立に計算した HMAC の一致→2xx、HTTP session が無い間の受信と配信、再接続、SIGTERM で exit 0、再起動後に受領済みを再送しないこと、unsubscribe。
 - `node scripts/e2e-mcp.mjs --broker direct --no-native`（既存の統合確認、node の組）: コミット `999294d` で 103 passed / 0 failed、exit 0。
+- head `b280ab1` での流し直し（2026-12-23）: `npm run build`・`npm run typecheck`・`npm test` は 3 つとも exit 0、受入スクリプトは 33 PASS / 0 FAIL、`e2e-mcp.mjs --broker direct --no-native` は 103 passed / 0 failed。`b280ab1` より後のコミットは文書だけ。
+- native 配布経路（darwin-arm64 のみ、head `b280ab1`、2026-12-23）: Perry 0.5.1665 と llvm-tools 23.1.1 で `node scripts/build-native.mjs --clean` が exit 0（`(non-fatal)` 0 件、`[strip-dedup]` 完了）、続けて `node scripts/e2e-mcp.mjs --broker direct`（native 込み）が 110 passed / 0 failed、exit 0。生成した `packages/client/native/messenger-client-darwin-arm64` と `packages/client-darwin-arm64/bin/messenger-client` の sha256 はともに `732127f8d606cf64ea0acd49cf4c48770250675a737f762e383f7b7fcb95cb7a`（どちらも gitignore 対象で commit していない）。
+  - `PERRY_HOME` は repo の `toolchain/perry` ではなく、公開 npm の `@perryts/perry-darwin-arm64@0.5.1665` から `wt-web/.scratch/perry1665/home2` に組んだ（`rel/perry` は package の `bin/perry`、`rel/libperry_runtime.a` は `perry doctor` が `~/Library/Caches/perry/libs/976e31-6b2aee59` に展開したもの、他の lib は package の `lib/*.zst` を zstd で展開、clang は `toolchain/perry/llvm`）。`toolchain/` は書き換えていない。
+  - `toolchain/perry` の Perry は 0.5.1520 で、これで build した native は分岐元 `6da675d` でも e2e が 69 passed / 41 failed、head は 73 passed / 37 failed（失敗 36 件が共通）。文書が指定する 1665 ではないので、この結果は合否の根拠にしていない。1520 の head だけで失敗した `mesh 2` の原因は未確認（1665 では pass）。
 - vitest の追加試験（packages/client/test/web-*.test.ts、packages/cli/test/cli.test.ts）: 並行呼出し・複数 session・認証失敗・session 上限・Host/Origin、再試行と順序・重複排除・再起動・期限・secret 交換・410・413・unsubscribe・別 principal・不正 callback・署名を拒む callback・2 送信者からの連続着信。
 
 ### 独立レビュー
@@ -38,7 +42,7 @@
 ### 未検証・未確定（完了として扱わない）
 
 1. 終了条件 5（ChatGPT / Dot 実機での購読→新着で自動起動→HTTP ツールで返信）: 未実証。fixture の結果だけがある。Dot 受入は保留。
-2. native 配布経路（Perry の build と native client の実行）: この環境に Perry が無く未検証。`scripts/build-native.mjs` の対象 `src/main.ts` は変更していないが、これは差分の読み取りだけ。`packages/client/src/mcp.ts` は変更しているので、native の build と e2e（`--no-native` を外した組）を Perry のあるホストで流す必要がある。
+2. native 配布経路: darwin-arm64 は 2026-12-23 に実測した（上の「検証の結果」）。未検証で残るのは、linux-x64 の native build と e2e、repo の正規の `PERRY_HOME`（`toolchain/perry` を 0.5.1665 にしたもの）での build、native client の長時間稼働。（古い状態: 2026-12-23 の前半までは「この環境に Perry が無く未検証」としていた。）
 3. `events/subscribe` の refresh で `delivery.secret` を省略した要求: 現状は invalid params で拒否（毎回必須）。公式文書から必須か任意か読み取れず、サムへ確認を送った（2026-12-23）。この文書を書いた時点で返信なし。
 4. A3 の minor・提案のうち未対応のもの: loopback 以外の bind でも loopback 名の `Host` が通る、HTTP の同時接続数の上限が無い、principal が SHA-256 の先頭 64 bit、callback の port を制限していない、`events/subscribe` で受け取った `cursor` を使わない、購読の寿命の途中で権限を再検査しない。
 5. A3-sec が「実行しないと確かめられない」とした点（autoSelectFamily が lookup を迂回しないこと、接続後の検査より前に byte が出ないこと）: 未検証。
@@ -49,7 +53,7 @@
 1. `cd wt-web && git status --short | grep -v scratch`（差分なしのはず）、`git log --oneline 6da675d..HEAD`。
 2. PR は #4（上記）。branch は GitHub へ直接 push した。Gitea の origin には push していない。GitHub と Gitea の同期の向きはこの作業では確認していないので、`gh api repos/unagents/agent-messenger/git/ref/heads/feature/web-http-events` で branch が残っているかを確認し、消えていたら push し直す。Issue #3 のコメントは `gh issue view 3 --repo unagents/agent-messenger --comments` で確認し、無ければ PR 本文の要旨を付ける。
 3. agent-messenger の `check_messages` でサムの返信を確認し、未確定事項 3 を反映する（省略を受け付けるなら events.ts の subscribe と試験・docs/web.md を変える）。
-4. Perry のあるホストで `PERRY_HOME=... node scripts/build-native.mjs` と `node scripts/e2e-mcp.mjs --broker direct` を流す。
+4. native は darwin-arm64 だけ実測済み。linux-x64 のホスト（Perry 0.5.1665 と llvm-tools を置いたもの）で `PATH=<llvm-tools の bin>:$PATH PERRY_HOME=... node scripts/build-native.mjs` と `node scripts/e2e-mcp.mjs --broker direct` を流す。darwin で再現するときは `wt-web/.scratch/perry1665/home2` を `PERRY_HOME` にする（無ければ上の「検証の結果」の手順で組み直す）。build は `packages/client-darwin-arm64/package.json` を書き換えるので、終わったら `git checkout -- packages/client-darwin-arm64/package.json` で戻す。
 5. 再検証は `npm run build && npm run typecheck && npm test`、受入スクリプトは `.scratch/accept.mjs`（`npm pack` の一覧を引数に、workspace の外の dir で実行）。
 
 ## 経緯（古い状態を含む）
