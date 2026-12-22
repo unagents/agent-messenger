@@ -254,6 +254,8 @@ export function createMcpHttpServer(opts: McpHttpServerOptions): McpHttpServer {
     }
     if (response === null) return send(res, 202);
     if (isInitialize && !response.error) {
+      // checked again: other initialize requests may have taken the last places while this one was dispatched
+      if (sessions.size >= maxSessions) return send(res, 503, rpcError(-32000, "Too many sessions"), { "retry-after": "30" });
       // the session exists only once initialize succeeded
       sessions.set(session.id, session);
       extra["mcp-session-id"] = session.id;

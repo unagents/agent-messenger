@@ -182,3 +182,32 @@ describe("web: webhook address check, review findings", () => {
     }
   });
 });
+
+describe("web: webhook, review A3 findings", () => {
+  it("only global unicast IPv6 (2000::/3) is public; documentation and special ranges inside it are not", () => {
+    for (const a of ["3fff::1", "3fff:fff:ffff::1", "4000::1", "8000::1", "e000::1", "::2", "1::1", "2001:10::1", "2001:20::1", "2001:db8::1", "2002:808:808::1"]) expect(isPublicAddress(a), a).toBe(false);
+    for (const a of ["2606:4700:4700::1111", "2a00:1450:4001::1", "2400:cb00::1", "3ffe::1"]) expect(isPublicAddress(a), a).toBe(true);
+  });
+
+  it("an answer larger than 64 KiB is cut and the request ends at once (no wait for the timeout)", async () => {
+    const chunk = Buffer.alloc(32 * 1024, 97);
+    const server = createServer((req, res) => {
+      req.resume();
+      res.writeHead(200, { "content-type": "text/plain" });
+      const t = setInterval(() => res.write(chunk), 5);
+      res.on("close", () => clearInterval(t));
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const port = (server.address() as AddressInfo).port;
+    try {
+      const t0 = Date.now();
+      const r = await postWebhook(`http://127.0.0.1:${port}/big`, {}, "{}", { allowPrivate: true, timeoutMs: 8000 });
+      expect(r.status).toBe(200);
+      expect(Buffer.byteLength(r.body)).toBeLessThanOrEqual(64 * 1024);
+      expect(Date.now() - t0).toBeLessThan(3000);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((r) => server.close(() => r()));
+    }
+  });
+});

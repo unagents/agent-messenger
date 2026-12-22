@@ -198,3 +198,26 @@ describe("web: Streamable HTTP transport", () => {
     expect(server.sessionCount()).toBe(1);
   });
 });
+
+import { startWeb } from "../src/hosts/web.js";
+
+describe("web: review A3 findings", () => {
+  it("concurrent initialize requests cannot pass the session limit", async () => {
+    const { port } = await start({ maxSessions: 2 });
+    const all = await Promise.all(Array.from({ length: 8 }, () => call(port, { body: INIT })));
+    const ok = all.filter((r) => r.status === 200 && typeof r.headers["mcp-session-id"] === "string");
+    const full = all.filter((r) => r.status === 503);
+    expect(ok).toHaveLength(2);
+    expect(full).toHaveLength(6);
+    for (const r of full) expect(r.headers["mcp-session-id"]).toBeUndefined();
+    expect(servers[servers.length - 1].sessionCount()).toBe(2);
+  });
+
+  it("private callbacks with a bind that is not loopback do not start", async () => {
+    const base = { AGENT_MESSENGER_WEB_TOKEN: TOKEN, AGENT_MESSENGER_WEB_ALLOW_PRIVATE_CALLBACKS: "1", AGENT_MESSENGER_CONFIG: "/nonexistent/agent-messenger-no-config.json", AGENT_MESSENGER_DISCOVERY: "off" };
+    for (const host of ["0.0.0.0", "::", "192.168.1.10", "example.com"]) {
+      await expect(startWeb({ env: { ...base, AGENT_MESSENGER_WEB_HOST: host } as never, port: 0, log: () => {} }), host).rejects.toThrow(/only allowed with a loopback/);
+    }
+    await expect(startWeb({ env: base as never, host: "0.0.0.0", port: 0, log: () => {} })).rejects.toThrow(/only allowed with a loopback/);
+  });
+});

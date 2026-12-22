@@ -89,6 +89,8 @@ const V6: [string, number][] = [
   ["2001::", 23],
   ["2001:db8::", 32],
   ["2002::", 16],
+  // documentation (RFC 9637)
+  ["3fff::", 20],
   ["fc00::", 7],
   ["fe80::", 10],
   // site-local (deprecated, RFC 3879): still routed inside some networks
@@ -103,6 +105,9 @@ mappedV4.addSubnet("::ffff:0:0", 96, "ipv6");
 // IPv4-compatible IPv6 (::a.b.c.d, deprecated; holds :: and ::1): an IPv4 address in disguise, never public.
 // Only checked for IPv6 literals, so it cannot catch a plain IPv4 address.
 mappedV4.addSubnet("::", 96, "ipv6");
+// the only IPv6 space with public hosts; everything outside it (unassigned, reserved, local) is refused
+const globalUnicast = new BlockList();
+globalUnicast.addSubnet("2000::", 3, "ipv6");
 
 /** True only for an IP literal outside the private, local, documentation, multicast and reserved ranges. */
 export function isPublicAddress(address: string): boolean {
@@ -113,6 +118,7 @@ export function isPublicAddress(address: string): boolean {
     if (mapped) return isPublicAddress(mapped[1]);
     // the hex form of a mapped address (::ffff:7f00:1): never treated as public
     if (mappedV4.check(address, "ipv6")) return false;
+    if (!globalUnicast.check(address, "ipv6")) return false;
     return !blocked.check(address, "ipv6");
   }
   return false;
@@ -206,8 +212,16 @@ export function postWebhook(target: string, headers: Record<string, string>, bod
         const chunks: Buffer[] = [];
         let size = 0;
         res.on("data", (c: Buffer) => {
-          if (size < MAX_RESPONSE_BYTES) chunks.push(c);
+          if (settled) return;
+          chunks.push(c);
           size += c.length;
+          if (size > MAX_RESPONSE_BYTES) {
+            // the status is known and the rest is not needed: stop reading instead of holding the socket until the timeout
+            settled = true;
+            clearTimeout(timer);
+            resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).subarray(0, MAX_RESPONSE_BYTES).toString("utf8") });
+            req.destroy();
+          }
         });
         res.on("error", () => fail(new CallbackError("connection_failed", "callback response failed")));
         res.on("end", () => {

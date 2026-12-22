@@ -18,7 +18,7 @@ AGENT_MESSENGER_WEB_TOKEN=<16 文字以上の秘密> npx -y @unagents/messenger 
 | `AGENT_MESSENGER_WEB_ALLOWED_HOSTS` | なし | 追加で許す `Host` header（カンマ区切り）。loopback と待ち受けアドレスは常に許す |
 | `AGENT_MESSENGER_WEB_ALLOWED_ORIGINS` | なし | 許す `Origin`（カンマ区切り）。`Origin` つきの要求は、ここに無ければ 403 |
 | `AGENT_MESSENGER_WEB_STATE` | `~/.agent-messenger/web/events-<port>.json` | 購読と配信待ちの state file（実際の path は起動ログの `state <path>` に出る） |
-| `AGENT_MESSENGER_WEB_ALLOW_PRIVATE_CALLBACKS` | 無効 | 開発・テスト専用。`http:` と private address への配信も許す |
+| `AGENT_MESSENGER_WEB_ALLOW_PRIVATE_CALLBACKS` | 無効 | 開発・テスト専用。`http:` と private address への配信も許す。待ち受けが loopback（`127.x.x.x`・`::1`・`localhost`）のときだけ有効にでき、それ以外の待ち受けと併用すると起動しない |
 
 broker の解決は `mcp` と同じ環境変数に従う（[setup.md](setup.md)）。TLS は終端しない。loopback 以外へ出すときは TLS を終端する reverse proxy の後ろに置き、その host 名を `AGENT_MESSENGER_WEB_ALLOWED_HOSTS` に入れる。
 

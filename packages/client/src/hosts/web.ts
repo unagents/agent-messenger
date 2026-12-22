@@ -93,12 +93,20 @@ export async function startWeb(options: StartWebOptions = {}): Promise<WebHandle
   const principal = principalOf(token);
   const stateFile = (env[WEB_ENV.STATE] ?? "").trim() || join(homedir(), ".agent-messenger", "web", `events-${port}.json`);
 
+  const allowPrivate = options.hub?.allowPrivate ?? env[WEB_ENV.ALLOW_PRIVATE] === "1";
+  // private callbacks are for a local fixture: with a bind other people can reach, a subscriber could make this
+  // process POST into the local network, so the combination does not start
+  if (allowPrivate && !(host === "localhost" || host === "::1" || /^127\.\d+\.\d+\.\d+$/.test(host))) {
+    throw new Error(`${WEB_ENV.ALLOW_PRIVATE} is only allowed with a loopback ${WEB_ENV.HOST} (got ${host})`);
+  }
+  if (allowPrivate) log("web: WARNING private callbacks are allowed (http: and private addresses): development only");
+
   const hub = createEventHub({
     stateFile,
     principal,
     log,
-    allowPrivate: env[WEB_ENV.ALLOW_PRIVATE] === "1",
     ...options.hub,
+    allowPrivate,
   });
 
   let fatal = false;
