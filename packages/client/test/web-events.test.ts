@@ -2,13 +2,13 @@
  * `web` command, MCP Events hub (src/web/events.ts): subscription lifecycle, signed delivery, retry, order,
  * de-duplication and persistence. The webhook POST is replaced by a recorder; nothing leaves the process.
  */
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CALLBACK_ENDPOINT_ERROR, EVENT_MESSAGE_RECEIVED, INVALID_PARAMS, createEventHub, eventIdOf, subscriptionId, type EventHub, type EventHubOptions } from "../src/web/events.js";
-import { verifyWebhook } from "../src/web/webhook.js";
+import { decodeSecret, verifyWebhook } from "../src/web/webhook.js";
 
 const P = "principal-a";
 const URL_A = "https://hooks.example.com/a";
@@ -78,6 +78,18 @@ function hub(rec: ReturnType<typeof recorder>, extra: Partial<EventHubOptions> =
   h.start();
   return h;
 }
+
+/** Receiver-side HMAC, not the string the sender already produced. */
+function independentSignature(secret: string, hit: Hit): string {
+  const key = decodeSecret(secret);
+  if (!key) throw new Error("invalid signing secret");
+  const id = hit.headers["webhook-id"];
+  const ts = hit.headers["webhook-timestamp"];
+  return "v1," + createHmac("sha256", key).update(`${id}.${ts}.${hit.body}`, "utf8").digest("base64");
+}
+
+const signatureParts = (hit: Hit) => hit.headers["webhook-signature"].split(" ");
+const storedSubscriptions = () => (JSON.parse(readFileSync(stateFile, "utf8")) as { subscriptions: Record<string, unknown>[] }).subscriptions;
 
 const rejection = async (p: Promise<unknown> | (() => unknown)) => {
   try {
@@ -485,5 +497,167 @@ describe("web: MCP Events hub, review B minor 4", () => {
     const after = JSON.parse(readFileSync(stateFile, "utf8")) as { subscriptions: unknown[]; deliveries: unknown[] };
     expect(after.subscriptions).toHaveLength(0);
     expect(after.deliveries).toHaveLength(0);
+  });
+});
+
+describe("web: secret is required and rotation is one previous key", () => {
+  const partsMatch = (hit: Hit, ...secrets: string[]) => {
+    const parts = signatureParts(hit);
+    expect(parts).toHaveLength(secrets.length);
+    for (const secret of secrets) expect(parts).toContain(independentSignature(secret, hit));
+  };
+
+  it("omitting delivery.secret is invalid params for a new subscribe and for an update, and the stored subscription is unchanged", async () => {
+    const rec = recorder();
+    let skew = 0;
+    const h = hub(rec, { now: () => Date.now() + skew, minTtlMs: 1000, rotationMs: 60_000 });
+    const omitted = { name: EVENT_MESSAGE_RECEIVED, delivery: { mode: "webhook", url: URL_A } };
+    const fresh = await rejection(h.subscribe(P, omitted));
+    expect(fresh.code).toBe(INVALID_PARAMS);
+    expect(h.stats().subscriptions).toBe(0);
+    expect(rec.hits).toHaveLength(0);
+
+    const secret = newSecret();
+    const created = await h.subscribe(P, sub(URL_A, secret, { ttlMs: 60_000 }));
+    expect(created.cursor).toBeNull();
+    expect(created.truncated).toBe(false);
+    const before = storedSubscriptions()[0];
+    skew = 5_000;
+    const again = await rejection(h.subscribe(P, omitted));
+    expect(again.code).toBe(INVALID_PARAMS);
+    expect(storedSubscriptions()).toEqual([before]);
+    expect(h.stats().subscriptions).toBe(1);
+    h.publish(ev("omit-1"));
+    expect(await until(() => rec.events().length === 1)).toBe(true);
+    partsMatch(rec.events()[0], secret);
+  });
+
+  it("the same secret refreshes the expiry only, and repeating it inside the rotation window does not extend or clear the previous secret", async () => {
+    const rec = recorder();
+    let skew = 0;
+    const h = hub(rec, { now: () => Date.now() + skew, minTtlMs: 1000, rotationMs: 60_000 });
+    const secret = newSecret();
+    const first = await h.subscribe(P, sub(URL_A, secret, { ttlMs: 60_000 }));
+    const refreshed = await h.subscribe(P, sub(URL_A, secret, { ttlMs: 120_000 }));
+    expect(refreshed.id).toBe(first.id);
+    expect(h.stats().subscriptions).toBe(1);
+    const same = storedSubscriptions()[0];
+    expect(same.secret).toBe(secret);
+    expect(same.previousSecret).toBeUndefined();
+    expect(same.expiresAt).toBeGreaterThan(Date.parse(first.refreshBefore));
+    h.publish(ev("same-1"));
+    expect(await until(() => rec.events().length === 1)).toBe(true);
+    partsMatch(rec.events()[0], secret);
+
+    const next = newSecret();
+    await h.subscribe(P, sub(URL_A, next, { ttlMs: 120_000 }));
+    const rotating = storedSubscriptions()[0];
+    expect(rotating.previousSecret).toBe(secret);
+    expect(rotating.secret).toBe(next);
+    const untilMs = rotating.previousSecretUntil;
+    skew = 10_000;
+    const again = await h.subscribe(P, sub(URL_A, next, { ttlMs: 180_000 }));
+    expect(again.id).toBe(first.id);
+    const after = storedSubscriptions()[0];
+    expect(after.previousSecret).toBe(secret);
+    expect(after.previousSecretUntil).toBe(untilMs);
+    expect(after.secret).toBe(next);
+    expect(after.expiresAt).toBeGreaterThan(rotating.expiresAt as number);
+    h.publish(ev("same-2"));
+    expect(await until(() => rec.events().length === 2)).toBe(true);
+    partsMatch(rec.events()[1], next, secret);
+  });
+
+  it("a new secret dual-signs for the rotation window with HMACs computed independently of the sender", async () => {
+    const rec = recorder();
+    let skew = 0;
+    const h = hub(rec, { now: () => Date.now() + skew, rotationMs: 60_000 });
+    const oldSecret = newSecret();
+    const nextSecret = newSecret();
+    await h.subscribe(P, sub(URL_A, oldSecret));
+    await h.subscribe(P, sub(URL_A, nextSecret));
+    h.publish(ev("dual-1"));
+    expect(await until(() => rec.events().length === 1)).toBe(true);
+    partsMatch(rec.events()[0], oldSecret, nextSecret);
+    skew = 120_000;
+    h.publish(ev("dual-2"));
+    expect(await until(() => rec.events().length === 2)).toBe(true);
+    partsMatch(rec.events()[1], nextSecret);
+    expect(signatureParts(rec.events()[1])).not.toContain(independentSignature(oldSecret, rec.events()[1]));
+  });
+
+  it("a restart inside the rotation window still dual-signs, and a restart after the window does not", async () => {
+    const rec = recorder();
+    let skew = 0;
+    const base = Date.now();
+    const h = hub(rec, { now: () => base + skew, rotationMs: 60_000, retryMinMs: 60_000 });
+    const oldSecret = newSecret();
+    const nextSecret = newSecret();
+    await h.subscribe(P, sub(URL_A, oldSecret));
+    await h.subscribe(P, sub(URL_A, nextSecret));
+    await h.stop();
+
+    skew = 1_000;
+    const duringRec = recorder();
+    const live = hub(duringRec, { now: () => base + skew, rotationMs: 60_000 });
+    live.publish(ev("restart-during"));
+    expect(await until(() => duringRec.events().length === 1)).toBe(true);
+    partsMatch(duringRec.events()[0], oldSecret, nextSecret);
+    await live.stop();
+
+    skew = 120_000;
+    const afterRec = recorder();
+    const after = hub(afterRec, { now: () => base + skew, rotationMs: 60_000 });
+    after.publish(ev("restart-after"));
+    expect(await until(() => afterRec.events().length === 1)).toBe(true);
+    partsMatch(afterRec.events()[0], nextSecret);
+    expect(signatureParts(afterRec.events()[0])).not.toContain(independentSignature(oldSecret, afterRec.events()[0]));
+  });
+
+  it("a secret change whose challenge fails keeps the stored secret and does not start dual-signing", async () => {
+    const rec = recorder();
+    const h = hub(rec, { verifyCacheMs: 0, retryMinMs: 60_000 });
+    const secret = newSecret();
+    await h.subscribe(P, sub(URL_A, secret, { ttlMs: 120_000 }));
+    const before = storedSubscriptions()[0];
+    rec.challenge = "wrong";
+    const failed = await rejection(h.subscribe(P, sub(URL_A, newSecret())));
+    expect(failed.code).toBe(CALLBACK_ENDPOINT_ERROR);
+    expect(storedSubscriptions()).toEqual([before]);
+    rec.challenge = "echo";
+    rec.answer = () => 200;
+    h.publish(ev("fail-rotate"));
+    expect(await until(() => rec.events().length === 1)).toBe(true);
+    partsMatch(rec.events()[0], secret);
+  });
+
+  it("replacing the secret twice keeps only the immediately previous one, and returning to the original starts a new window", async () => {
+    const rec = recorder();
+    let skew = 0;
+    const h = hub(rec, { now: () => Date.now() + skew, rotationMs: 60_000 });
+    const a = newSecret();
+    const b = newSecret();
+    const c = newSecret();
+    await h.subscribe(P, sub(URL_A, a));
+    await h.subscribe(P, sub(URL_A, b));
+    await h.subscribe(P, sub(URL_A, c));
+    const mid = storedSubscriptions()[0];
+    expect(mid.secret).toBe(c);
+    expect(mid.previousSecret).toBe(b);
+    h.publish(ev("abc"));
+    expect(await until(() => rec.events().length === 1)).toBe(true);
+    partsMatch(rec.events()[0], c, b);
+    expect(signatureParts(rec.events()[0])).not.toContain(independentSignature(a, rec.events()[0]));
+
+    skew = 10_000;
+    await h.subscribe(P, sub(URL_A, a));
+    const back = storedSubscriptions()[0];
+    expect(back.secret).toBe(a);
+    expect(back.previousSecret).toBe(c);
+    expect(back.previousSecretUntil).toBeGreaterThan((mid.previousSecretUntil as number) + 9_000);
+    h.publish(ev("aba"));
+    expect(await until(() => rec.events().length === 2)).toBe(true);
+    partsMatch(rec.events()[1], a, c);
+    expect(signatureParts(rec.events()[1])).not.toContain(independentSignature(b, rec.events()[1]));
   });
 });
