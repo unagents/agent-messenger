@@ -63,7 +63,9 @@ event は `message.received` の 1 種類。method は `events/list`・`events/s
 - `ttlMs`: 既定 24 時間、下限 1 分、上限 30 日。`null` は上限になる（期限なしの購読は無い）。応答の `refreshBefore` までに同じ引数で subscribe し直すと延長される。
 - 購読 id は principal・url・event 名・arguments から決まる。同じ内容の subscribe は同じ id を返し、二重にはならない。上限は 100 件。
 - subscribe のとき、callback へ署名つきの `{"type":"verification","challenge":"..."}` を POST する。2xx で `{"challenge":"<同じ値>"}` を返さない callback は登録しない（error `-32015`、`data.reason`）。
-- secret を変えて subscribe し直すと、5 分間は新旧両方の署名を付ける。
+- `delivery.secret` は必須。無い・`whsec_` + 24〜64 byte の base64 でないと `InvalidParams`（`-32602`）で、callback へは出ない。
+- 同じ secret で subscribe し直すと期限だけ延ばす。署名は 1 つのままで、旧 secret は残さない。
+- secret を変えて subscribe し直すと、5 分間（`previousSecretUntil`）は新旧両方の署名を空白区切りで `webhook-signature` に付ける。その窓と両 secret は state file に残り、再起動後も同じ。窓の後は新 secret だけ。
 
 ### 配信
 
@@ -97,7 +99,8 @@ callback への POST（1 要求に 1 event、body は 256 KiB まで）:
 - 配信待ちは着信の handler が返る前に state file へ書く（一時 file に書いて fsync し rename。mode 0600）。書けなければ handler は失敗し、受信箱がその着信をもう一度渡す。
 - 配信の成否を state file に書けなかった直後に process が落ちると、再起動後に同じ `webhook-id` でもう一度届くことがある。
 - 410 や期限切れで購読を消したことを state file に書けなかった場合（log に残る）、動いている間はその購読へ送らない。そのまま再起動すると購読と配信待ちが state file から戻る。410 だった購読には同じ `webhook-id` でもう一度送り、callback がまた 410 を返せば消える。期限切れの購読には送らずに消す。
-- 購読が無い間の着信は event にならない（後から購読しても過去分は届かない。`cursor` は常に `null`）。未読は `check_messages` で読む。
+- 購読が無い間の着信は event にならない（後から購読しても過去分は届かない）。未読は `check_messages` で読む。
+- replay はしない。`events/subscribe` の応答は常に `cursor: null` と `truncated: false`（過去分を切ったことは無い。届けない）。配信 body の `cursor` も常に `null` で、配信 body に `truncated` は無い。
 - state file が読めない・形式が違うときは起動しない（空の状態で上書きしない）。
 
 ## 停止

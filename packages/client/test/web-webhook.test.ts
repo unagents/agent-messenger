@@ -256,4 +256,38 @@ describe("web: webhook connects only through the checked resolver (review A3-sec
       await new Promise<void>((r) => server.close(() => r()));
     }
   });
+
+  it("looks the name up again on the next POST and does not reuse the first answer", async () => {
+    const seen: string[] = [];
+    const server = createServer((req, res) => {
+      seen.push(req.url ?? "");
+      req.resume();
+      req.on("end", () => {
+        res.writeHead(204);
+        res.end();
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const port = (server.address() as AddressInfo).port;
+    const answers = ["127.0.0.1", "10.0.0.1"];
+    let n = 0;
+    const lookup = ((host: string, _o: unknown, cb: (e: Error | null, a: { address: string; family: number }[]) => void) => {
+      expect(host).toBe("recheck.example.test");
+      cb(null, [{ address: answers[n++] ?? "10.0.0.1", family: 4 }]);
+    }) as never;
+    try {
+      const first = await postWebhook(`http://recheck.example.test:${port}/a`, {}, "{}", { allowPrivate: true, lookup });
+      expect(first.status).toBe(204);
+      const second = await postWebhook(`https://recheck.example.test:${port}/b`, {}, "{}", { lookup }).then(
+        () => "resolved",
+        (e: unknown) => (e as { reason?: string }).reason ?? String(e)
+      );
+      expect(second).toBe("address_not_allowed");
+      expect(n).toBe(2);
+      expect(seen).toEqual(["/a"]);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((r) => server.close(() => r()));
+    }
+  });
 });

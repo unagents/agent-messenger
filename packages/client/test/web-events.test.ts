@@ -138,6 +138,9 @@ describe("web: MCP Events hub", () => {
     const s = newSecret();
     expect((await rejection(h.subscribe(P, { ...sub(URL_A, s), name: "other.event" }))).code).toBe(INVALID_PARAMS);
     expect((await rejection(h.subscribe(P, sub(URL_A, "plain-secret")))).code).toBe(INVALID_PARAMS);
+    const omitted = { name: EVENT_MESSAGE_RECEIVED, delivery: { mode: "webhook", url: URL_A } };
+    expect((await rejection(h.subscribe(P, omitted))).code).toBe(INVALID_PARAMS);
+    expect((await rejection(h.subscribe(P, { name: EVENT_MESSAGE_RECEIVED, delivery: { mode: "webhook", url: URL_A, secret: undefined } }))).code).toBe(INVALID_PARAMS);
     expect((await rejection(h.subscribe(P, sub(URL_A, s, { arguments: { nope: 1 } })))).code).toBe(INVALID_PARAMS);
     expect((await rejection(h.subscribe(P, sub(URL_A, s, { ttlMs: -1 })))).code).toBe(INVALID_PARAMS);
     expect((await rejection(h.subscribe(P, { name: EVENT_MESSAGE_RECEIVED, delivery: { mode: "sse", url: URL_A, secret: s } }))).code).toBe(INVALID_PARAMS);
@@ -299,11 +302,16 @@ describe("web: MCP Events hub", () => {
 
   it("drops the subscriptions of another principal on load (the token changed)", async () => {
     const rec = recorder();
-    const h1 = hub(rec);
+    const h1 = hub(rec, { retryMinMs: 60_000, retryMaxMs: 60_000 });
     await h1.subscribe(P, sub(URL_A, newSecret()));
+    rec.answer = () => 500;
+    expect(h1.publish(ev("queued"))).toBe(1);
+    expect(await until(() => rec.events().length === 1)).toBe(true);
+    expect(h1.stats().queued).toBe(1);
     await h1.stop();
-    const h2 = hub(recorder(), { principal: "principal-b" });
-    expect(h2.stats().subscriptions).toBe(0);
+    const h2 = hub(recorder(), { principal: "principal-b", retryMinMs: 60_000, retryMaxMs: 60_000 });
+    expect(h2.stats()).toMatchObject({ subscriptions: 0, queued: 0 });
+    await sleep(40);
     expect(h2.publish(ev("m1"))).toBe(0);
   });
 
@@ -357,6 +365,76 @@ describe("web: MCP Events hub", () => {
     expect(two.headers["webhook-signature"].split(" ")).toHaveLength(1);
     expect(check(oldSecret, two)).toBe(false);
     expect(check(nextSecret, two)).toBe(true);
+  });
+
+  it("refreshing the same secret extends the subscription and does not dual-sign", async () => {
+    const rec = recorder();
+    const h = hub(rec, { minTtlMs: 1000 });
+    const secret = newSecret();
+    const a = await h.subscribe(P, sub(URL_A, secret, { ttlMs: 5000 }));
+    const b = await h.subscribe(P, sub(URL_A, secret, { ttlMs: 20_000 }));
+    expect(b.id).toBe(a.id);
+    expect(Date.parse(b.refreshBefore)).toBeGreaterThan(Date.parse(a.refreshBefore));
+    expect(h.stats().subscriptions).toBe(1);
+    const stored = JSON.parse(readFileSync(stateFile, "utf8")) as { subscriptions: { previousSecret?: string }[] };
+    expect(stored.subscriptions[0].previousSecret).toBeUndefined();
+    h.publish(ev("same"));
+    expect(await until(() => rec.events().length === 1)).toBe(true);
+    expect(rec.events()[0].headers["webhook-signature"].split(" ")).toHaveLength(1);
+    expect(verifyWebhook(secret, rec.events()[0].headers["webhook-id"], Number(rec.events()[0].headers["webhook-timestamp"]), rec.events()[0].body, rec.events()[0].headers["webhook-signature"])).toBe(true);
+  });
+
+  it("keeps the rotated secret across a restart and drops the old signature after the window", async () => {
+    let skew = 0;
+    const now = () => Date.now() + skew;
+    const oldSecret = newSecret();
+    const nextSecret = newSecret();
+    const rec1 = recorder();
+    const h1 = hub(rec1, { now, rotationMs: 60_000 });
+    await h1.subscribe(P, sub(URL_A, oldSecret));
+    await h1.subscribe(P, sub(URL_A, nextSecret));
+    await h1.stop();
+    const stored = JSON.parse(readFileSync(stateFile, "utf8")) as { subscriptions: { secret: string; previousSecret?: string; previousSecretUntil?: number }[] };
+    expect(stored.subscriptions).toHaveLength(1);
+    expect(stored.subscriptions[0].secret).toBe(nextSecret);
+    expect(stored.subscriptions[0].previousSecret).toBe(oldSecret);
+    expect(stored.subscriptions[0].previousSecretUntil).toBeGreaterThan(Date.now());
+
+    const check = (s: string, x: Hit) => verifyWebhook(s, x.headers["webhook-id"], Number(x.headers["webhook-timestamp"]), x.body, x.headers["webhook-signature"]);
+    const rec2 = recorder();
+    const h2 = hub(rec2, { now, rotationMs: 60_000 });
+    expect(h2.publish(ev("after-restart"))).toBe(1);
+    expect(await until(() => rec2.events().length === 1)).toBe(true);
+    expect(rec2.events()[0].headers["webhook-signature"].split(" ")).toHaveLength(2);
+    expect(check(oldSecret, rec2.events()[0])).toBe(true);
+    expect(check(nextSecret, rec2.events()[0])).toBe(true);
+    await h2.stop();
+
+    skew = 120_000;
+    const rec3 = recorder();
+    const h3 = hub(rec3, { now, rotationMs: 60_000 });
+    expect(h3.publish(ev("after-window"))).toBe(1);
+    expect(await until(() => rec3.events().length === 1)).toBe(true);
+    expect(rec3.events()[0].headers["webhook-signature"].split(" ")).toHaveLength(1);
+    expect(check(oldSecret, rec3.events()[0])).toBe(false);
+    expect(check(nextSecret, rec3.events()[0])).toBe(true);
+  });
+
+  it("does not post the next event of a subscription while the head is still in flight", async () => {
+    const rec = recorder();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    rec.answer = () => gate.then(() => 200);
+    const h = hub(rec);
+    await h.subscribe(P, sub(URL_A, newSecret()));
+    expect(h.publish(ev("head"))).toBe(1);
+    expect(await until(() => rec.events().length === 1)).toBe(true);
+    expect(h.publish(ev("next"))).toBe(1);
+    await sleep(80);
+    expect(rec.events()).toHaveLength(1);
+    release();
+    expect(await until(() => rec.events().length === 2 && h.stats().queued === 0)).toBe(true);
+    expect(rec.events().map((x) => x.parsed.eventId)).toEqual([eventIdOf("head"), eventIdOf("next")]);
   });
 
   it("a subscription ends at its ttl unless refreshed", async () => {
