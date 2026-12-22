@@ -246,6 +246,9 @@ describe("web e2e", () => {
       expect(a.body.name).toBe(EVENT_MESSAGE_RECEIVED);
       expect(a.body.data).toMatchObject({ from_name: "web-e2e-alice", to_name: WEB_NAME });
       expect(typeof a.body.data.message_id).toBe("number");
+      // the delivered payload has exactly the fields events/list declares (payloadSchema: required, additionalProperties false)
+      expect(Object.keys(a.body.data).sort()).toEqual(["from_id", "from_name", "message_id", "mode", "sent_at", "to_id", "to_name"]);
+      for (const k of ["from_id", "from_name", "to_id", "to_name", "mode", "sent_at"]) expect(typeof a.body.data[k], k).toBe("string");
       expect(JSON.stringify(a.body)).not.toMatch(/hello from alice/); // no text in the event
 
       // the message is still unread: the text comes from check_messages, once

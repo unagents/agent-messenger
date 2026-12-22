@@ -420,3 +420,27 @@ describe("web: MCP Events hub, review findings", () => {
     expect(stored.deliveries.filter((d) => d.eventId === eventIdOf("b:1"))).toHaveLength(2);
   });
 });
+
+describe("web: MCP Events hub, review A3 findings", () => {
+  it("concurrent subscribes with the same identity end as one stored subscription", async () => {
+    const rec = recorder();
+    const fast = rec.post;
+    // the challenge takes a while, so every call is past its first lookup before any of them stores
+    rec.post = (async (url: string, headers: Record<string, string>, body: string, o: unknown) => {
+      await sleep(20 + Math.random() * 30);
+      return (fast as unknown as (...a: unknown[]) => Promise<unknown>)(url, headers, body, o);
+    }) as unknown as typeof rec.post;
+    const h = hub(rec, { verifyCacheMs: 0 });
+    const s = newSecret();
+    const rs = await Promise.all(Array.from({ length: 10 }, () => h.subscribe(P, sub(URL_A, s))));
+    expect(new Set(rs.map((r) => r.id)).size).toBe(1);
+    expect(h.stats().subscriptions).toBe(1);
+    const stored = JSON.parse(readFileSync(stateFile, "utf8")) as { subscriptions: unknown[] };
+    expect(stored.subscriptions).toHaveLength(1);
+    // one subscription, so one delivery for one message
+    expect(h.publish(ev("c:1"))).toBe(1);
+    expect(await until(() => rec.events().length === 1)).toBe(true);
+    await sleep(100);
+    expect(rec.events()).toHaveLength(1);
+  });
+});
