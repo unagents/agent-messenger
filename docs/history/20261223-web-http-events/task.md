@@ -1,0 +1,87 @@
+# 引継ぎ: Issue #3 web サブコマンド（Streamable HTTP の MCP と MCP Events）
+
+- 対象: GitHub unagents/agent-messenger Issue #3
+- branch: feature/web-http-events（worktree `wt-web/`、base は master `6da675d`）
+- 範囲: 配布候補の作成と検証まで。merge・版の変更・publish・本番 broker の変更はしていない。
+- 利用者向けの説明は [docs/web.md](../../web.md)。
+
+## 最新の状態（2026-12-23 時点。下の「経緯」より新しい）
+
+### 実装したもの
+
+- CLI `agent-messenger web [--host] [--port]`（packages/cli/src/main.ts・commands.ts）。client の `./web` entry（dist/web.mjs）を直接起動する。stdio の process を起こして HTTP へ中継する構成ではない。
+- packages/client/src/mcp.ts: MCP の共通処理を `createMcpDispatcher` に出し、stdio（`createStdioServer`）と HTTP（hosts/web.ts）が同じ dispatcher とツール registry を使う。
+- packages/client/src/web/http.ts: Streamable HTTP（POST / DELETE `/mcp`、GET は 405）、Bearer 認証、Host / Origin 検査、HTTP session。
+- packages/client/src/web/events.ts: `events/list`・`events/subscribe`・`events/unsubscribe`、購読と配信待ちの state file、配信・再試行。
+- packages/client/src/web/webhook.ts: Standard Webhooks の署名、callback URL とアドレスの検査、POST。
+- packages/core/src/index.ts: `KEEP_UNREAD` の export を追加。
+- 文書: docs/web.md（新規）、README.md・docs/usage.md・docs/architecture.md に追記。
+
+### 検証の結果（実行したもの）
+
+- `npm run build`・`npm run typecheck`・`npm test`: 最新コミットの 1 つ前（試験と文書を含むコミット）で 3 つとも exit 0。件数は末尾の「実行記録」。
+- 受入スクリプト（workspace 外へ `npm pack` した cli / client / broker / protocol を入れ、CLI から実 broker・`web`・別の stdio peer を起動）: 33 PASS / 0 FAIL。実行はコミット `1459669`。その後の差分は試験と文書だけで、実行された `web.mjs` の sha256 は workspace の dist と一致した。
+  - 含むもの: HTTP の initialize / tools/list / tools/call、list_peers・send_message・check_messages の双方向、stdio と HTTP のツール定義の一致（HTTP 13、stdio 14。差の 1 つは channel 専用）、stdio が Claude channel を宣言し続けること、購読→challenge→実 broker の着信→受信側で独立に計算した HMAC の一致→2xx、HTTP session が無い間の受信と配信、再接続、SIGTERM で exit 0、再起動後に受領済みを再送しないこと、unsubscribe。
+- `node scripts/e2e-mcp.mjs --broker direct --no-native`（既存の統合確認、node の組）: コミット `999294d` で 103 passed / 0 failed、exit 0。
+- vitest の追加試験（packages/client/test/web-*.test.ts、packages/cli/test/cli.test.ts）: 並行呼出し・複数 session・認証失敗・session 上限・Host/Origin、再試行と順序・重複排除・再起動・期限・secret 交換・410・413・unsubscribe・別 principal・不正 callback・署名を拒む callback・2 送信者からの連続着信。
+
+### 独立レビュー
+
+- レビュー B（配信の正しさ。コードを読み、一部を実行）: major 3 件（unsubscribe の保存失敗でメモリだけ消える、seen 上限の文書と実装の食い違い、broker の peer timeout の未記載）を修正・文書化し試験を追加。minor 4（410・期限切れの削除を保存できなかった場合）は文書に書き、試験を追加。
+- レビュー A3-sec（セキュリティ。コードを読んだだけ）: blocker なし。major 1 件（`ALLOW_PRIVATE_CALLBACKS` と loopback 以外の bind の併用）を起動拒否に修正。IPv6 は 2000::/3 だけを公開扱いにし 3fff::/20 を拒否、webhook 応答の 64 KiB 超で打ち切り、session 上限の再検査を修正し試験を追加。
+- レビュー A3-spec（MCP Events 適合。コードと公式文書の抜粋を読んだだけ）: major (a) 並行 subscribe の二重登録は 10 並行の試験で再現せず（1 購読）、試験を追加。(c) 配信 payload が payloadSchema の 7 項目と一致することを e2e 試験に追加。(d) 文書の `http:` 許可は実装（`ALLOW_PRIVATE_CALLBACKS` のときだけ）と一致しており食い違いではなかった。(b) は下の未確定事項。
+
+### 未検証・未確定（完了として扱わない）
+
+1. 終了条件 5（ChatGPT / Dot 実機での購読→新着で自動起動→HTTP ツールで返信）: 未実証。fixture の結果だけがある。Dot 受入は保留。
+2. native 配布経路（Perry の build と native client の実行）: この環境に Perry が無く未検証。`scripts/build-native.mjs` の対象 `src/main.ts` は変更していないが、これは差分の読み取りだけ。`packages/client/src/mcp.ts` は変更しているので、native の build と e2e（`--no-native` を外した組）を Perry のあるホストで流す必要がある。
+3. `events/subscribe` の refresh で `delivery.secret` を省略した要求: 現状は invalid params で拒否（毎回必須）。公式文書から必須か任意か読み取れず、サムへ確認を送った（2026-12-23）。この文書を書いた時点で返信なし。
+4. A3 の minor・提案のうち未対応のもの: loopback 以外の bind でも loopback 名の `Host` が通る、HTTP の同時接続数の上限が無い、principal が SHA-256 の先頭 64 bit、callback の port を制限していない、`events/subscribe` で受け取った `cursor` を使わない、購読の寿命の途中で権限を再検査しない。
+5. A3-sec が「実行しないと確かめられない」とした点（autoSelectFamily が lookup を迂回しないこと、接続後の検査より前に byte が出ないこと）: 未検証。
+6. 証跡のログ（`wt-web/.scratch/`）は repo に入れていない。ローカルの worktree にだけある。
+
+### 次に再開する手順
+
+1. `cd wt-web && git status --short | grep -v scratch`（差分なしのはず）、`git log --oneline 6da675d..HEAD`。
+2. GitHub の branch と PR の有無を確認: `gh pr list --repo unagents/agent-messenger --head feature/web-http-events`。無ければ push して master 向けの PR を作り、終了条件ごとの証跡と上の未検証項目を本文に書く。Issue #3 にも同じ要旨を付ける。
+3. agent-messenger の `check_messages` でサムの返信を確認し、未確定事項 3 を反映する（省略を受け付けるなら events.ts の subscribe と試験・docs/web.md を変える）。
+4. Perry のあるホストで `PERRY_HOME=... node scripts/build-native.mjs` と `node scripts/e2e-mcp.mjs --broker direct` を流す。
+5. 再検証は `npm run build && npm run typecheck && npm test`、受入スクリプトは `.scratch/accept.mjs`（`npm pack` の一覧を引数に、workspace の外の dir で実行）。
+
+## 経緯（古い状態を含む）
+
+- 最初のコミット `3de1530` で実装と文書、次に受入検証、その後レビュー B・A3 の指摘の修正、試験の追加の順に進めた。途中の「未」の記録は `.scratch/notes.md` にあり、上の「最新の状態」が優先する。
+- レビュー A は報告が残らない失敗が 3 回あり、資料束を 1 回で読む形（A3-sec・A3-spec）にして完了した。
+
+## 実行記録（コマンドの出力から転記）
+
+### コミット（6da675d..HEAD、この文書のコミットより前）
+
+```
+999294d test, docs: 410 の購読削除を保存できなかった場合の再起動後の挙動を試験と文書に追加 (issue #3)
+1459669 test: 同一 identity の並行 subscribe が 1 購読になること、配信 payload が payloadSchema と一致することを追加 (issue #3)
+538b1c1 fix: private callback と外部 bind の併用を拒否、IPv6 は global unicast のみ公開扱い、webhook 応答を 64KiB で打ち切り、session 上限の並行すり抜けを防ぐ (issue #3)
+c0d6d91 fix: 購読解除の保存失敗を巻き戻す、site-local・IPv4-compatible IPv6 を非公開扱いに、重複排除の上限と peer timeout を文書化 (issue #3)
+70aed94 test: web e2e に並行呼出し・複数クライアント・大量着信・期限更新・拒否系を追加 (issue #3)
+3de1530 feat: web サブコマンドで Streamable HTTP MCP と MCP Events を提供 (issue #3)
+```
+
+### npm test（999294d、workspace ごとの集計行）
+
+```
+build_exit=0
+typecheck_exit=0
+test_exit=0
+Test Files  18 passed (18)
+Tests  225 passed (225)
+Test Files  3 passed (3)
+Tests  38 passed (38)
+Test Files  56 passed (56)
+Tests  496 passed (496)
+Test Files  16 passed (16)
+Tests  113 passed (113)
+Test Files  8 passed (8)
+Tests  78 passed (78)
+Test Files  4 passed (4)
+Tests  44 passed (44)
+```

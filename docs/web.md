@@ -71,6 +71,7 @@ callback への POST（1 要求に 1 event、body は 256 KiB まで）:
 
 | header | 内容 |
 |---|---|
+| `content-type` | `application/json` |
 | `webhook-id` | event id（`evt_...`）。同じ着信の再送は同じ id |
 | `webhook-timestamp` | 送信時刻（秒） |
 | `webhook-signature` | `v1,<base64(HMAC-SHA256(key, "<id>.<timestamp>.<body>"))>`。空白区切りで複数のことがある |
