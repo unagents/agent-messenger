@@ -6,9 +6,10 @@
 - 利用者向けの説明は [docs/web.md](../../web.md)。
 - PR: https://github.com/unagents/agent-messenger/pull/4 （2026-12-23 作成、master 向け、open、未 merge）
 - Issue #3 への証跡コメント: https://github.com/unagents/agent-messenger/issues/3#issuecomment-7967907101 （2026-12-23、PR 本文と同じ内容）
-- Issue #3 には 2026-12-22T21:06Z に「並行実行方式の更新」のコメントがある（証跡コメントを付ける直前に読んだ）。作業の進め方に関する内容で、この作業の方式は変えていない。扱いはサムへ確認中。
+- Issue #3 には 2026-12-22T21:06Z に「並行実行方式の更新」のコメントがある（証跡コメントを付ける直前に読んだ）。作業の進め方に関する内容で、この作業の方式は変えていない。扱いはサムへ確認中。（2026-12-23 追記: このコメントの投稿者は `tamamushi` で、この作業の証跡コメントも同じ `tamamushi` として投稿されている。投稿者名ではどの作業の投稿かを区別できない。サムへは「アカウント `tamamushi` からのコメントで、私の投稿ではない」と伝えてあり、投稿者名で区別できない点は追って伝える。）
 - サムへの報告: 2026-12-23 に agent-messenger で 2 件送信した（途中経過と確認 2 点、受入候補の報告と確認 a〜c）。確認の内容は、refresh 時の secret 省略の扱い、実機検証の担当と手順、上記コメントをこの作業に適用するか、native 検証のホストと手順。この行を書いた時点で返信は届いていない。再開時は `check_messages` で返信を読む。
 - 最新状態（2026-12-23、head `2d23c18` の push 後）: サムへ 3 件目を送信した（native の darwin-arm64 実測による前回報告の訂正、`toolchain/perry` が 0.5.1520 である件、linux-x64 の native を流せるホストの問い合わせ）。上の行の「2 件」はその前の状態。3 件とも返信は届いていない。`2d23c18` で追加した試験（`web-webhook.test.ts` の「review A3-sec」）はサムへまだ伝えていない。PR #4 は open・未 merge で、この行を書く直前の読み取りでは MERGEABLE / CLEAN。
+- 最新状態（2026-12-23、head `416454a` の再実測後）: サムへ 4 件目を送信した（`416454a` での再実測の結果、`2d23c18` で追加した試験、Issue #3 のコメントの投稿者名に関する訂正）。上の行の「まだ伝えていない」「3 件」はその前の状態。4 件とも返信は届いていない。新しい確認事項は増やしていない。
 
 ## 最新の状態（2026-12-23 時点。下の「経緯」より新しい）
 
@@ -28,7 +29,9 @@
 - 受入スクリプト（workspace 外へ `npm pack` した cli / client / broker / protocol を入れ、CLI から実 broker・`web`・別の stdio peer を起動）: 33 PASS / 0 FAIL。実行はコミット `1459669`。その後の差分は試験と文書だけで、実行された `web.mjs` の sha256 は workspace の dist と一致した。
   - 含むもの: HTTP の initialize / tools/list / tools/call、list_peers・send_message・check_messages の双方向、stdio と HTTP のツール定義の一致（HTTP 13、stdio 14。差の 1 つは channel 専用）、stdio が Claude channel を宣言し続けること、購読→challenge→実 broker の着信→受信側で独立に計算した HMAC の一致→2xx、HTTP session が無い間の受信と配信、再接続、SIGTERM で exit 0、再起動後に受領済みを再送しないこと、unsubscribe。
 - `node scripts/e2e-mcp.mjs --broker direct --no-native`（既存の統合確認、node の組）: コミット `999294d` で 103 passed / 0 failed、exit 0。
-- head `b280ab1` での流し直し（2026-12-23）: `npm run build`・`npm run typecheck`・`npm test` は 3 つとも exit 0、受入スクリプトは 33 PASS / 0 FAIL、`e2e-mcp.mjs --broker direct --no-native` は 103 passed / 0 failed。`b280ab1` より後のコミットは、文書と、試験 1 件の追加（`web-webhook.test.ts` の「review A3-sec」。src は変えていない）。試験を追加した作業ツリーで `npm run build`・`npm run typecheck`・`npm test` が 3 つとも exit 0 のときだけ commit する手順にした。受入スクリプト・e2e-mcp・native はその後流し直していない。
+- head `b280ab1` での流し直し（2026-12-23）: `npm run build`・`npm run typecheck`・`npm test` は 3 つとも exit 0、受入スクリプトは 33 PASS / 0 FAIL、`e2e-mcp.mjs --broker direct --no-native` は 103 passed / 0 failed。`b280ab1` より後のコミットは、文書と、試験 1 件の追加（`web-webhook.test.ts` の「review A3-sec」。src は変えていない）。試験を追加した作業ツリーで `npm run build`・`npm run typecheck`・`npm test` が 3 つとも exit 0 のときだけ commit する手順にした。受入スクリプト・e2e-mcp・native はその後流し直していない。（古い状態。次の行で流し直した。）
+- head `416454a` での流し直し（2026-12-23。`b280ab1` より後の差分は文書と試験 1 件で、src は同じ）: 受入スクリプトは 33 PASS / 0 FAIL、`e2e-mcp.mjs --broker direct --no-native` は 108 passed / 0 failed、Perry 0.5.1665（下の行と同じ `PERRY_HOME`）で `build-native.mjs --clean` が exit 0（`(non-fatal)` 0 件）、native 込みの `e2e-mcp.mjs --broker direct` は 110 passed / 0 failed。バイナリの sha256 は `b280ab1` のときと同じ `732127f8d606cf64ea0acd49cf4c48770250675a737f762e383f7b7fcb95cb7a`。`npm run build`・`typecheck`・`test` は `2d23c18` の作業ツリーで exit 0 を確かめたのが最後で、`416454a`（文書だけの追加）では流していない。
+  - `--no-native` が 103 から 108 に増えた理由: `packages/client-darwin-arm64/bin/messenger-client` があると、`--no-native` でも `fallback:` の 4 件と `mcp auto (no platform package)` の 1 件が走る（`scripts/e2e-mcp.mjs` の `haveNative`）。今回は native build の生成物が残っていた。試験名を比べ、前回にあって今回無いものは 0 件だった。
 - native 配布経路（darwin-arm64 のみ、head `b280ab1`、2026-12-23）: Perry 0.5.1665 と llvm-tools 23.1.1 で `node scripts/build-native.mjs --clean` が exit 0（`(non-fatal)` 0 件、`[strip-dedup]` 完了）、続けて `node scripts/e2e-mcp.mjs --broker direct`（native 込み）が 110 passed / 0 failed、exit 0。生成した `packages/client/native/messenger-client-darwin-arm64` と `packages/client-darwin-arm64/bin/messenger-client` の sha256 はともに `732127f8d606cf64ea0acd49cf4c48770250675a737f762e383f7b7fcb95cb7a`（どちらも gitignore 対象で commit していない）。
   - `PERRY_HOME` は repo の `toolchain/perry` ではなく、公開 npm の `@perryts/perry-darwin-arm64@0.5.1665` から `wt-web/.scratch/perry1665/home2` に組んだ（`rel/perry` は package の `bin/perry`、`rel/libperry_runtime.a` は `perry doctor` が `~/Library/Caches/perry/libs/976e31-6b2aee59` に展開したもの、他の lib は package の `lib/*.zst` を zstd で展開、clang は `toolchain/perry/llvm`）。`toolchain/` は書き換えていない。
   - `toolchain/perry` の Perry は 0.5.1520 で、これで build した native は分岐元 `6da675d` でも e2e が 69 passed / 41 failed、head は 73 passed / 37 failed（失敗 36 件が共通）。文書が指定する 1665 ではないので、この結果は合否の根拠にしていない。1520 の head だけで失敗した `mesh 2` の原因は未確認（1665 では pass）。
@@ -45,7 +48,7 @@
 1. 終了条件 5（ChatGPT / Dot 実機での購読→新着で自動起動→HTTP ツールで返信）: 未実証。fixture の結果だけがある。Dot 受入は保留。
 2. native 配布経路: darwin-arm64 は 2026-12-23 に実測した（上の「検証の結果」）。未検証で残るのは、linux-x64 の native build と e2e、repo の正規の `PERRY_HOME`（`toolchain/perry` を 0.5.1665 にしたもの）での build、native client の長時間稼働。（古い状態: 2026-12-23 の前半までは「この環境に Perry が無く未検証」としていた。）
 3. `events/subscribe` の refresh で `delivery.secret` を省略した要求: 現状は invalid params で拒否（毎回必須）。公式文書から必須か任意か読み取れず、サムへ確認を送った（2026-12-23）。この文書を書いた時点で返信なし。
-4. A3 の minor・提案のうち未対応のもの: loopback 以外の bind でも loopback 名の `Host` が通る、HTTP の同時接続数の上限が無い、principal が SHA-256 の先頭 64 bit、callback の port を制限していない、`events/subscribe` で受け取った `cursor` を使わない、購読の寿命の途中で権限を再検査しない。
+4. A3 の minor・提案のうち未対応のもの: loopback 以外の bind でも loopback 名の `Host` が通る、`/health` が認証より前にある（応答は `{ ok: true }` だけ）、要求 body の上限超過時に `req.destroy` しない（413 と `connection: close` は返す）、HTTP の同時接続数の上限が無い、principal が SHA-256 の先頭 64 bit、callback の port を制限していない、`events/subscribe` で受け取った `cursor` を使わない、購読の寿命の途中で権限を再検査しない。
 5. A3-sec が「実行しないと確かめられない」とした 2 点:
    - autoSelectFamily が lookup を迂回しないこと: 2026-12-23 に試験を追加して実行した（`packages/client/test/web-webhook.test.ts` の「review A3-sec」）。node v24.16.0、`getDefaultAutoSelectFamily()` が true の状態で、resolver が `::1` と `127.0.0.1` の 2 件を返すと、resolver への問い合わせは 1 回で、2 件目のアドレスで fixture に届いた。同じ応答で `allowPrivate` なしなら `address_not_allowed` で、fixture には何も届かなかった。確かめたのはこの 1 つの組合せと node の版だけ。
    - 接続後の検査より前に byte が出ないこと: 未検証。検査を通った名前が非公開アドレスへつながる状況をローカルで作れていない。
