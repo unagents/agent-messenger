@@ -4,7 +4,7 @@
  */
 import { createHmac, randomBytes } from "node:crypto";
 import { createServer, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
+import { getDefaultAutoSelectFamily, type AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CallbackError, decodeSecret, isPublicAddress, postWebhook, signWebhook, validateCallbackUrl, verifyWebhook } from "../src/web/webhook.js";
 
@@ -205,6 +205,52 @@ describe("web: webhook, review A3 findings", () => {
       expect(r.status).toBe(200);
       expect(Buffer.byteLength(r.body)).toBeLessThanOrEqual(64 * 1024);
       expect(Date.now() - t0).toBeLessThan(3000);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((r) => server.close(() => r()));
+    }
+  });
+});
+
+describe("web: webhook connects only through the checked resolver (review A3-sec)", () => {
+  it("with several addresses (autoSelectFamily on) the one guarded lookup decides every connection attempt", async () => {
+    expect(getDefaultAutoSelectFamily()).toBe(true);
+    const seen: string[] = [];
+    const server = createServer((req, res) => {
+      seen.push(String(req.headers.host));
+      req.resume();
+      req.on("end", () => {
+        res.writeHead(204);
+        res.end();
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const port = (server.address() as AddressInfo).port;
+    const asked: string[] = [];
+    // the name exists only in this resolver: a connection that reaches the server proves the resolver was used
+    const lookup = ((host: string, _o: unknown, cb: (e: Error | null, a: { address: string; family: number }[]) => void) => {
+      asked.push(host);
+      cb(null, [{ address: "::1", family: 6 }, { address: "127.0.0.1", family: 4 }]);
+    }) as never;
+    try {
+      // nothing listens on ::1: the first attempt fails and the second address of the same answer is used
+      const r = await postWebhook(`http://hook.example.test:${port}/x`, {}, "{}", { allowPrivate: true, lookup });
+      expect(r.status).toBe(204);
+      expect(seen).toEqual([`hook.example.test:${port}`]);
+      expect(asked).toEqual(["hook.example.test"]);
+
+      // the same answer without allowPrivate: both addresses are dropped, nothing connects
+      asked.length = 0;
+      seen.length = 0;
+      let reason = "resolved";
+      try {
+        await postWebhook(`https://hook.example.test:${port}/x`, {}, "{}", { lookup });
+      } catch (e) {
+        reason = e instanceof CallbackError ? e.reason : `other: ${String(e)}`;
+      }
+      expect(reason).toBe("address_not_allowed");
+      expect(asked).toEqual(["hook.example.test"]);
+      expect(seen).toHaveLength(0);
     } finally {
       server.closeAllConnections();
       await new Promise<void>((r) => server.close(() => r()));
