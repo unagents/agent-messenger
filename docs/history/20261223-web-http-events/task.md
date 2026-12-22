@@ -5,6 +5,8 @@
 - 範囲: 配布候補の作成と検証まで。merge・版の変更・publish・本番 broker の変更はしていない。
 - 利用者向けの説明は [docs/web.md](../../web.md)。
 - PR: https://github.com/unagents/agent-messenger/pull/4 （2026-12-23 作成、master 向け、open、未 merge）
+- Issue #3 への証跡コメント: https://github.com/unagents/agent-messenger/issues/3#issuecomment-7967907101 （2026-12-23、PR 本文と同じ内容）
+- Issue #3 には 2026-12-22T21:06Z に「並行実行方式の更新」のコメントがある（証跡コメントを付ける直前に読んだ）。作業の進め方に関する内容で、この作業の方式は変えていない。扱いはサムへ確認中。
 
 ## 最新の状態（2026-12-23 時点。下の「経緯」より新しい）
 
