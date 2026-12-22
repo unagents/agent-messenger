@@ -375,6 +375,149 @@ describe("web e2e", () => {
   });
 });
 
+describe("web e2e: parallel calls, several clients, bulk", () => {
+  const occurrences = (hay: string, needle: string) => hay.split(needle).length - 1;
+
+  it("parallel calls on several sessions get their own replies and add no peer; a wrong token is refused alongside", async () => {
+    const w = web!;
+    const alice = await sender("web-e2e-alice");
+    try {
+      const count = async () => (textOf(await alice.callTool("list_peers", {})).match(/web-e2e\b(?!-)/g) ?? []).length;
+      const before = await count();
+      const sessionsBefore = w.sessionCount();
+      const clients = await Promise.all(Array.from({ length: 5 }, () => open(w.port)));
+      expect(new Set(clients.map((c) => c.session)).size).toBe(5);
+      expect(w.sessionCount()).toBe(sessionsBefore + 5);
+
+      const calls: Promise<{ id: number; tag: string; sent: boolean; r: HttpReply }>[] = [];
+      for (const [ci, c] of clients.entries()) {
+        for (let i = 0; i < 8; i++) {
+          const id = 10_000 + ci * 100 + i;
+          const tag = `par-${ci}-${i}#`;
+          const sent = i % 2 === 0;
+          const body = sent ? { method: "tools/call", params: { name: "send_message", arguments: { to: "web-e2e-alice", message: tag } } } : { method: "tools/list" };
+          calls.push(http(w.port, "POST", { jsonrpc: "2.0", id, ...body }, c.session).then((r) => ({ id, tag, sent, r })));
+        }
+      }
+      const denied = Promise.all(clients.map((c) => http(w.port, "POST", { jsonrpc: "2.0", id: 1, method: "tools/list" }, c.session, "wrong-token-0123456789")));
+      const done = await Promise.all(calls);
+      for (const d of done) {
+        expect(d.r.status).toBe(200);
+        expect(d.r.json.id).toBe(d.id); // each caller gets its own reply
+        if (d.sent) {
+          expect(textOf(d.r.json.result)).not.toMatch(/"isError":true/);
+          expect(textOf(d.r.json.result)).toMatch(/Message sent to web-e2e-alice/);
+        } else {
+          expect(d.r.json.result.tools).toHaveLength(TOOLS.length);
+        }
+      }
+      for (const r of await denied) expect(r.status).toBe(401);
+      expect(await count()).toBe(before); // 5 clients, still one peer
+
+      // the other peer got every message once
+      const tags = done.filter((d) => d.sent).map((d) => d.tag);
+      expect(tags).toHaveLength(20);
+      let got = "";
+      for (let k = 0; k < 50 && !tags.every((t) => got.includes(t)); k++) {
+        got += textOf(await alice.callTool("check_messages", {}));
+        await sleep(100);
+      }
+      await sleep(300);
+      got += textOf(await alice.callTool("check_messages", {}));
+      for (const t of tags) expect(occurrences(got, t), t).toBe(1);
+
+      const closed = await Promise.all(clients.map((c) => http(w.port, "DELETE", undefined, c.session)));
+      for (const r of closed) expect(r.status).toBeLessThan(300);
+      expect(w.sessionCount()).toBe(sessionsBefore);
+      expect(await count()).toBe(before);
+    } finally {
+      await alice.close();
+    }
+  }, 60_000);
+
+  it("a burst from two senders becomes one event per message, in order per sender, and every text is read once", async () => {
+    const w = web!;
+    const { session } = await open(w.port);
+    await rpc(w.port, session, "tools/call", { name: "check_messages", arguments: {} });
+    const sub = await rpc<{ id: string }>(w.port, session, "events/subscribe", target(`${base}/burst`));
+    const droppedBefore = w.stats().dropped;
+    const alice = await sender("web-e2e-alice");
+    const carol = await sender("web-e2e-carol");
+    try {
+      const N = 30;
+      const send = async (c: typeof alice, who: string) => {
+        for (let i = 0; i < N; i++) expect(textOf(await c.callTool("send_message", { to: WEB_NAME, message: `burst-${who}-${i}#` }))).not.toMatch(/"isError":true/);
+      };
+      await Promise.all([send(alice, "a"), send(carol, "c")]);
+      await until(() => hook.accepted("/burst").length >= 2 * N, "all burst events", 30_000);
+      await sleep(500);
+      const ok = hook.accepted("/burst");
+      expect(ok).toHaveLength(2 * N);
+      expect(new Set(ok.map((a) => a.id)).size).toBe(2 * N);
+      expect(new Set(ok.map((a) => a.body.data.message_id)).size).toBe(2 * N);
+      expect(ok.every((a) => a.subscription === sub.id && a.signed && a.fresh)).toBe(true);
+      for (const who of ["web-e2e-alice", "web-e2e-carol"]) {
+        const ids: number[] = ok.filter((a) => a.body.data.from_name === who).map((a) => a.body.data.message_id);
+        expect(ids).toHaveLength(N);
+        expect(ids).toEqual([...ids].sort((x, y) => x - y));
+      }
+      expect(hook.attempts.filter((a) => a.path === "/burst" && a.status !== 204)).toHaveLength(0);
+      expect(hook.accepted("/bob")).toHaveLength(0);
+      expect(w.stats().queued).toBe(0);
+      expect(w.stats().dropped).toBe(droppedBefore);
+
+      const tags = ["a", "c"].flatMap((who) => Array.from({ length: N }, (_, i) => `burst-${who}-${i}#`));
+      let got = "";
+      for (let k = 0; k < 30 && !tags.every((t) => got.includes(t)); k++) got += textOf(await rpc(w.port, session, "tools/call", { name: "check_messages", arguments: {} }));
+      got += textOf(await rpc(w.port, session, "tools/call", { name: "check_messages", arguments: {} }));
+      for (const t of tags) expect(occurrences(got, t), t).toBe(1);
+    } finally {
+      await alice.close();
+      await carol.close();
+    }
+  }, 90_000);
+
+  it("a refresh extends the same subscription; a callback that rejects the signature, a bad callback and a wrong token change nothing", async () => {
+    const w = web!;
+    const { session } = await open(w.port);
+    const n = w.stats().subscriptions;
+    const short = await rpc<{ id: string; refreshBefore: string }>(w.port, session, "events/subscribe", { ...target(`${base}/burst`), ttlMs: 60_000 });
+    const long = await rpc<{ id: string; refreshBefore: string }>(w.port, session, "events/subscribe", { ...target(`${base}/burst`), ttlMs: 3_600_000 });
+    expect(long.id).toBe(short.id);
+    expect(Date.parse(long.refreshBefore)).toBeGreaterThan(Date.parse(short.refreshBefore));
+    expect(w.stats().subscriptions).toBe(n);
+
+    // the receiver does not know this secret: it answers 401 to the challenge, so nothing is registered
+    const other = "whsec_" + randomBytes(32).toString("base64");
+    await expect(rpc(w.port, session, "events/subscribe", { name: EVENT_MESSAGE_RECEIVED, arguments: {}, delivery: { mode: "webhook", url: `${base}/forged`, secret: other } })).rejects.toMatchObject({ code: -32015 });
+    for (const url of ["not a url", "file:///etc/passwd"]) {
+      await expect(rpc(w.port, session, "events/subscribe", { name: EVENT_MESSAGE_RECEIVED, arguments: {}, delivery: { mode: "webhook", url, secret: SECRET } })).rejects.toMatchObject({ code: expect.any(Number) });
+    }
+    expect(w.stats().subscriptions).toBe(n);
+
+    // a wrong token can neither subscribe nor unsubscribe
+    for (const method of ["events/subscribe", "events/unsubscribe", "events/list"]) {
+      expect((await http(w.port, "POST", { jsonrpc: "2.0", id: 1, method, params: target(`${base}/burst`) }, session, "wrong-token-0123456789")).status).toBe(401);
+    }
+    expect(w.stats().subscriptions).toBe(n);
+
+    const alice = await sender("web-e2e-alice");
+    try {
+      const before = hook.accepted("/burst").length;
+      await alice.callTool("send_message", { to: WEB_NAME, message: "after refusals" });
+      await until(() => hook.accepted("/burst").length === before + 1, "the subscription still delivers");
+      await sleep(300);
+      expect(hook.accepted("/burst")).toHaveLength(before + 1);
+      expect(hook.attempts.filter((a) => a.path === "/forged")).toHaveLength(0);
+      expect(await rpc(w.port, session, "events/unsubscribe", target(`${base}/burst`))).toEqual({});
+      expect(w.stats().subscriptions).toBe(n - 1);
+      expect(textOf(await rpc(w.port, session, "tools/call", { name: "check_messages", arguments: {} }))).toMatch(/after refusals/);
+    } finally {
+      await alice.close();
+    }
+  }, 60_000);
+});
+
 describe("web entry (dist/web.mjs)", () => {
   function run(extra: Record<string, string>, args: string[] = []) {
     const p = spawn(process.execPath, [WEB_MAIN, ...args], { env: { ...env, AGENT_MESSENGER_NAME: "web-e2e-entry", AGENT_MESSENGER_WEB_STATE: join(dir, "entry-events.json"), ...extra } as NodeJS.ProcessEnv, stdio: ["ignore", "pipe", "pipe"] });
