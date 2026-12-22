@@ -7,6 +7,7 @@
 - PR: https://github.com/unagents/agent-messenger/pull/4 （2026-12-23 作成、master 向け、open、未 merge）
 - Issue #3 への証跡コメント: https://github.com/unagents/agent-messenger/issues/3#issuecomment-7967907101 （2026-12-23、PR 本文と同じ内容）
 - Issue #3 には 2026-12-22T21:06Z に「並行実行方式の更新」のコメントがある（証跡コメントを付ける直前に読んだ）。作業の進め方に関する内容で、この作業の方式は変えていない。扱いはサムへ確認中。
+- サムへの報告: 2026-12-23 に agent-messenger で 2 件送信した（途中経過と確認 2 点、受入候補の報告と確認 a〜c）。確認の内容は、refresh 時の secret 省略の扱い、実機検証の担当と手順、上記コメントをこの作業に適用するか、native 検証のホストと手順。この行を書いた時点で返信は届いていない。再開時は `check_messages` で返信を読む。
 
 ## 最新の状態（2026-12-23 時点。下の「経緯」より新しい）
 
