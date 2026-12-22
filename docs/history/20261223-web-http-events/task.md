@@ -4,6 +4,7 @@
 - branch: feature/web-http-events（worktree `wt-web/`、base は master `6da675d`）
 - 範囲: 配布候補の作成と検証まで。merge・版の変更・publish・本番 broker の変更はしていない。
 - 利用者向けの説明は [docs/web.md](../../web.md)。
+- PR: https://github.com/unagents/agent-messenger/pull/4 （2026-12-23 作成、master 向け、open、未 merge）
 
 ## 最新の状態（2026-12-23 時点。下の「経緯」より新しい）
 
@@ -43,7 +44,7 @@
 ### 次に再開する手順
 
 1. `cd wt-web && git status --short | grep -v scratch`（差分なしのはず）、`git log --oneline 6da675d..HEAD`。
-2. GitHub の branch と PR の有無を確認: `gh pr list --repo unagents/agent-messenger --head feature/web-http-events`。無ければ push して master 向けの PR を作り、終了条件ごとの証跡と上の未検証項目を本文に書く。Issue #3 にも同じ要旨を付ける。
+2. PR は #4（上記）。branch は GitHub へ直接 push した。Gitea の origin には push していない。GitHub と Gitea の同期の向きはこの作業では確認していないので、`gh api repos/unagents/agent-messenger/git/ref/heads/feature/web-http-events` で branch が残っているかを確認し、消えていたら push し直す。Issue #3 のコメントは `gh issue view 3 --repo unagents/agent-messenger --comments` で確認し、無ければ PR 本文の要旨を付ける。
 3. agent-messenger の `check_messages` でサムの返信を確認し、未確定事項 3 を反映する（省略を受け付けるなら events.ts の subscribe と試験・docs/web.md を変える）。
 4. Perry のあるホストで `PERRY_HOME=... node scripts/build-native.mjs` と `node scripts/e2e-mcp.mjs --broker direct` を流す。
 5. 再検証は `npm run build && npm run typecheck && npm test`、受入スクリプトは `.scratch/accept.mjs`（`npm pack` の一覧を引数に、workspace の外の dir で実行）。
