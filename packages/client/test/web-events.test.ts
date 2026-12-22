@@ -378,3 +378,45 @@ describe("web: MCP Events hub", () => {
     expect(rec.events()).toHaveLength(1);
   });
 });
+
+describe("web: MCP Events hub, review findings", () => {
+  it("an unsubscribe that cannot be stored keeps the subscription and its queue; the retry really removes it", async () => {
+    const rec = recorder();
+    rec.answer = () => 500;
+    const h = hub(rec, { retryMinMs: 60_000 });
+    const s = newSecret();
+    await h.subscribe(P, sub(URL_A, s));
+    expect(h.publish(ev("b:1"))).toBe(1);
+    // make the rename fail: the state file becomes a non-empty directory
+    rmSync(stateFile);
+    mkdirSync(stateFile);
+    writeFileSync(join(stateFile, "x"), "x");
+    expect(() => h.unsubscribe(P, sub(URL_A, s))).toThrow(/could not be stored/);
+    expect(h.stats()).toMatchObject({ subscriptions: 1, queued: 1 });
+    // still failing: the retry must fail too, not answer {} as if it were done
+    expect(() => h.unsubscribe(P, sub(URL_A, s))).toThrow(/could not be stored/);
+    expect(h.stats()).toMatchObject({ subscriptions: 1, queued: 1 });
+    rmSync(stateFile, { recursive: true, force: true });
+    expect(h.unsubscribe(P, sub(URL_A, s))).toEqual({});
+    expect(h.stats()).toMatchObject({ subscriptions: 0, queued: 0 });
+    const stored = JSON.parse(readFileSync(stateFile, "utf8")) as { subscriptions: unknown[]; deliveries: unknown[] };
+    expect(stored.subscriptions).toHaveLength(0);
+    expect(stored.deliveries).toHaveLength(0);
+  });
+
+  it("remembers only the last maxSeenKeys keys: an older key published again is queued with the same event id", async () => {
+    const rec = recorder();
+    rec.answer = () => 500;
+    const h = hub(rec, { retryMinMs: 60_000, maxSeenKeys: 3 });
+    await h.subscribe(P, sub(URL_A, newSecret()));
+    for (const k of ["b:1", "b:2", "b:3", "b:4"]) expect(h.publish(ev(k)), k).toBe(1);
+    // inside the window: never twice
+    expect(h.publish(ev("b:4"))).toBe(0);
+    expect(h.publish(ev("b:2"))).toBe(0);
+    // b:1 fell out of the window (documented limit): queued again, same id, so the receiver can drop it
+    expect(h.publish(ev("b:1"))).toBe(1);
+    const stored = JSON.parse(readFileSync(stateFile, "utf8")) as { seen: string[]; deliveries: { eventId: string }[] };
+    expect(stored.seen).toHaveLength(3);
+    expect(stored.deliveries.filter((d) => d.eventId === eventIdOf("b:1"))).toHaveLength(2);
+  });
+});

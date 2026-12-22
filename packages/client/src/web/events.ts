@@ -125,6 +125,8 @@ export interface EventHubOptions extends CallbackPolicy {
   retryMaxMs?: number;
   /** attempts per event before it is dropped (the message itself stays unread at the broker) */
   maxAttempts?: number;
+  /** how many message keys are remembered for de-duplication (default 5000); an older key re-published is queued again with the same eventId */
+  maxSeenKeys?: number;
   deliveryTimeoutMs?: number;
   /** how long a passed challenge of principal + url is trusted */
   verifyCacheMs?: number;
@@ -201,6 +203,7 @@ export function createEventHub(opts: EventHubOptions): EventHub {
   const retryMin = opts.retryMinMs ?? 1000;
   const retryMax = opts.retryMaxMs ?? 5 * 60_000;
   const maxAttempts = opts.maxAttempts ?? 12;
+  const maxSeen = opts.maxSeenKeys ?? MAX_SEEN_KEYS;
   const verifyCacheMs = opts.verifyCacheMs ?? 10 * 60_000;
   const rotationMs = opts.rotationMs ?? 5 * 60_000;
   const postOpts: PostOptions = { ...policy, timeoutMs: opts.deliveryTimeoutMs };
@@ -464,10 +467,17 @@ export function createEventHub(opts: EventHubOptions): EventHub {
       const t = parseTarget(params);
       const id = subscriptionId(principal, t.url, t.name, t.args);
       if (state.subscriptions.some((s) => s.id === id)) {
+        // removeSubscription splices the list and replaces the queue: keep both to put them back
+        const subscriptionsBefore = state.subscriptions.slice();
+        const deliveriesBefore = state.deliveries;
         removeSubscription(id, "unsubscribed");
         try {
           save();
         } catch (e) {
+          // not stored: the subscription is still there (also after a restart), so a retry must not look done
+          state.subscriptions = subscriptionsBefore;
+          state.deliveries = deliveriesBefore;
+          log(`web: subscription ${id} kept (the removal could not be stored)`);
           throw new RpcError(-32603, `unsubscribe could not be stored: ${e instanceof Error ? e.message : String(e)}`);
         }
         schedule();
@@ -504,7 +514,7 @@ export function createEventHub(opts: EventHubOptions): EventHub {
         queued++;
       }
       state.seen.push(ev.key);
-      if (state.seen.length > MAX_SEEN_KEYS) state.seen.splice(0, state.seen.length - MAX_SEEN_KEYS);
+      if (state.seen.length > maxSeen) state.seen.splice(0, state.seen.length - maxSeen);
       try {
         save();
       } catch (e) {

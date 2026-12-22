@@ -91,6 +91,8 @@ const V6: [string, number][] = [
   ["2002::", 16],
   ["fc00::", 7],
   ["fe80::", 10],
+  // site-local (deprecated, RFC 3879): still routed inside some networks
+  ["fec0::", 10],
   ["ff00::", 8],
 ];
 for (const [a, p] of V4) blocked.addSubnet(a, p, "ipv4");
@@ -98,6 +100,9 @@ for (const [a, p] of V6) blocked.addSubnet(a, p, "ipv6");
 // IPv4-mapped IPv6 is kept out of `blocked`: node's BlockList also matches every IPv4 address against that subnet
 const mappedV4 = new BlockList();
 mappedV4.addSubnet("::ffff:0:0", 96, "ipv6");
+// IPv4-compatible IPv6 (::a.b.c.d, deprecated; holds :: and ::1): an IPv4 address in disguise, never public.
+// Only checked for IPv6 literals, so it cannot catch a plain IPv4 address.
+mappedV4.addSubnet("::", 96, "ipv6");
 
 /** True only for an IP literal outside the private, local, documentation, multicast and reserved ranges. */
 export function isPublicAddress(address: string): boolean {

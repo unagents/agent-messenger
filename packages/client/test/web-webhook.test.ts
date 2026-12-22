@@ -164,3 +164,21 @@ describe("postWebhook", () => {
     expect(await reasonOf(postWebhook(`http://127.0.0.1:${port}/slow`, {}, "{}", { allowPrivate: true, timeoutMs: 150 }))).toBe("timeout");
   });
 });
+
+describe("web: webhook address check, review findings", () => {
+  it("site-local and IPv4-compatible IPv6 addresses are not public", () => {
+    for (const a of ["fec0::1", "feff::1", "::7f00:1", "::127.0.0.1", "::10.0.0.1", "::808:808", "::ffff:7f00:1", "::", "::1"]) expect(isPublicAddress(a), a).toBe(false);
+    for (const a of ["8.8.8.8", "172.15.255.255", "172.32.0.1", "::ffff:8.8.8.8", "2606:4700:4700::1111", "2a00:1450:4001::1"]) expect(isPublicAddress(a), a).toBe(true);
+    for (const u of ["https://[fec0::1]/", "https://[::7f00:1]/", "https://[::127.0.0.1]/"]) expect(() => validateCallbackUrl(u), u).toThrow(CallbackError);
+  });
+
+  it("a host name that resolves to loopback (localhost, real resolver) is refused before any connection", async () => {
+    for (const u of ["https://localhost:9/hook", "https://localhost.:9/hook"]) {
+      const reason = await postWebhook(u, {}, "{}", { timeoutMs: 3000 }).then(
+        () => "answered",
+        (e: unknown) => (e instanceof CallbackError ? e.reason : String(e))
+      );
+      expect(reason, u).toBe("address_not_allowed");
+    }
+  });
+});

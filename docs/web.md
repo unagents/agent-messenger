@@ -91,7 +91,8 @@ callback への POST（1 要求に 1 event、body は 256 KiB まで）:
 ### 重複・取りこぼし
 
 - 配信は at-least-once。受け手は `webhook-id` で重複を捨てること。
-- 同じ着信（broker と message id の組）は 1 度しか event にしない。broker からの再配信で二重にはならない。
+- 同じ着信（broker と message id の組）は 1 度しか event にしない。broker からの再配信で二重にはならない。覚えているのは直近 5000 件の着信まで。それより古い着信が受信箱からもう一度渡されると、同じ `webhook-id` でもう一度届く（受け手の `webhook-id` による重複排除で捨てられる）。
+- 保証は peer が broker に登録されている間に限る。heartbeat が約 60 秒途絶えると broker は peer を消し、その peer 宛ての未配信メッセージも捨てる（[architecture.md](architecture.md)）。その間の着信は event にも未読にも残らない。`web` はこの timeout を延ばさない。
 - 配信待ちは着信の handler が返る前に state file へ書く（一時 file に書いて fsync し rename。mode 0600）。書けなければ handler は失敗し、受信箱がその着信をもう一度渡す。
 - 配信の成否を state file に書けなかった直後に process が落ちると、再起動後に同じ `webhook-id` でもう一度届くことがある。
 - 購読が無い間の着信は event にならない（後から購読しても過去分は届かない。`cursor` は常に `null`）。未読は `check_messages` で読む。
