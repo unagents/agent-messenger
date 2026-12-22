@@ -389,6 +389,23 @@ describe("web: MCP Events hub", () => {
     await sleep(60);
     expect(rec.events()).toHaveLength(1);
   });
+
+  it("does not post the next event of a subscription while the head is still in flight", async () => {
+    const rec = recorder();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    rec.answer = () => gate.then(() => 200);
+    const h = hub(rec);
+    await h.subscribe(P, sub(URL_A, newSecret()));
+    expect(h.publish(ev("head"))).toBe(1);
+    expect(await until(() => rec.events().length === 1)).toBe(true);
+    expect(h.publish(ev("next"))).toBe(1);
+    await sleep(80);
+    expect(rec.events()).toHaveLength(1);
+    release();
+    expect(await until(() => rec.events().length === 2 && h.stats().queued === 0)).toBe(true);
+    expect(rec.events().map((x) => x.parsed.eventId)).toEqual([eventIdOf("head"), eventIdOf("next")]);
+  });
 });
 
 describe("web: MCP Events hub, review findings", () => {
