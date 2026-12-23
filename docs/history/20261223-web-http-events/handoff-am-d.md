@@ -2,7 +2,42 @@
 
 `task.md` はメインだけが編集するので、AM-D の作業状況はこの文書に書く。
 
-## 2026-12-23 22:30 JST 時点（最新）
+## 2026-12-23 22:46 JST 時点（最新）
+
+PR #17（必須 5 点の対応）は 22:36 JST に統合 branch へ merge 済み（merge `c0ea01b`）。その後の独立レビューで必須修正が 1 件出たので、統合 branch の `d56d41a` に載せた子 PR で直した。
+
+- branch `feat/messenger-resume-d`（`d56d41a` へ fast-forward した上に 1 commit）。commit id・子 PR の番号・merge の状態は Issue #12 の最新の「Sam宛・AM-D」を正とする。
+- 変更ファイル: `packages/client/src/web/events.ts`、`packages/client/test/web-events-spec-diff.test.ts`、`docs/web.md`、この文書。認証・公開範囲・接続設定は変更していない。
+
+### 独立レビューの指摘と対応
+
+- 独立レビューの委任は 3 回、結果を返さずに終わった。4 回目は差分の現物を依頼文に入れ、読むだけの形で実施した（レビュー側は試験を実行していない）。
+- 必須修正（1 件、対応済み）: `messageId` の無い古い配信待ちに採番した id を、state file に保存できなくてもそのまま送っていた。その後に process が落ちると、再起動後に別の `webhook-id` で同じ event が届く。修正後は、保存できた id だけを送る。保存に失敗したら id を取り消し、試行回数は増やさず、再送の最短間隔だけ待って採番からやり直す（log に `its message id could not be stored` と出る）。
+- 推奨（対応済み）: `docs/web.md` に、`eventId` での重複判定は `x-mcp-subscription-id` ごとに行うことを足した。`saveQuietly` のコメントも現状に合わせた。
+- 情報（直していない。今回の 5 点の変更ではない）: 購読ごとの配信待ちが上限（1000 件）に達したときに捨てる対象の選び方、body が大きすぎる event の `dropped` が購読ごとに増えること。
+- この修正そのものへの独立レビューの結果は、Issue #12 の最新の「Sam宛・AM-D」を正とする。この節を書いた時点では未実施。
+
+### 検証結果（`d56d41a` + 修正、macOS arm64、`CI` なし）
+
+- 追加した試験 1 件（`web-events-spec-diff.test.ts`: 保存できなかった id は送られず、試行回数は 0 のまま、再起動後は保存した 1 つの id で送られ、その次の再起動後の再送も同じ id）。
+- web 試験 6 ファイル 92 件合格。`web-events-spec-diff.test.ts` と `web-events.test.ts` は 3 回続けて 41 件合格。
+- 変異（保存に失敗してもその id で送る）で、追加した試験が落ちることを確認し、実装を戻した。
+- `npm run build` rc=0、`env -u CI npm test` rc=0（workspace ごとに 242 / 47 / 537 / 119 / 78 / 44 件合格）。
+- `npm run typecheck` は、統合 branch を fast-forward した直後・build の前に 1 回 rc=1 だった。build の後は rc=0。rc=1 の原因は特定していない（その回の出力に error の行は残っていなかった）。
+
+### 未実施・未検証（完了として扱わない）
+
+- 標準 MCP 登録と自動起床の実証（実 Sam との実接続）は未達のまま。
+- 再送の上限（既定 12 回）は変えていない。下の旧節の「変えていない点」のとおり。
+- Linux x64 での実行、CLI、cleanup flake は別担当で、この作業では確かめていない。
+
+### 残作業と再開手順
+
+1. Issue #12 の最新の「Sam宛・AM-D」で、子 PR の番号と merge の状態を確かめる。
+2. 子 PR が未 merge で統合 branch が進んでいたら、`feat/messenger-resume-d` を統合 branch の先頭へ載せ直し、`npm run build && npm run typecheck && env -u CI npm test` を実行する。
+3. 修正への独立レビューで指摘が出ていたら、同じ branch で直して同じ PR へ push する。
+
+## 2026-12-23 22:30 JST 時点（旧。上の節と食い違う箇所は上の節が正しい。「未 push・子 PR なし・独立レビュー未実施」は当時の状態）
 
 Issue #12 の Sam 回答（21:56 JST）を受け、公式 MCP Events 仕様の必須事項との差 5 点を実装で直した。PR #14 は統合済み（21:56 JST）なので、この変更は新しい子 PR にする。
 

@@ -266,7 +266,8 @@ export function createEventHub(opts: EventHubOptions): EventHub {
     try {
       save();
     } catch (e) {
-      // memory is right; after a restart the worst case is a repeated delivery with the same eventId
+      // memory is right; after a restart the worst case is a repeated delivery with the same eventId and the same
+      // webhook-id (a webhook-id is stored before it is first sent)
       log(`web: could not write the events state after ${what}: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
@@ -389,9 +390,17 @@ export function createEventHub(opts: EventHubOptions): EventHub {
       const d = state.deliveries.find((x) => x.subscriptionId === id);
       if (!d || d.nextAt > now()) return;
       if (!d.messageId) {
-        // queued by a version that sent the event id as webhook-id: give it its own id once, stored for the retries
+        // queued by a version that sent the event id as webhook-id: give it its own id once. It is sent only after it
+        // is stored, so that a retry after a restart carries the same webhook-id; no attempt is counted for the wait.
         d.messageId = newMessageId();
-        saveQuietly("a message id");
+        try {
+          save();
+        } catch (e) {
+          d.messageId = undefined;
+          d.nextAt = now() + retryMin;
+          log(`web: event ${d.eventId} for ${id} not sent (its message id could not be stored: ${e instanceof Error ? e.message : String(e)}); will retry`);
+          return;
+        }
       }
       const messageId = d.messageId;
       const ts = Math.floor(now() / 1000);

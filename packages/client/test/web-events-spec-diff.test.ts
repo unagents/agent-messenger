@@ -6,7 +6,7 @@
  * The webhook POST is replaced by a recorder; nothing leaves the process.
  */
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -227,6 +227,45 @@ describe("web: events specification, the points brought in line and the differen
     const h3 = hub(rec3, { now: () => Date.now() + 120_000 });
     expect(await until(() => rec3.events().length === 1 && h3.stats().queued === 0)).toBe(true);
     expect(header(rec3.events()[0], "webhook-id")).toBe(stableId);
+  });
+
+  it("webhook-id: an id that could not be stored is never sent; the delivery waits without counting an attempt and, after a restart, goes out with one stored id", async () => {
+    const secret = newSecret();
+    writeLegacyState("evt_legacy2", secret);
+    // a directory at the path of save()'s temporary file: the write fails for every user, root included
+    const blocker = `${stateFile}.${process.pid}.tmp`;
+    mkdirSync(blocker);
+    const rec1 = recorder();
+    const logs: string[] = [];
+    try {
+      const h1 = hub(rec1, { log: (m) => logs.push(m) });
+      // it tries again by itself (at least twice here) and sends nothing while the id cannot be stored
+      expect(await until(() => logs.filter((l) => l.includes("its message id could not be stored")).length >= 2)).toBe(true);
+      expect(rec1.hits).toHaveLength(0);
+      expect(h1.stats()).toMatchObject({ subscriptions: 1, queued: 1, dropped: 0 });
+      await h1.stop();
+    } finally {
+      rmdirSync(blocker);
+    }
+    expect(rec1.hits).toHaveLength(0);
+    expect(stored().deliveries).toHaveLength(1);
+    expect(stored().deliveries[0].messageId).toBeUndefined();
+    expect(stored().deliveries[0].attempts).toBe(0);
+
+    // restart with a writable state file: the id is stored, then sent; the retry after another restart carries the same id
+    const rec2 = recorder();
+    rec2.answer = () => 500;
+    const h2 = hub(rec2, { retryMinMs: 60_000, retryMaxMs: 60_000 });
+    expect(await until(() => rec2.events().length === 1 && attemptsStored() === 1)).toBe(true);
+    await h2.stop();
+    const id = header(rec2.events()[0], "webhook-id");
+    expect(id).toMatch(MSG_ID);
+    expect(stored().deliveries[0].messageId).toBe(id);
+    const rec3 = recorder();
+    const h3 = hub(rec3, { now: () => Date.now() + 120_000 });
+    expect(await until(() => rec3.events().length === 1 && h3.stats().queued === 0)).toBe(true);
+    expect(header(rec3.events()[0], "webhook-id")).toBe(id);
+    expect(rec3.events()[0].parsed.eventId).toBe("evt_legacy2");
   });
 
   it("callback verification failure: answered with -32027 (CallbackEndpointError) and data.reason", async () => {

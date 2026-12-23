@@ -91,13 +91,13 @@ callback への POST（1 要求に 1 event、body は 256 KiB まで）:
 - callback は `https:` の公開アドレスだけ。接続のたびに名前を引き直し、検査を通ったアドレスへだけつなぐ。private・loopback・予約済みアドレスは断る。redirect は追わない。応答待ちは 10 秒。
 - 2xx で配信済み。それ以外と接続失敗は、同じ `webhook-id`（署名もこの値に対して計算する）で 1 秒から最長 5 分の間隔まで倍々に空けて再送する。購読ごとに順番を守り、先頭が済むまで次を送らない。ある購読の失敗は他の購読を止めない。
 - 12 回失敗した event、413 または 410 を返された event は、その配信だけを再送せずに捨てて次へ進む（`dropped` が 1 増え、log に残る。着信は未読のままなので `check_messages` で読める）。購読と残りの配信待ちは変わらない。
-- 古い版の state file にある `messageId` の無い配信待ちは、最初の送信の前に 1 度だけ `msg_...` を採番して保存する（以後の再送・再起動後も同じ値）。
+- 古い版の state file にある `messageId` の無い配信待ちは、最初の送信の前に `msg_...` を採番して保存し、保存できた id だけを送る（以後の再送・再起動後も同じ値）。保存できない間はその配信を送らず、試行回数に数えずに待ってやり直す（log に残る）。
 - 購読ごとの配信待ちは 1000 件まで。超えると古い待ちを捨てる。
 
 ### 重複・取りこぼし
 
 - 配信は at-least-once。受け手は `webhook-id` で配信の再送の重複を捨てること。
-- 同じ着信（broker と message id の組）は 1 度しか event にしない。broker からの再配信で二重にはならない。覚えているのは直近 5000 件の着信まで。それより古い着信が受信箱からもう一度渡されると、新しい配信として `webhook-id` を採番し直して届く（body の `eventId` は同じ）。この場合は `webhook-id` では重複と分からないので、受け手は body の `eventId` で捨てる。
+- 同じ着信（broker と message id の組）は 1 度しか event にしない。broker からの再配信で二重にはならない。覚えているのは直近 5000 件の着信まで。それより古い着信が受信箱からもう一度渡されると、新しい配信として `webhook-id` を採番し直して届く（body の `eventId` は同じ）。この場合は `webhook-id` では重複と分からないので、受け手は body の `eventId` で捨てる。同じ callback url に複数の購読があると同じ `eventId` が購読ごとに届くので、`eventId` での重複判定は `x-mcp-subscription-id` ごとに行う。
 - 保証は peer が broker に登録されている間に限る。heartbeat が約 60 秒途絶えると broker は peer を消し、その peer 宛ての未配信メッセージも捨てる（[architecture.md](architecture.md)）。その間の着信は event にも未読にも残らない。`web` はこの timeout を延ばさない。
 - 配信待ちは着信の handler が返る前に state file へ書く（一時 file に書いて fsync し rename。mode 0600）。書けなければ handler は失敗し、受信箱がその着信をもう一度渡す。
 - 配信の成否を state file に書けなかった直後に process が落ちると、再起動後に同じ `webhook-id` でもう一度届くことがある。
