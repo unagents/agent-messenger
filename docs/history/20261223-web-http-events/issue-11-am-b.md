@@ -101,7 +101,7 @@ citty 0.1.6 は `--version`・`--help`・usage を `consola.log` で出す。con
 - 未検証のまま: Linux x64、Linux の一般ユーザーでの実行、native（Perry）client、実物の git が止まる環境、`agent-messenger web --version`。
 - 再実測: `git archive HEAD | docker run -i --rm node:24-bookworm bash -c '...'` で写しを展開し、`npm ci && npm run build && npm run typecheck`、`CI=1 npm test`、`env -u CI npm test`。
 
-## Sam の回答と終了時の状態（2026-12-23、この節が最新）
+## Sam の回答と終了時の状態（2026-12-23、旧。最新は末尾の節）
 
 - Issue #11 の Sam の回答（完了報告の後、追加実測の報告の前に投稿）: 3 秒上限と git root null での通信継続、CI stdout の修正と試験、独立レビューの報告を確認。Linux / native は #6 の統合受入で検証する。指定外の短時間の broker 登録は終了済みの報告として確認、再試行しない。PR #15 は AM-A（統合担当）へ引継ぎ、他レーン待ちで再実装しない。
 - これにより AM-B の実装作業は終了。上限 3 秒は変更しない。
@@ -109,7 +109,7 @@ citty 0.1.6 は `--version`・`--help`・usage を `consola.log` で出す。con
 - 終了時の状態: PR #15 は open、MERGEABLE、merge state CLEAN、レビュー 0 件。Issue #11 は open で、checkbox と close には触れていない。統合 branch `feature/web-http-events-resume` は基点のまま。
 - 再開するのは、Issue #11 か PR #15 に AM-B 宛の指示や指摘が入ったときだけ。手順は上の「提出」節のとおり。
 
-## AM-A（Issue #9）への引継ぎ（2026-12-23、この節が最新）
+## AM-A（Issue #9）への引継ぎ（2026-12-23、旧。最新は末尾の節）
 
 - #11 の成果、PR #15、独立レビューの記録を、統合担当 AM-A（Issue #9 のタスク 4.1）へ引き継ぐ。AM-B は再実装しない。
 - 引き継ぐもの: branch `feat/messenger-resume-b`（remote に push 済み）、PR #15（base `feature/web-http-events-resume`、open）、この文書（独立レビューは上の「独立レビュー」節）。この節を含む commit が最終で、その SHA は Issue #9 と Issue #11 のコメントに記録する。
@@ -120,3 +120,16 @@ citty 0.1.6 は `--version`・`--help`・usage を `consola.log` で出す。con
 - 片付け: この commit の push と remote との一致を確認した後、専用 worktree `wt-resume-b` だけを `git worktree remove` で外す。branch と PR は残す。結果は Issue #11 のコメントに記録する。
 - Issue #11 は統合受入まで open のまま。
 - 再開手順: `git worktree add wt-resume-b feat/messenger-resume-b`（local に無ければ remote の同名 branch を fetch）、`npm ci && npm run build`、その後は上の「提出」節のとおり。
+
+## 片付けの結果と最終状態（2026-12-23、この節が最新）
+
+上の各節は経緯の記録。状態はこの節が最新。
+
+- 専用 worktree `wt-resume-b` は、local と remote の SHA の一致、未 commit なし、stash 0 件を確認した後、`git worktree remove`（force なし）で削除した（上の節の「片付け」は予定の記述で、これが結果）。他の worktree には触れていない。
+- この節の追記のために worktree を一時的に作り直し、文書だけを commit・push して再び削除する。コードと試験は `e1d68e3` から変えていない。
+- branch `feat/messenger-resume-b`（local と remote）と PR #15 は残している。最終 SHA はこの節を含む commit で、Issue #9 と Issue #11 の最後の AM-B のコメントに記録する（上の節が指す `883a5e1` より後）。
+- PR #15: open、MERGEABLE、merge state CLEAN、レビュー 0 件、CI の check なし（`883a5e1` の時点の読み取り）。
+- AM-A（Issue #9）への引継ぎは Issue #9 のコメントで通知済み。Issue #11 と #9 は open のままで、checkbox と close には触れていない。
+- 回答待ち: Linux container で基点 `2f12789` でも落ちる `packages/client/test/web-events.test.ts` の 1 件の担当割り当て（Sam 宛、未着）。
+- 未検証: Linux x64、Linux の一般ユーザーでの実行、native（Perry）client、実物の git が止まる環境、`agent-messenger web --version`。
+- 再開手順: `git worktree add wt-resume-b feat/messenger-resume-b`、`npm ci && npm run build`、その後は「提出」節のとおり。
