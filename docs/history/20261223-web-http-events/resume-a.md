@@ -308,3 +308,37 @@
 1. Gitea と GitHub の branch 一覧を比べ、統合 branch が両方で同じ commit を指すことを確かめる（この追記の時点では e2662df。子 PR を merge していれば、その merge commit）。
 2. 子 PR の状態を確かめる。merge するときは独立レビューの後に merge commit で merge し、直後に統合 branch の head を Gitea へ force なしで push する。
 3. その後、直前の節の「再開の手順」へ進む。
+
+## 追記: 12/24 01:46〜01:50 JST（AM-A / AN-A、匿名の窓 3 回目を開通、中断）
+
+この節が最新の状態。直前の節までの内容は有効で、この節はその後に起きたことを足す。秘密値・接続先は書かない。
+
+### 指示と承認
+- #9 のコメント 8000839013（01:46 JST の承認連絡）: 前回と同じ条件で最大 10 分の隔離再試験。合成 peer のみ、標準 HTTPS、匿名の窓、認証と元の入口への自動復旧タイマーを先に確保、常設 broker・実 peer への経路の追加なし。期限を報告して直ちに終了、監視なし。
+- #9 のコメント 8000717884: 同期設定は変更しない。push の前に両側の head を照合し、不一致なら停止して記録する。
+
+### 実施（script の出力で確認）
+- 開通前の状態: 隔離 relay の registry・broker・HTTP 側・合成 peer は稼働、認証なし 401、health 200、broker の peer 数 2、入口は 8443 の 1 件だけ、短期 token の失効タイマーは稼働（発火は 01:57:23 JST）。
+- 窓の長さ: 10 分にすると失効タイマーと重なるため、失効の 75 秒前に閉じるよう短くした（466 秒）。失効タイマーは変えていない。
+- 01:48:18 JST: 入口を 8443 から 443 へ切り替えた。復旧タイマーは稼働、復旧予定は 01:56:46 JST。
+- 01:48:22〜01:48:25 JST: 匿名の窓を開けた。自動 close のタイマーは稼働、close 予定は 01:56:11 JST。開通直後、転送用 process 経由の認証なし initialize は 200、HTTP 側へ直接の認証なしは 401。
+- 外部経路の確認（1 回、公開 DNS で引いた address を指定した標準 HTTPS）: initialize 200、initialized 202、tools/list 200（list_peers・send_message・check_messages を含む）、DELETE 204。切替中の元の入口（8443）の health は応答なし。
+- 確認時点: token は log に 0 件、close・入口復旧・失効の 3 タイマーとも稼働、broker の peer 数 2、限定中継は停止。
+- 01:48 JST ごろ: #9 へ期限を 1 回報告した（コメント 8000898721）。
+
+### 変更ファイル
+- 手元だけ（git 管理外）: `wt-resume-a/.scratch/real/go443c.sh`（新規。既存の `go443.sh` に、失効タイマーの前に閉じる計算と peer 数の確認を足したもの）、`issue9-entry443-ready3.md`。
+- git 管理下: この追記だけ。製品コード、試験スクリプト、既定の認証、許可 host、常設 broker の設定は変えていない。
+
+### 未実施・未検証（完了として扱わない）
+- 期限後に認証必須（01:56:11 JST）と元の入口（01:56:46 JST）へ戻ったことの実測。指示により監視していない。
+- 短期 token の失効（01:57:23 JST）の実測。失効すると token と HTTP 側の process が入れ替わる。再発行には承認が要る。
+- Sam の HTTP MCP からの送信に対する相関返信と Events の結果（Sam が検証する。AM-A は見ていない）。
+- 手元の保存 file の購読 1 件には触っていない。
+- 子 PR #25 の独立レビューと merge、bridge-verify、npm test。
+
+### 再開の手順
+1. `wt-resume-a/.scratch/real/` で `entry443.sh status` と `anon-window.sh status` を実行し、入口が控えと同じ（8443 の 1 件）、転送用 process と close・復旧のタイマーが残っていないことを確かめる。loopback で認証なしの initialize が 401 であることを確かめる。戻っていなければ `anon-window.sh close`、`entry443.sh restore` で戻し、#9 に記録する。
+2. `logs/anon-close.log`、`logs/entry443.log`、最新の `logs/anon-shim-*.log`（request の件数）、隔離 relay の `logs/expire.log` と合成 peer の log（`reply N (sender id)`）を読み、復旧と失効、窓の間の到達を確かめる。
+3. #9 の最新コメントで Sam の検証結果と次の指示を読む。結果を #9 とこの文書へ追記し、PR #21 の本文の「未実証」を更新する。
+4. push の前に Gitea と GitHub の branch 一覧を照合する（直前の節の注意）。
