@@ -140,3 +140,13 @@ Tests  44 passed (44)
   1. `export PATH=$PWD/.scratch/bin:$PATH` を `wt-web-int/` で実行してから git を使う。Homebrew の git / gh が復旧していれば不要（`/usr/local/bin/git --version` が数秒で返るかで判断する）。
   2. `check_messages` で `mi04l763` の返事を確かめる。push 可の返事があり、remote の `feature/web-http-events` が `6d86a3a` のままなら、force なしで push する。動いていたら push せずに SHA を知らせる。
   3. PR #4 の新しいコメント（Sam の指示）を `.scratch/bin/gh-arm64 pr view 4 -R unagents/agent-messenger --json comments` で確かめる。
+
+## 最新状態（2026-12-23 10:10 JST、push の担当と再開手順 2 の訂正）
+
+この節が最新。1 つ上の節（10:05 JST）の「未実施」と「再開手順 2」のうち、push に関する記述はこの節で置き換える。
+
+- push の結果: `mi04l763`（メイン）が `6d86a3a..f0b2bc6` を force なしで GitHub の `feature/web-http-events` へ push した（01:07Z の連絡）。こちらでも `gh-arm64` で読み、branch の head と PR #4 の headRefOid がどちらも `f0b2bc6` であることを確認した。
+- 再開手順 2 の訂正: PR #4 の push・branch 操作はメインが一元管理し、wt-web 側（`wt-web-int/`）は push しない。commit を足すときは、先に SHA・親・変更 file・行数を `mi04l763` へ知らせ、メインが差分を読んでから force なしで push する。
+- 補足: `wt-web-int/` の `origin` は Gitea（pull mirror）で、そこに `feature/web-http-events` は無い。push 先は GitHub で、メインの clone から行う。
+- 変更ファイル: この文書だけ。
+- 引き続き未実施・未確認: Sam の Cloud からの到達と 4 操作、Dot の callback URL と events/subscribe、終了条件 5、Linux native での回帰、Homebrew の git を使った状態での `npm test`。
