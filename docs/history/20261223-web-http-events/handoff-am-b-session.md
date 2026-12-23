@@ -13,7 +13,7 @@ branch `feat/messenger-resume-b-secret-path`（基点 `ce228ff`、worktree `wt-a
   3. 誤った secret path（404）、誤った query token（401）、秘密なし（401）では未読が減らない。
 - 検証（macOS arm64、1 回だけ）: `cd packages/client && npx vitest run test/web-reconnect.test.ts` は 8 件合格（既存 5 件、追加 3 件）。`npx tsgo -p tsconfig.json` は rc=0。
 - 未実施: 繰り返しの実行（指示が 1 回のため）、全 workspace の `npm test`、Linux、独立レビュー、実際の経路での確認。実 token・稼働中の broker・443・現行の外部中継には触れていない。
-- PR: #����1 回目の作成は出力先の誤りで実行されず、2 回目で作成した） 。base は `feature/web-http-events-resume`。未 merge。この節の commit の SHA は `git log --oneline -1` で読む。
+- PR: #29（https://github.com/unagents/agent-messenger/pull/29 。1 回目の作成は出力先の誤りで実行されず、2 回目で作成した）。base は `feature/web-http-events-resume`。未 merge。この節の commit の SHA は `git log --oneline -1` で読む。commit `cb8fcd1` ではこの行が UTF-8 として壊れており、次の commit で直した。
 
 ### 別件: jai-tools/jai-tui #111 comment 8011757073 の場面 C（実装はしていない。Issue も起票していない）
 
