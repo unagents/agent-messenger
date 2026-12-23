@@ -282,3 +282,22 @@ Tests  44 passed (44)
 - 未実施・未確認: Sam の Cloud 環境からの `/health` と initialize / list_peers / send_message / check_messages、既存作業 peer との双方向、Dot からの登録・購読・着信・本文取得・購読解除、Linux arm64、native binary の配布 package としての install 経路、`[log] ` 前置の修正（未着手、直すかどうかは未決）。
 - 阻害要因: Sam の返信待ち（13:03 JST 時点で agent-messenger に新着なし）。`[log] ` 前置を直すかどうかは `mi04l763` が利用者に確認中。
 - 再開手順: (1) `check_messages` と PR #4・Issue #3 の新着を読む。(2) `[log] ` 前置を直す commit が入ったら、lenovo へその SHA の source を置く方法を `mi04l763` と決め、Linux x86_64 と Mac の両方で `CI=1 npm test` と `CI=1 --version` を再実測する。(3) Sam の回答が不達なら error 文言と時刻を PR #4 に記録し、成功なら relay の `web.log` の行数増加（現在 11 行）と突き合わせる。(4) この節の commit はローカルのみで、push は `mi04l763` の担当。
+
+## 最新状態（2026-12-23 13:32 JST、Mac arm64 での `CI=1 npm test` の試行と後始末）
+
+この節は上の 13:05 JST の節より新しい。対象は PR #4 head `cf1ae76`（OPEN、レビュー側で `gh pr view` により読み戻した）。変更ファイルはこの文書だけ。
+
+- 実施内容:
+  - Mac（Darwin 24.6.0 arm64、node v24.16.0）の `wt-web-int`（HEAD `cf1ae76`）で、`CI` 未設定と `CI=1` の `npm test` を 1 回ずつ実行した（13:20〜13:28 JST）。HOME は `.scratch/mac-ci1/home`（空ディレクトリ）に向けた。build はやり直していない。
+  - 2 回とも、レビュー側が設定した 250 秒の上限で強制終了した。exit code は取れていない。
+  - 強制終了で残った node プロセス 64 個（cwd が `wt-web-int/packages/client` 配下、起動は 13:20 JST 以降、vitest と試験用の broker・client）を 13:29 JST に止めた（SIGTERM で 4 個、残り 60 個は SIGKILL）。
+- 確認できた事実:
+  - 強制終了までに完走した workspace の結果: `CI` 未設定は 225 / 225 と 38 / 38。`CI=1` は 225 / 225 と 37 / 38（1 failed）。
+  - `CI=1` の失敗は `packages/cli` の `test/cli.test.ts > help / version > --help lists the sub-commands, --version prints the package version`、`AssertionError: expected '[log] 0.13.1' to be '0.13.1'`。Linux x86_64 での失敗（13:05 JST の節）と同じ試験・同じ文言。
+  - 3 つ目の workspace（`packages/client`）では、`CI` の有無にかかわらず 10〜30 秒の timeout による失敗が多数出た（`CI` 未設定の log で 12 件まで読んだ）。原因は未確認。HOME の隔離、250 秒の上限、Mac の負荷のどれによるかは切り分けていない。code の不具合とは判断していない。
+  - 後始末の前後: node プロセス数は 359 → 295（試行前と同じ）。relay の pid（port 7910 は 43718、port 7911 は 43744）は変わらず、`/health` は 200（13:29 JST）。`wt-web-int` の未 commit は 0。
+  - 空の HOME に書かれたファイルは vitest の 1 件だけ。log は `wt-web-int/.scratch/mac-ci1/`（git 管理外）にある。
+- 無効な結果: Mac での `npm test` 全体の合否（`CI` 未設定・`CI=1` とも）。4 つ目以降の workspace は実行されていない。
+- 未実施・未確認: 13:05 JST の節と同じ。加えて、Mac での `npm test` 全体の `CI=1` の合否、`packages/client` の timeout の原因。
+- 阻害要因: Sam の返信待ち（13:29 JST 時点で agent-messenger に新着なし）。`[log] ` 前置を直すかどうかは `mi04l763` が利用者に確認中。
+- 再開手順: (1) `check_messages` と PR #4・Issue #3 の新着を読む。(2) Mac で `npm test` を再実測するなら、強制終了の上限を付けずに完走させるか、止めるときはプロセスグループごと止める。HOME の隔離が `packages/client` の timeout の原因かどうかは、09:05 JST ごろの Mac 実測の条件を `mi04l763` に確かめてから切り分ける。(3) `[log] ` 前置を直す commit が入ったら Linux x86_64 と Mac の両方で `CI=1 npm test` と `CI=1 --version` を再実測する。(4) この節の commit はローカルのみで、push は `mi04l763` の担当。
