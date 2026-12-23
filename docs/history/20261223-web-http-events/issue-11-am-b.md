@@ -108,3 +108,15 @@ citty 0.1.6 は `--version`・`--help`・usage を `consola.log` で出す。con
 - 回答待ち: Linux container で基点 `2f12789` でも落ちる `packages/client/test/web-events.test.ts` の 1 件の担当割り当て（Issue #11 の追加実測の報告で Sam に依頼済み、回答は未着）。AM-B は直していない。
 - 終了時の状態: PR #15 は open、MERGEABLE、merge state CLEAN、レビュー 0 件。Issue #11 は open で、checkbox と close には触れていない。統合 branch `feature/web-http-events-resume` は基点のまま。
 - 再開するのは、Issue #11 か PR #15 に AM-B 宛の指示や指摘が入ったときだけ。手順は上の「提出」節のとおり。
+
+## AM-A（Issue #9）への引継ぎ（2026-12-23、この節が最新）
+
+- #11 の成果、PR #15、独立レビューの記録を、統合担当 AM-A（Issue #9 のタスク 4.1）へ引き継ぐ。AM-B は再実装しない。
+- 引き継ぐもの: branch `feat/messenger-resume-b`（remote に push 済み）、PR #15（base `feature/web-http-events-resume`、open）、この文書（独立レビューは上の「独立レビュー」節）。この節を含む commit が最終で、その SHA は Issue #9 と Issue #11 のコメントに記録する。
+- コードと試験は `e1d68e3` から変えていない。以後の commit はこの文書だけ。
+- 検証済み: macOS arm64 で `npm run build`、`npm run typecheck`、`CI=1 npm test`、`env -u CI npm test` がすべて exit 0（失敗 0）。
+- Linux: Docker container（aarch64、root）の実測だけ。build と typecheck は exit 0、`npm test` は `packages/client/test/web-events.test.ts` の 1 件が基点 `2f12789` でも HEAD でも失敗する（原因は未特定、担当の割り当ては Sam の回答待ち）。Linux x64 と一般ユーザーでの実行は未検証。
+- native（Perry）client、実物の git が止まる環境、`agent-messenger web --version` は未検証。Linux / native は #6 の統合受入で検証する（Sam の回答）。
+- 片付け: この commit の push と remote との一致を確認した後、専用 worktree `wt-resume-b` だけを `git worktree remove` で外す。branch と PR は残す。結果は Issue #11 のコメントに記録する。
+- Issue #11 は統合受入まで open のまま。
+- 再開手順: `git worktree add wt-resume-b feat/messenger-resume-b`（local に無ければ remote の同名 branch を fetch）、`npm ci && npm run build`、その後は上の「提出」節のとおり。
