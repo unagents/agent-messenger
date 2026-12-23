@@ -67,6 +67,14 @@ function hub(rec: ReturnType<typeof recorder>, extra: Partial<EventHubOptions> =
   return h;
 }
 const stored = () => JSON.parse(readFileSync(stateFile, "utf8")) as { subscriptions: Record<string, unknown>[]; deliveries: unknown[] };
+const refusal = async (p: Promise<unknown>): Promise<{ code?: number; data?: unknown }> => {
+  try {
+    await p;
+  } catch (e) {
+    return e as { code?: number; data?: unknown };
+  }
+  throw new Error("did not fail");
+};
 const code = async (p: Promise<unknown>) => {
   try {
     await p;
@@ -223,7 +231,7 @@ describe("web: events gap tests", () => {
     expect(s[0]).toMatchObject({ secret: nextSecret, previousSecret: oldSecret, previousSecretUntil: base + 60_000 });
   });
 
-  it("G: 100 subscriptions are accepted, the 101st new one is refused with -32000 and changes nothing, a refresh still works at the limit, and an unsubscribe frees one slot", async () => {
+  it("G: 100 subscriptions are accepted, the 101st new one is refused with -32025 and data { limit: subscriptions, max: 100 } and changes nothing, a refresh still works at the limit, and an unsubscribe frees one slot", async () => {
     const rec = recorder();
     const h = hub(rec);
     const secret = newSecret();
@@ -234,7 +242,9 @@ describe("web: events gap tests", () => {
     expect(rec.verifications()).toHaveLength(100);
 
     const beforeRefusal = stored().subscriptions;
-    expect(await code(h.subscribe(P, sub(urlOf(100), secret)))).toBe(-32000);
+    const refused = await refusal(h.subscribe(P, sub(urlOf(100), secret)));
+    expect(refused.code).toBe(-32025);
+    expect(refused.data).toEqual({ limit: "subscriptions", max: 100 });
     expect(h.stats()).toMatchObject({ subscriptions: 100, queued: 0 });
     expect(stored().subscriptions).toHaveLength(100);
     expect(stored().subscriptions).toStrictEqual(beforeRefusal); // every existing subscription, secret and expiry included, is unchanged
@@ -251,7 +261,9 @@ describe("web: events gap tests", () => {
     expect(h.stats().subscriptions).toBe(100);
     expect(stored().subscriptions).toHaveLength(100);
     const beforeSecondRefusal = stored().subscriptions;
-    expect(await code(h.subscribe(P, sub(urlOf(101), secret)))).toBe(-32000);
+    const refusedAgain = await refusal(h.subscribe(P, sub(urlOf(101), secret)));
+    expect(refusedAgain.code).toBe(-32025);
+    expect(refusedAgain.data).toEqual({ limit: "subscriptions", max: 100 });
     expect(stored().subscriptions).toStrictEqual(beforeSecondRefusal);
   });
 

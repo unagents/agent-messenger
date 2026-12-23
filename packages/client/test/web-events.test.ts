@@ -176,7 +176,9 @@ describe("web: MCP Events hub", () => {
     expect(got).toHaveLength(1);
     const hd = got[0].headers;
     expect(got[0].url).toBe(URL_A);
-    expect(hd["webhook-id"]).toBe(eventIdOf("broker1:msg1"));
+    expect(hd["webhook-id"]).toMatch(/^msg_[0-9a-f]{32}$/);
+    expect(hd["webhook-id"]).not.toBe(eventIdOf("broker1:msg1"));
+    expect(got[0].parsed.eventId).toBe(eventIdOf("broker1:msg1"));
     expect(hd["x-mcp-subscription-id"]).toBe(id);
     expect(hd["content-type"]).toBe("application/json");
     expect(Math.abs(Number(hd["webhook-timestamp"]) - Date.now() / 1000)).toBeLessThan(5);
@@ -248,18 +250,18 @@ describe("web: MCP Events hub", () => {
     expect(h.stats().dropped).toBe(2);
   });
 
-  it("410 from the callback ends the subscription and discards its queue", async () => {
+  it("410 from the callback ends only that delivery: the subscription and the later queued deliveries stay", async () => {
     const rec = recorder();
     const h = hub(rec);
     await h.subscribe(P, sub(URL_A, newSecret()));
-    rec.answer = () => 410;
+    rec.answer = (hit) => (hit.parsed.eventId === eventIdOf("m1") ? 410 : 200);
     h.publish(ev("m1"));
     h.publish(ev("m2"));
-    expect(await until(() => h.stats().subscriptions === 0)).toBe(true);
+    expect(await until(() => rec.events().length === 2 && h.stats().queued === 0)).toBe(true);
     await sleep(80);
-    expect(rec.events()).toHaveLength(1);
-    expect(h.stats().queued).toBe(0);
-    expect(h.publish(ev("m3"))).toBe(0);
+    expect(rec.events().map((x) => x.parsed.eventId)).toEqual([eventIdOf("m1"), eventIdOf("m2")]);
+    expect(h.stats()).toMatchObject({ subscriptions: 1, queued: 0, dropped: 1 });
+    expect(h.publish(ev("m3"))).toBe(1);
   });
 
   it("unsubscribe stops delivery, also of what was queued; unknown subscriptions are fine", async () => {
@@ -475,7 +477,7 @@ describe("web: MCP Events hub, review A3 findings", () => {
 });
 
 describe("web: MCP Events hub, review B minor 4", () => {
-  it("a 410 removal that could not be written comes back after a restart and ends again on the next 410", async () => {
+  it("a 410 drop that could not be written comes back after a restart with the same webhook-id; the next 410 ends only that delivery and the subscription stays", async () => {
     const rec = recorder();
     const logs: string[] = [];
     const h = hub(rec, { log: (m) => logs.push(m) });
@@ -494,27 +496,30 @@ describe("web: MCP Events hub, review B minor 4", () => {
     mkdirSync(blocker);
     try {
       release();
-      expect(await until(() => h.stats().subscriptions === 0)).toBe(true);
-      expect(await until(() => logs.some((l) => l.includes("could not write the events state after a removal")))).toBe(true);
-      // while it runs, nothing more goes to the removed subscription
-      expect(h.stats().queued).toBe(0);
+      expect(await until(() => h.stats().dropped === 1)).toBe(true);
+      expect(await until(() => logs.some((l) => l.includes("could not write the events state after a drop")))).toBe(true);
+      // in memory the delivery is gone and the subscription stays
+      expect(h.stats()).toMatchObject({ subscriptions: 1, queued: 0 });
     } finally {
       rmdirSync(blocker);
     }
     await h.stop();
-    const onDisk = JSON.parse(readFileSync(stateFile, "utf8")) as { subscriptions: unknown[]; deliveries: unknown[] };
+    const onDisk = JSON.parse(readFileSync(stateFile, "utf8")) as { subscriptions: unknown[]; deliveries: { messageId?: string }[] };
     expect(onDisk.subscriptions).toHaveLength(1);
     expect(onDisk.deliveries).toHaveLength(1);
     const firstId = rec.events()[0].headers["webhook-id"];
-    // restart: the subscription and its queued event are back; the same event id goes out once more and 410 ends it for good
+    expect(firstId).toMatch(/^msg_[0-9a-f]{32}$/);
+    expect(onDisk.deliveries[0].messageId).toBe(firstId);
+    // restart: the delivery is back; it goes out once more with the same webhook-id and the 410 ends only it
     rec.answer = () => 410;
     const h2 = hub(rec);
-    expect(await until(() => h2.stats().subscriptions === 0)).toBe(true);
+    expect(await until(() => h2.stats().dropped === 1 && h2.stats().queued === 0)).toBe(true);
     await sleep(80);
     expect(rec.events()).toHaveLength(2);
     expect(rec.events()[1].headers["webhook-id"]).toBe(firstId);
+    expect(h2.stats().subscriptions).toBe(1);
     const after = JSON.parse(readFileSync(stateFile, "utf8")) as { subscriptions: unknown[]; deliveries: unknown[] };
-    expect(after.subscriptions).toHaveLength(0);
+    expect(after.subscriptions).toHaveLength(1);
     expect(after.deliveries).toHaveLength(0);
   });
 });

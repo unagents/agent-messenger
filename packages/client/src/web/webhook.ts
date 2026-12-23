@@ -20,7 +20,7 @@ export const DELIVERY_TIMEOUT_MS = 10_000;
 const SECRET_PREFIX = "whsec_";
 const MAX_RESPONSE_BYTES = 64 * 1024;
 
-/** Why a callback could not be used; `reason` is the `data.reason` of JSON-RPC error -32015. */
+/** Why a callback could not be used; `reason` is the `data.reason` of JSON-RPC error -32027 (CallbackEndpointError). */
 export class CallbackError extends Error {
   reason: string;
   constructor(reason: string, message: string) {

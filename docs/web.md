@@ -2,7 +2,7 @@
 
 `agent-messenger web` は、`mcp`（stdio）と同じ peer・同じツール定義を Streamable HTTP で出す。着信は MCP Events の webhook で外へ知らせる。stdio の process を起こして HTTP へ中継する構成ではない（MCP の共通ディスパッチャ `createMcpDispatcher` に HTTP の受け口を付けている）。
 
-`mcp`（stdio）と Claude channel の動作は変わらない。`web` は channel を宣言しない（capabilities は `tools` と `events` だけ）。
+`mcp`（stdio）と Claude channel の動作は変わらない。`web` は channel を宣言しない（capabilities は `tools` と `extensions["io.modelcontextprotocol/events"]` だけ）。
 
 ## 起動
 
@@ -61,8 +61,8 @@ event は `message.received` の 1 種類。method は `events/list`・`events/s
 
 - `arguments.from`（省略可）: その送信者（peer 名か peer id）の着信だけ。
 - `ttlMs`: 既定 24 時間、下限 1 分、上限 30 日。`null` は上限になる（期限なしの購読は無い）。応答の `refreshBefore` までに同じ引数で subscribe し直すと延長される。
-- 購読 id は principal・url・event 名・arguments から決まる。同じ内容の subscribe は同じ id を返し、二重にはならない。上限は 100 件。
-- subscribe のとき、同じ principal・url の verification cache が無いか期限切れなら、callback へ署名つきの `{"type":"verification","challenge":"..."}` を POST する。2xx で `{"challenge":"<同じ値>"}` を返さない callback は登録しない（error `-32015`、`data.reason`）。
+- 購読 id は principal・url・event 名・arguments から決まる。同じ内容の subscribe は同じ id を返し、二重にはならない。上限は 100 件で、101 件目の新規は error `-32025`（`data` は `{"limit":"subscriptions","max":100}`）で断る。既存購読の更新は上限でも通る。
+- subscribe のとき、同じ principal・url の verification cache が無いか期限切れなら、callback へ署名つきの `{"type":"verification","challenge":"..."}` を POST する。2xx で `{"challenge":"<同じ値>"}` を返さない callback は登録しない（error `-32027`、`data.reason`）。
 - `delivery.secret` は subscribe のたび必須（新規も、既存購読の更新も）。省略するか形式が違うと `-32602` で、既存の購読（secret・期限・旧 secret）は変わらない。callback の challenge に失敗した交換も保存しない。
 - 同じ principal・url の challenge は、通過後 `verifyCacheMs`（既定 10 分）の間は再送しない。その間の secret 交換は challenge なしで保存され、rotation の両方署名が始まる。cache が切れたあと、または `verifyCacheMs: 0` で cache を無効にした場合は、交換のときも challenge を送り、失敗すれば保存しない。
 - 同じ secret で subscribe し直すと、同じ購読 id のまま期限だけ更新する。dual-sign は始まらない。rotation の期間中に、いまの secret と同じ値で更新しても、期間は延びず、旧 secret も消えない。
@@ -76,7 +76,7 @@ callback への POST（1 要求に 1 event、body は 256 KiB まで）:
 | header | 内容 |
 |---|---|
 | `content-type` | `application/json` |
-| `webhook-id` | event id（`evt_...`）。同じ着信の再送は同じ id |
+| `webhook-id` | 配信ごとの id（`msg_` + 32 桁の hex。乱数で、event id からは導出しない）。同じ配信の再送は同じ値。同じ event でも購読が違えば別の値。event の同一性は body の `eventId` で見る |
 | `webhook-timestamp` | 送信時刻（秒） |
 | `webhook-signature` | `v1,<base64(HMAC-SHA256(key, "<id>.<timestamp>.<body>"))>`。空白区切りで複数のことがある |
 | `x-mcp-subscription-id` | 購読 id |
@@ -89,18 +89,20 @@ callback への POST（1 要求に 1 event、body は 256 KiB まで）:
 本文は event に入れない。本文は `check_messages` で読む（event にした着信は未読のまま残る）。
 
 - callback は `https:` の公開アドレスだけ。接続のたびに名前を引き直し、検査を通ったアドレスへだけつなぐ。private・loopback・予約済みアドレスは断る。redirect は追わない。応答待ちは 10 秒。
-- 2xx で配信済み。それ以外と接続失敗は、同じ `webhook-id` で 1 秒から最長 5 分の間隔まで倍々に空けて再送する。購読ごとに順番を守り、先頭が済むまで次を送らない。ある購読の失敗は他の購読を止めない。
-- 12 回失敗した event、413 を返された event は捨てて次へ進む（log に残る。着信は未読のままなので `check_messages` で読める）。410 を返すと購読を消す。
+- 2xx で配信済み。それ以外と接続失敗は、同じ `webhook-id`（署名もこの値に対して計算する）で 1 秒から最長 5 分の間隔まで倍々に空けて再送する。購読ごとに順番を守り、先頭が済むまで次を送らない。ある購読の失敗は他の購読を止めない。
+- 12 回失敗した event、413 または 410 を返された event は、その配信だけを再送せずに捨てて次へ進む（`dropped` が 1 増え、log に残る。着信は未読のままなので `check_messages` で読める）。購読と残りの配信待ちは変わらない。
+- 古い版の state file にある `messageId` の無い配信待ちは、最初の送信の前に 1 度だけ `msg_...` を採番して保存する（以後の再送・再起動後も同じ値）。
 - 購読ごとの配信待ちは 1000 件まで。超えると古い待ちを捨てる。
 
 ### 重複・取りこぼし
 
-- 配信は at-least-once。受け手は `webhook-id` で重複を捨てること。
-- 同じ着信（broker と message id の組）は 1 度しか event にしない。broker からの再配信で二重にはならない。覚えているのは直近 5000 件の着信まで。それより古い着信が受信箱からもう一度渡されると、同じ `webhook-id` でもう一度届く（受け手の `webhook-id` による重複排除で捨てられる）。
+- 配信は at-least-once。受け手は `webhook-id` で配信の再送の重複を捨てること。
+- 同じ着信（broker と message id の組）は 1 度しか event にしない。broker からの再配信で二重にはならない。覚えているのは直近 5000 件の着信まで。それより古い着信が受信箱からもう一度渡されると、新しい配信として `webhook-id` を採番し直して届く（body の `eventId` は同じ）。この場合は `webhook-id` では重複と分からないので、受け手は body の `eventId` で捨てる。
 - 保証は peer が broker に登録されている間に限る。heartbeat が約 60 秒途絶えると broker は peer を消し、その peer 宛ての未配信メッセージも捨てる（[architecture.md](architecture.md)）。その間の着信は event にも未読にも残らない。`web` はこの timeout を延ばさない。
 - 配信待ちは着信の handler が返る前に state file へ書く（一時 file に書いて fsync し rename。mode 0600）。書けなければ handler は失敗し、受信箱がその着信をもう一度渡す。
 - 配信の成否を state file に書けなかった直後に process が落ちると、再起動後に同じ `webhook-id` でもう一度届くことがある。
-- 410 や期限切れで購読を消したことを state file に書けなかった場合（log に残る）、動いている間はその購読へ送らない。そのまま再起動すると購読と配信待ちが state file から戻る。410 だった購読には同じ `webhook-id` でもう一度送り、callback がまた 410 を返せば消える。期限切れの購読には送らずに消す。
+- 期限切れで購読を消したことを state file に書けなかった場合（log に残る）、動いている間はその購読へ送らない。そのまま再起動すると購読と配信待ちが戻るが、期限切れの購読には送らずに消す。
+- 410 による配信の破棄を state file に書けなかった場合（log に残る）、動いている間は購読が残り、その配信は送り直さない。そのまま再起動すると配信待ちが戻り、同じ `webhook-id` でもう一度送る。callback がまた 410 を返せばその配信だけが消え、購読は残る。
 - 購読が無い間の着信は event にならない（後から購読しても過去分は届かない。`cursor` は常に `null`）。未読は `check_messages` で読む。
 - state file が読めない・形式が違うときは起動しない（空の状態で上書きしない）。
 
@@ -124,11 +126,8 @@ MCP Events の公式仕様文書（2026-12-23 に取得した写し）と比べ�
 
 | 項目 | 公式仕様 | `web` |
 |---|---|---|
-| capability の位置 | `capabilities.extensions["io.modelcontextprotocol/events"]` | `capabilities.events` |
-| `webhook-id` | `eventId` から導出しない | `eventId` と同じ値 |
-| callback 検証失敗の code | `-32027` | `-32015` |
-| callback の 410 | その配信だけ再送しない。購読には影響しない | 購読と配信待ちを消す |
 | 再送の上限 | 3〜5 回、10〜15 分以内を推奨 | 12 回、間隔は最長 5 分 |
-| 購読数の上限の code | `ResourceExhausted`（`-32025`）、`data.limit` つき | `-32000`、`data` なし |
 
-この表の各行は `packages/client/test/web-events-spec-diff.test.ts` が現在の動作として固定している。動作を変えるときは対応する試験も変える。
+次の 5 点は仕様に合わせた（対応済み）: capability は `capabilities.extensions["io.modelcontextprotocol/events"]` に `{}` で宣言する（top-level の `events` は無い）／`webhook-id` は配信ごとの `msg_...` で `eventId` から導出しない／callback 検証失敗は `-32027`／購読数の上限は `-32025`（`data` は `{"limit":"subscriptions","max":100}`）／callback の 410 はその配信だけを捨てる。
+
+上の表の行と対応済みの 5 点は `packages/client/test/web-events-spec-diff.test.ts` が現在の動作として固定している。動作を変えるときは対応する試験も変える。
