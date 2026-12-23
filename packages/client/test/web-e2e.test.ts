@@ -553,4 +553,102 @@ describe("web entry (dist/web.mjs)", () => {
     expect(await r.exit).toBe(0);
     expect(r.err()).not.toContain(WEB_TOKEN);
   });
+
+  it("serves MCP and Events through the secret path and the query token without Authorization, as the bearer principal", async () => {
+    const GATE = `g${randomBytes(20).toString("hex")}`;
+    const QT = `q${randomBytes(20).toString("hex")}`;
+    const NAME = "web-e2e-gate";
+    const r = run(
+      {
+        AGENT_MESSENGER_NAME: NAME,
+        AGENT_MESSENGER_WEB_STATE: join(dir, "gate-events.json"),
+        AGENT_MESSENGER_WEB_TOKEN: WEB_TOKEN,
+        AGENT_MESSENGER_WEB_PATH_SECRET: GATE,
+        AGENT_MESSENGER_WEB_QUERY_TOKEN: QT,
+        AGENT_MESSENGER_WEB_ALLOW_PRIVATE_CALLBACKS: "1",
+      },
+      ["--port", "0"],
+    );
+    const alice = await sender("web-e2e-alice");
+    try {
+      await until(() => /on http:\/\/127\.0\.0\.1:\d+\/mcp/.test(r.err()), "the listening line", 15_000);
+      const port = Number(/on http:\/\/127\.0\.0\.1:(\d+)\/mcp/.exec(r.err())![1]);
+      expect(r.err()).toMatch(/query token: on, secret path: on/);
+      // no Authorization unless a bearer token is passed
+      const call = async (path: string, method: string, body?: unknown, session?: string, bearer?: string) => {
+        const headers: Record<string, string> = { accept: "application/json, text/event-stream" };
+        if (body !== undefined) headers["content-type"] = "application/json";
+        if (session) headers["mcp-session-id"] = session;
+        if (bearer) headers.authorization = `Bearer ${bearer}`;
+        const res = await fetch(`http://127.0.0.1:${port}${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+        const text = await res.text();
+        let json: any = undefined;
+        try {
+          json = text ? JSON.parse(text) : undefined;
+        } catch {
+          // not JSON
+        }
+        return { status: res.status, session: res.headers.get("mcp-session-id"), json };
+      };
+      const req = (method: string, params?: unknown) => ({ jsonrpc: "2.0", id: rpcId++, method, params });
+      const INIT = { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "0" } };
+      const gate = `/mcp/${GATE}`;
+      const query = `/mcp?token=${QT}`;
+
+      // refused: no secret, a wrong path, a wrong bearer token next to the right path, a repeated query token
+      expect((await call("/mcp", "POST", req("initialize", INIT))).status).toBe(401);
+      expect((await call(`${gate}x`, "POST", req("initialize", INIT))).status).toBe(404);
+      expect((await call(gate, "POST", req("initialize", INIT), undefined, "wrong-token-0123456789")).status).toBe(401);
+      expect((await call(`${query}&token=${QT}`, "POST", req("initialize", INIT))).status).toBe(401);
+
+      // the secret path: initialize, notification, tools/list, events/subscribe
+      const init = await call(gate, "POST", req("initialize", INIT));
+      expect(init.status).toBe(200);
+      const session = init.session!;
+      expect(typeof session).toBe("string");
+      expect(init.json.result.serverInfo.name).toBe("agent-messenger");
+      expect((await call(gate, "POST", { jsonrpc: "2.0", method: "notifications/initialized" }, session)).status).toBe(202);
+      const tools = await call(gate, "POST", req("tools/list"), session);
+      expect(tools.json.result.tools.map((t: { name: string }) => t.name)).toContain("check_messages");
+      const sub = await call(gate, "POST", req("events/subscribe", target(`${base}/gate`)), session);
+      expect(sub.status).toBe(200);
+      expect(sub.json.error).toBeUndefined();
+      const id = sub.json.result.id as string;
+      expect(typeof id).toBe("string");
+
+      // the query token and the bearer token reach the same session and the same subscription: one principal
+      const viaQuery = await call(query, "POST", req("events/subscribe", target(`${base}/gate`)), session);
+      expect(viaQuery.json.result.id).toBe(id);
+      const viaBearer = await call("/mcp", "POST", req("events/subscribe", target(`${base}/gate`)), session, WEB_TOKEN);
+      expect(viaBearer.json.result.id).toBe(id);
+      // a second session, opened with the query token alone
+      const init2 = await call(query, "POST", req("initialize", INIT));
+      expect(init2.status).toBe(200);
+      const session2 = init2.session!;
+      expect(session2).not.toBe(session);
+
+      // a message becomes one webhook delivery; its text is read through the query token
+      expect(textOf(await alice.callTool("send_message", { to: NAME, message: "hello through the gate" }))).not.toMatch(/"isError":true/);
+      await until(() => hook.accepted("/gate").length === 1, "event for /gate");
+      const a = hook.accepted("/gate")[0];
+      expect(a.signed && a.fresh).toBe(true);
+      expect(a.subscription).toBe(id);
+      expect(a.body.data).toMatchObject({ from_name: "web-e2e-alice", to_name: NAME });
+      const read = await call(query, "POST", req("tools/call", { name: "check_messages", arguments: {} }), session2);
+      expect(textOf(read.json.result)).toMatch(/hello through the gate/);
+
+      // unsubscribe through the bearer token, end both sessions through the URL secrets
+      const unsub = await call("/mcp", "POST", req("events/unsubscribe", target(`${base}/gate`)), session, WEB_TOKEN);
+      expect(unsub.json.result).toEqual({});
+      expect((await call(gate, "DELETE", undefined, session)).status).toBe(204);
+      expect((await call(gate, "POST", req("tools/list"), session)).status).toBe(404);
+      expect((await call(query, "DELETE", undefined, session2)).status).toBe(204);
+      expect((await call("/mcp", "POST", req("tools/list"), session2, WEB_TOKEN)).status).toBe(404);
+    } finally {
+      await alice.close();
+      r.p.kill("SIGTERM");
+    }
+    expect(await r.exit).toBe(0);
+    for (const s of [WEB_TOKEN, GATE, QT]) expect(r.err()).not.toContain(s);
+  }, 60_000);
 });

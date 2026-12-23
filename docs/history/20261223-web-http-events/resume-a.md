@@ -427,3 +427,87 @@
 3. URL の交換・失効: `run.sh rotate`（旧 path は 404 になる）→ `run.sh verify deliver` で確認と Sam への再送。
 4. 再起動後: `run.sh start` → `run.sh verify`。
 5. push の前に Gitea と GitHub の branch 一覧を照合する（01:38〜01:45 JST の節の注意）。
+
+## 追記: 12/24 06:58〜07:13 JST（AM-A、#26: 秘密 path と query token を本体の HTTP 認証で受ける候補、子 PR #27）
+
+対象 branch: `feat/messenger-web-gate-auth`（worktree `wt-am-a-26`、基点は統合 branch の head f481e02）。この節が最新。直前の節の稼働中の入口（443 → 転送 process → web）は変えていない。
+
+### 指示（sam-http から agent-messenger で受領）
+- #26 の範囲で、scratch の外部中継（`perm/gate-perm.mjs`）が行う照合を正規の本体で処理できる候補を最小差分で作る。stdio relay の新設は禁止。既存の本番経路は変更・停止しない。正式リリース・公開変更なし。
+
+### 実施内容
+- 1.1 照合（委譲、claude-sonnet-5-5）: 統合 branch・PR #21 の head・各 worktree の基点は f481e02 で一致。本体の入口は `/mcp` + Bearer だけで、秘密 path は本体に無かった。
+- 1.2 / 2.1 実装（code commit `eef6041b47bdd79ac01b22f23fd51dd9ab2dd593`）:
+  - `AGENT_MESSENGER_WEB_PATH_SECRET`: `/mcp/<値>` を `/mcp` と同じ入口として受ける。完全一致だけで、他の `/mcp/...` は未設定時と同じ 404。
+  - `AGENT_MESSENGER_WEB_QUERY_TOKEN`: `/mcp?token=<値>`。誤り・空・重複は 401。
+  - どちらも Bearer と同じ principal。正しい URL の秘密に誤った Authorization が付けば 401。値は 32 文字以上の `A-Z a-z 0-9 _ -` で互いに違う値でなければ起動しない。URL は log・応答・redirect に出さない。
+  - 未設定なら挙動は従来どおり。stdio の中継、broker の wire、tool、Events の処理は変えていない。
+- 3.1 loopback の互換: 単体（`createMcpHttpServer`）と、実 process（`dist/web.mjs`）+ 隔離 broker の e2e を追加した。
+- docs/web.md に環境変数、拒否の規則、発行・失効を追記した。
+
+### 確認できた事実（手元、macOS、node 24.16.0）
+- `npm run build -w packages/client` 成功、`npm run typecheck`（packages/client）exit 0。
+- `npx vitest run`（packages/client 全体）60 file・548 件合格。うち追加は `web-http-query.test.ts` 7 件と `web-e2e.test.ts` の 1 件。
+- e2e の 1 件で、秘密 path と query token のそれぞれで Authorization なしの initialize・notification・tools/list・events/subscribe・webhook 配信 1 件・check_messages・DELETE が通り、購読 id が Bearer 経由と同じになることを確認した。
+- staged diff に、稼働中の秘密 path・web token・内部 host の文字列は 0 件。
+- push の前後で Gitea と GitHub の branch 一覧を照合した（push 前は 94 本で一致）。force は使っていない。
+- 稼働中の秘密 path の値は、本体の形式（32 文字以上の `A-Z a-z 0-9 _ -`）に適合する（値は表示せず、形式だけ照合した）。
+
+### 外部中継と本体の違い（切替の前に知っておく）
+- 外部中継は `/mcp`（秘密なし）を 404 にする。本体は `/mcp` を Bearer の入口として残すので、無認証は 401、正しい Bearer なら通る。web を直接 Funnel に出すと、Bearer の入口も外から届く。
+- 外部中継は client の Authorization を捨てて付け替える。本体は、秘密 path に誤った Authorization が付いていれば 401。実 client が余分な Authorization を送らないことは未確認。
+- `GET /health` はどちらも 200。`Host` の検査は本体が行うので、Funnel の host 名が許可に入っている必要がある（`run.sh` の web 起動部で host 名を環境変数へ渡している。変数名は伏せ字で読んだため `AGENT_MESSENGER_WEB_ALLOWED_HOSTS` かは未確認）。
+
+### 変更ファイル
+- `packages/client/src/web/http.ts`、`packages/client/src/hosts/web.ts`、`packages/client/test/web-http-query.test.ts`（新規）、`packages/client/test/web-e2e.test.ts`、`docs/web.md`、この追記。
+- git 管理外の `wt-resume-a/.scratch/real/perm/` は読んだだけで、変更・実行していない。
+
+### 未実施・未検証（完了として扱わない）
+- 稼働中の入口への適用（下の切替手順は書いただけで未実行）。
+- ChatGPT の MCP 登録が URL の query を保つかどうか（本人の実登録が要る）。
+- 独立レビュー。packages/client 以外の workspace の試験。子 PR #27 の merge、PR #21 の本文の更新。
+- AM-B の #3 / #12 の再接続差分との合流。
+
+### 将来の切替手順（未実行。実行には Sam・利用者の承認が要る。各段で戻せる）
+1. 子 PR #27 の head を含む commit で `npm run build -w packages/client` を行い、`dist/web.mjs` を用意する。
+2. `perm/run.sh` の web 起動に `AGENT_MESSENGER_WEB_PATH_SECRET="$(cat "$H/gate")"` を足し、起動する entry を 1 の build にして、web だけを再起動する。peer 名は 1 process しか持てないので並走はできず、数秒の断と HTTP session の消失（client は initialize からやり直す）がある。外部中継は `/mcp` + Bearer で転送し続けるので、外向きの URL はこの時点では変わらない。
+3. loopback で web の port へ直接確かめる: `/mcp/<秘密>` の initialize 200、末尾を変えた path 404、`/mcp` 無認証 401、DELETE 204、log に秘密 0 件。
+4. `tailscale funnel --bg --https=443 http://<web の待ち受け>` で 443 の向き先を外部中継から web へ替える（変更前の `serve status --json` を控える。8443 は触らない）。公開 DNS 経由で 3 と同じ確認をする。登録 URL は変わらない。
+5. 外部中継の process を止める。
+- 戻し方: 4 の後なら 443 の向き先を外部中継の port へ戻す（外部中継は新しい build の web にもそのまま転送できる）。2 を戻すなら環境変数を外し、entry を元の build にして web を再起動する。
+
+### 再開の手順
+1. `wt-am-a-26` で `git status` と `git log --oneline -3` を確かめる。子 PR #27 の状態を `gh pr view 27 --repo unagents/agent-messenger` で確かめる。
+2. push の前に Gitea と GitHub の branch 一覧を照合する（01:38〜01:45 JST の節の注意）。
+3. 独立レビューの後、統合 branch へ merge commit で merge し、直後に統合 branch の head を Gitea へ force なしで push する。
+
+## 追記 2026-12-24 07:17 JST: #26 の報告後の確認（root の typecheck・試験、Host 許可の変数名、resession）
+
+対象は worktree `wt-am-a-26`、branch `feat/messenger-web-gate-auth`、子 PR #27（OPEN、未 merge）。この節より前の「未実施・未検証」のうち、下に書いた項目だけが更新される。それ以外は前の節のまま。
+
+### 実施内容と確認できた事実
+- Sam（sam-http）へ #26 の報告を送った。Sam は受領済みで、独立レビュー・互換確認・Host 許可・rollback 確認は AM-B 合流時に親が処理する、との扱い。Sam の指示で推論セッションの切替（resession）を一回行った。
+- 追記前の PR #27 の head は 09d917f（Gitea と GitHub で一致）、統合 branch は f481e02 のまま、worktree は clean だった。
+- root の `npm run typecheck`（全 workspace）: exit 0。
+- root の `npm test`（全 workspace、1 回目）: exit 1。broker が 20 file 中 4 file・242 件中 4 件失敗（238 件合格）。他は合格: cli 4 file・47 件、client 60 file・548 件、core 17 file・119 件、nuxt 8 file・78 件、protocol 4 file・44 件。
+  - 失敗した 4 件: `test/fallback.test.ts`、`test/fast-takeover.test.ts`、`test/mesh.test.ts`、`test/mesh3.test.ts` の各 1 件。いずれも 35 秒前後かかっていた。
+  - この 1 回目の実行は、途中でハーネスの一時停止（SIGSTOP）を受けてから再開したもの。
+- 失敗した 4 file だけを停止なしで再実行: 4 file・33 件すべて合格（exit 0）。
+- 基点 f481e02 から PR head までの差分に `packages/broker` 配下の file は 0 件。
+- 推定（未証明）: 1 回目の 4 件の失敗は一時停止による時間切れ。根拠は上の 3 点だけで、失敗時の error 文は読んでいない。
+- git 管理外の `wt-resume-a/.scratch/real/perm/run.sh` の web 起動部（49〜53 行）に出る環境変数名（名前だけを読んだ）: `AGENT_MESSENGER_CLIENT_STATE`、`AGENT_MESSENGER_DISCOVERY`、`AGENT_MESSENGER_HOST`、`AGENT_MESSENGER_NAME`、`AGENT_MESSENGER_PORT`、`AGENT_MESSENGER_WEB_ALLOWED_HOSTS`、`AGENT_MESSENGER_WEB_STATE`、`AGENT_MESSENGER_WEB_TOKEN`。前の節で「変数名は未確認」とした点は、`AGENT_MESSENGER_WEB_ALLOWED_HOSTS` が使われていると確認できた。
+- Issue #26 の comment は 0 件だった。
+
+### 変更ファイル
+- この追記だけ。code・試験・`docs/web.md` は変えていない。
+- 稼働中の 443 入口・外部中継・web は変更も停止もしていない。`perm/` は読んだだけ。
+
+### 未実施・未検証（完了として扱わない）
+- broker の試験全体（20 file）を停止なしで通した実行は無い。合格を確認したのは、失敗した 4 file の再実行と、1 回目に合格した 16 file だけ。
+- `AGENT_MESSENGER_WEB_ALLOWED_HOSTS` の値に Funnel の host 名が入っているか（値は読んでいない）。
+- 前の節の残り: 稼働中の入口への適用、ChatGPT の MCP 登録が URL の query を保つか、独立レビュー、#27 の merge、PR #21 本文の更新、AM-B の #3 / #12 差分との合流、実 client が余分な Authorization を送らないこと。
+
+### 再開の手順
+1. `wt-am-a-26` で `git status` と `git log --oneline -3`、`gh pr view 27 --repo unagents/agent-messenger` を確かめる。
+2. broker の全体を確かめるなら `cd packages/broker && npx vitest run` を一時停止なしで最後まで走らせる。
+3. 以降は前の節の「再開の手順」2・3 と「将来の切替手順」に従う（push 前に Gitea と GitHub の branch 一覧を照合、force なし）。

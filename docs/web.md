@@ -13,6 +13,8 @@ AGENT_MESSENGER_WEB_TOKEN=<16 文字以上の秘密> npx -y @unagents/messenger 
 | 環境変数 | 既定 | 内容 |
 |---|---|---|
 | `AGENT_MESSENGER_WEB_TOKEN` | なし（必須） | Bearer token。16 文字以上。引数では渡せない（process 一覧に出るため） |
+| `AGENT_MESSENGER_WEB_QUERY_TOKEN` | なし（無効） | 任意。URL しか設定できない client 向けの 2 つ目の秘密。設定すると `/mcp?token=<値>` でも認証が通る。32 文字以上の `A-Z a-z 0-9 _ -` で、`AGENT_MESSENGER_WEB_TOKEN` と違う値にする（満たさないと起動しない）。引数では渡せない |
+| `AGENT_MESSENGER_WEB_PATH_SECRET` | なし（無効） | 任意。秘密の path。設定すると `/mcp/<値>` でも認証が通る（path だけを照合して Bearer を付ける入口の中継を置き換える）。32 文字以上の `A-Z a-z 0-9 _ -` で、上の 2 つと違う値にする（満たさないと起動しない）。引数では渡せない |
 | `AGENT_MESSENGER_WEB_HOST` | `127.0.0.1` | 待ち受けアドレス（`--host` が優先） |
 | `AGENT_MESSENGER_WEB_PORT` | `7910` | 待ち受け port（`--port` が優先） |
 | `AGENT_MESSENGER_WEB_ALLOWED_HOSTS` | なし | 追加で許す `Host` header（カンマ区切り）。loopback と待ち受けアドレスは常に許す |
@@ -32,6 +34,10 @@ broker の解決は `mcp` と同じ環境変数に従う（[setup.md](setup.md)�
 | `GET /mcp` | 405（server から HTTP で送るものは無い。event は webhook で出る） |
 
 - `/mcp` は全要求に `Authorization: Bearer <token>` が要る（無い・違うと 401）。
+- `AGENT_MESSENGER_WEB_QUERY_TOKEN` を設定したときだけ、`/mcp?token=<値>` でも通る（Authorization は不要）。`token` が誤り・空・重複（2 個以上）なら 401。正しい `token` に誤った Authorization が付いていても 401。Bearer と同じ principal として扱うので、session と購読は Bearer 経由と共通になる。未設定なら query は無視され、従来どおり Bearer だけで決まる。
+- query token は URL に載るので、reverse proxy の access log・client の履歴に残りうる。proxy 側で query を log に出さない設定にし、漏れたら値を替える。`web` 自身は URL を log・応答・redirect に出さない。
+- `AGENT_MESSENGER_WEB_PATH_SECRET` を設定したときだけ、`/mcp/<値>` を `/mcp` と同じ入口として受ける（Authorization は不要、Bearer と同じ principal）。照合は完全一致で、末尾の `/`・大文字小文字の違い・ほかの `/mcp/...` は未設定のときと同じ 404。正しい path に誤った Authorization が付いていれば 401。`AGENT_MESSENGER_WEB_QUERY_TOKEN` も設定しているときは、正しい path に誤り・空・重複の `token` が付いていても 401（未設定なら query は無視する）。path も URL に載るので、扱いは query token と同じ。
+- 秘密 path や query token を設定しても、`/mcp` + Bearer はそのまま通る。URL の秘密だけを外へ出すときは、前段の proxy で `/mcp/<値>`（または `/mcp?token=`）と `/health` 以外を通さない。
 - `initialize` の応答の `Mcp-Session-Id` を以後の要求に付ける。無いと 400、知らない・期限切れの id は 404（client は `initialize` からやり直す）。
 - HTTP session は無通信 30 分で消える。上限は 1000（超えると 503）。要求 body は 1 MiB まで（413）。
 - `Host` が許可外なら 403（DNS rebinding 対策）。
@@ -115,6 +121,8 @@ SIGINT・SIGTERM で、HTTP を閉じ、送信中の配信を待ち、peer を�
 
 - token の発行と失効は同じ操作で、`AGENT_MESSENGER_WEB_TOKEN` を新しい値にして `web` を再起動する。token は 1 個で、期限や複数 token は無い。確認は、旧 token で 401、新 token で `initialize` が通ること。
 - token を替えると principal が変わる。前の token の購読と配信待ちは、読み込み時に動作中の状態から外す（log に `removed N subscription(s) of a principal that no longer has access`）。state file から消えるのは、新 token の側で次に state file を保存したとき（たとえば subscribe）で、それまでに旧 token で起動し直すと購読・配信待ち・secret が state file から戻る。受け手は新 token で subscribe し直す。
+- query token の発行・失効も同じで、`AGENT_MESSENGER_WEB_QUERY_TOKEN` を新しい値にして（やめるときは外して）`web` を再起動する。Bearer の token を替えなければ principal は変わらず、購読は残る。確認は、旧 URL で 401、新 URL で `initialize` が通ること。
+- 秘密 path も同じで、`AGENT_MESSENGER_WEB_PATH_SECRET` を替えて（やめるときは外して）`web` を再起動する。principal は変わらない。確認は、旧 URL で 404、新 URL で `initialize` が通ること。
 - 再起動で失われるのは HTTP session（旧 id は 404。`initialize` からやり直す）と verification cache（次の subscribe で challenge を送り直す）。購読・配信待ち・重複排除の記録は、token が同じなら state file から戻る。
 - 期限切れ・410・`events/unsubscribe` のあとに再開するには、新しく subscribe する。過去分は届かない。
 - state file が無ければ空の状態で起動する（購読は失われ、受け手が subscribe し直す）。壊れていれば起動しないので、退避するか直してから起動する。

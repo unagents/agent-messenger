@@ -11,6 +11,12 @@
  *   deleting or expiring one changes nothing at the broker.
  * - Every request needs `Authorization: Bearer <token>`; the `Host` header must name an allowed host and an `Origin`
  *   header, when present, an allowed origin (DNS rebinding protection).
+ * - Optional (`queryToken`): a second secret accepted as `?token=<value>` on the MCP path, for a client that can only be
+ *   given a URL. It stands for the same principal as the bearer token. A wrong, empty or repeated `token` is 401, and so
+ *   is a valid one next to a wrong `Authorization`. The URL is never logged, echoed or redirected.
+ * - Optional (`pathSecret`): `<path>/<secret>` is accepted as the MCP path, again for the same principal and without
+ *   `Authorization` (what an entry relay did by forwarding a secret path with the bearer token). Any other path under
+ *   `<path>/` is 404, exactly as when the option is unset. A wrong `Authorization` or a wrong query token next to it is 401.
  */
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
@@ -22,6 +28,8 @@ import type { McpDispatcher } from "../mcp.js";
 export const DEFAULT_MCP_PATH = "/mcp";
 export const HEALTH_PATH = "/health";
 export const SESSION_HEADER = "mcp-session-id";
+/** name of the query parameter that carries the optional query token */
+export const QUERY_TOKEN_PARAM = "token";
 export const DEFAULT_SESSION_IDLE_MS = 30 * 60_000;
 export const DEFAULT_MAX_SESSIONS = 1000;
 export const DEFAULT_MAX_BODY_BYTES = 1024 * 1024;
@@ -31,6 +39,10 @@ export interface McpHttpServerOptions {
   dispatcher: McpDispatcher;
   /** bearer token every request must carry (not empty) */
   token: string;
+  /** optional second secret accepted as `?token=<value>` on the MCP path (unset = the query is ignored, as before) */
+  queryToken?: string;
+  /** optional secret path segment: `<path>/<pathSecret>` is accepted as the MCP path without `Authorization` (unset = 404, as before) */
+  pathSecret?: string;
   /** bind address (default 127.0.0.1) */
   host?: string;
   /** 0 = the OS picks */
@@ -74,6 +86,13 @@ function sameSecret(a: string, b: string): boolean {
   const x = createHash("sha256").update(a, "utf8").digest();
   const y = createHash("sha256").update(b, "utf8").digest();
   return timingSafeEqual(x, y);
+}
+
+/** Every value of the query token parameter in the request URL (none, one, or several when it is repeated). */
+function queryTokens(url: string | undefined): string[] {
+  const u = url ?? "";
+  const q = u.indexOf("?");
+  return q === -1 ? [] : new URLSearchParams(u.slice(q + 1)).getAll(QUERY_TOKEN_PARAM);
 }
 
 /** `Host` header → lower case host name without port and brackets; "" when missing or malformed. */
@@ -188,11 +207,17 @@ export function createMcpHttpServer(opts: McpHttpServerOptions): McpHttpServer {
     if (origin !== undefined && !origins.has(origin.toLowerCase())) return send(res, 403, rpcError(-32000, "Origin not allowed"));
     const pathname = (req.url ?? "/").split("?")[0];
     if (pathname === HEALTH_PATH && req.method === "GET") return send(res, 200, { ok: true });
-    if (pathname !== path) return send(res, 404, rpcError(-32000, "Not found"));
+    const viaSecretPath = !!opts.pathSecret && sameSecret(pathname, `${path}/${opts.pathSecret}`);
+    if (pathname !== path && !viaSecretPath) return send(res, 404, rpcError(-32000, "Not found"));
 
-    const auth = header(req, "authorization") ?? "";
-    const m = /^Bearer +(.+)$/i.exec(auth);
-    if (!m || !sameSecret(m[1].trim(), opts.token)) return send(res, 401, rpcError(-32001, "Unauthorized"), { "www-authenticate": "Bearer" });
+    const auth = header(req, "authorization");
+    const m = /^Bearer +(.+)$/i.exec(auth ?? "");
+    const bearerOk = m !== null && sameSecret(m[1].trim(), opts.token);
+    const query = opts.queryToken ? queryTokens(req.url) : [];
+    const queryOk = query.length === 1 && sameSecret(query[0], opts.queryToken as string);
+    // with a secret in the URL (path or query): a query token, when present, is exactly one and the right one, and no wrong Authorization next to it
+    const authorized = viaSecretPath || query.length > 0 ? (query.length === 0 || queryOk) && (auth === undefined || bearerOk) : bearerOk;
+    if (!authorized) return send(res, 401, rpcError(-32001, "Unauthorized"), { "www-authenticate": "Bearer" });
 
     if (req.method === "DELETE") {
       const s = sessionOf(req);
