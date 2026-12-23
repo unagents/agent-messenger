@@ -2,7 +2,36 @@
 
 `task.md` はメインだけが編集するので、AM-D の作業状況はこの文書に書く。
 
-## 2026-12-23 22:46 JST 時点（最新）
+## 2026-12-23 22:58 JST 時点（最新）
+
+PR #19 の独立レビューで出た推奨 1 件（保存失敗が続く間の待ちが伸びない）を、同じ branch・同じ PR #19 に 1 commit 足して直した。下の 22:46 の節はその前の状態。
+
+- branch `feat/messenger-resume-d`、PR 先 `feature/web-http-events-resume`。commit id と PR #19 の merge の状態は Issue #12 の最新の「Sam宛・AM-D」を正とする。
+- 変更ファイル: `packages/client/src/web/events.ts`、`packages/client/test/web-events-spec-diff.test.ts`、`docs/web.md`、この文書。認証・公開範囲・接続設定は変更していない。
+- 実装: `messageId` を保存できなかった回数を配信待ちごとに memory（`WeakMap`）で数え、次の待ちを `min(retryMax, retryMin * 2^(回数-1))` にした。試行回数（`attempts`）は数えないまま。回数は state file に書かないので、再起動で最短間隔に戻る。
+- 試験 1 件を追加（保存できない間は待ちが倍々に伸びて最長間隔で止まり、何も送られず、試行回数は 0 のまま、書けるようになると保存した id で送られる）。
+
+### 検証結果（この節の変更を入れた作業ツリー、macOS arm64、`CI` なし）
+
+- `web-events-spec-diff.test.ts` は 3 回続けて 12 件合格。
+- 変異 2 種で追加した試験が落ちることを確認し、実装を戻した（待ちを最短間隔のままにする／最長間隔で止めない）。
+- `npm run build` rc=0、`npm run typecheck` rc=0（build の前と後の両方）、`env -u CI npm test` rc=0（workspace ごとに 242 / 47 / 538 / 119 / 78 / 44 件合格）。web 試験 6 ファイル 93 件合格。
+- 22:46 の節にある typecheck rc=1 は、今回 build の前に実行しても再現しなかった。原因は特定していない。
+- 未実施: Linux x64、CI。この commit への独立レビューの結果は Issue #12 の最新の「Sam宛・AM-D」を正とする。
+
+### 残件
+
+- 再送の上限は既定 12 回のまま（仕様の推奨は 3〜5 回）。変えるかどうかは Sam の判断待ち（Issue #12）。
+- 認証主体を特定できない events 呼び出しの error code は未対応。
+- 標準 MCP 登録と自動起床の実証は未達。
+
+### 再開手順
+
+1. Issue #12 の最新の「Sam宛・AM-D」と Sam の返答を読む。
+2. PR #19 が未 merge のまま統合 branch が進んでいたら、統合 branch の先頭へ載せ直して `npm run build`、`npm run typecheck`、`env -u CI npm test` を実行する。
+3. Sam の判断が出た残件だけを子 PR で直す。
+
+## 2026-12-23 22:46 JST 時点（旧。上の節が最新）
 
 PR #17（必須 5 点の対応）は 22:36 JST に統合 branch へ merge 済み（merge `c0ea01b`）。その後の独立レビューで必須修正が 1 件出たので、統合 branch の `d56d41a` に載せた子 PR で直した。
 

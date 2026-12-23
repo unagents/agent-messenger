@@ -268,6 +268,57 @@ describe("web: events specification, the points brought in line and the differen
     expect(rec3.events()[0].parsed.eventId).toBe("evt_legacy2");
   });
 
+  it("webhook-id: while the id cannot be stored the waits grow like those of failed attempts (retryMin doubling up to retryMax); nothing is sent, no attempt is counted, and it goes out once the state can be written", async () => {
+    const secret = newSecret();
+    writeLegacyState("evt_legacy3", secret);
+    const blocker = `${stateFile}.${process.pid}.tmp`;
+    mkdirSync(blocker);
+    const rec = recorder();
+    const logs: string[] = [];
+    const failures = () => logs.filter((l) => l.includes("its message id could not be stored")).length;
+    // the clock moves only when the test moves it, so the spacing is read from the hub's own arithmetic
+    let clock = Date.now();
+    let blocked = true;
+    try {
+      const h = hub(rec, { log: (m) => logs.push(m), now: () => clock, retryMinMs: 20, retryMaxMs: 80 });
+      expect(await until(() => failures() === 1)).toBe(true); // next try 20 later
+      clock += 19;
+      await sleep(150);
+      expect(failures()).toBe(1);
+      clock += 1;
+      expect(await until(() => failures() === 2)).toBe(true); // next try 40 later
+      clock += 39;
+      await sleep(150);
+      expect(failures()).toBe(2);
+      clock += 1;
+      expect(await until(() => failures() === 3)).toBe(true); // next try 80 later
+      clock += 79;
+      await sleep(150);
+      expect(failures()).toBe(3);
+      clock += 1;
+      expect(await until(() => failures() === 4)).toBe(true); // capped at retryMax: 80 again, not 160
+      clock += 79;
+      await sleep(150);
+      expect(failures()).toBe(4);
+      clock += 1;
+      expect(await until(() => failures() === 5)).toBe(true);
+      expect(rec.hits).toHaveLength(0);
+      expect(h.stats()).toMatchObject({ subscriptions: 1, queued: 1, dropped: 0 });
+
+      // the state file can be written again: the id is stored and the event is sent at the next try
+      rmdirSync(blocker);
+      blocked = false;
+      clock += 80;
+      expect(await until(() => rec.events().length === 1 && h.stats().queued === 0)).toBe(true);
+      expect(failures()).toBe(5);
+      expect(header(rec.events()[0], "webhook-id")).toMatch(MSG_ID);
+      expect(rec.events()[0].parsed.eventId).toBe("evt_legacy3");
+      expect(h.stats()).toMatchObject({ subscriptions: 1, queued: 0, dropped: 0 });
+    } finally {
+      if (blocked) rmdirSync(blocker);
+    }
+  });
+
   it("callback verification failure: answered with -32027 (CallbackEndpointError) and data.reason", async () => {
     const rec = recorder();
     rec.echo = () => "not-the-challenge";

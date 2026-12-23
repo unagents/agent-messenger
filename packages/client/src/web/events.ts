@@ -220,6 +220,8 @@ export function createEventHub(opts: EventHubOptions): EventHub {
   const seen = new Set<string>(state.seen);
   const verified = new Map<string, number>();
   const busy = new Set<string>();
+  /** how often in a row the message id of a delivery could not be stored (memory only; it spaces the retries) */
+  const unstored = new WeakMap<Delivery, number>();
   const inFlight = new Set<Promise<void>>();
   let timer: ReturnType<typeof setTimeout> | null = null;
   let started = false;
@@ -397,7 +399,10 @@ export function createEventHub(opts: EventHubOptions): EventHub {
           save();
         } catch (e) {
           d.messageId = undefined;
-          d.nextAt = now() + retryMin;
+          const failures = (unstored.get(d) ?? 0) + 1;
+          unstored.set(d, failures);
+          // the same spacing as a failed attempt, so a state file that stays unwritable is not hammered
+          d.nextAt = now() + Math.min(retryMax, retryMin * 2 ** Math.min(failures - 1, 20));
           log(`web: event ${d.eventId} for ${id} not sent (its message id could not be stored: ${e instanceof Error ? e.message : String(e)}); will retry`);
           return;
         }
