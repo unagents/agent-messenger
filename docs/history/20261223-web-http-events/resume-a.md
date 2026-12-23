@@ -23,6 +23,9 @@
 3. 既存の隔離 relay（常設側）は読み取りだけ。実測の前後で health は 200、listen pid は不変。失効済みの旧 token 2 個は loopback で 401。既存の隔離 HTTPS 経路は稼働中で、公開側の health は 200、token なしの POST /mcp は 401。
 4. 旧 PR #8（head `76482c8`）と固定候補の照合（委譲、読み取り）: commit は固定候補の祖先ではない。`web-webhook.test.ts` は完全一致。`docs/web.md` と `web-events.test.ts` は同じ趣旨を別の書き方で含む。`web-events.test.ts` の PR #8 側の追加行のうち約 40 行は行単位では一致せず、assertion 単位で同等かは未確認（AM-D の #12 1.1 と照合する）。
 
+5. `npm test` 全体（20:50 JST 追記。`fac82ce`、macOS arm64、`CI` なし、1 回）: rc=0、失敗 0 件。broker 225、messenger 38、client 507、core 113、nuxt 78、protocol 44。旧 PR #4 で時々落ちた mesh の試験はこの 1 回では落ちていない（1 回だけなので、解消の根拠にはならない）。既存の隔離 relay の health・listen pid は前後で不変。
+6. Sam の peer へ ping を 1 回送った（#9 に照会があることだけ。20:50 JST）。21:00 JST 時点で #9 と agent-messenger に返答なし。
+
 ### 変更ファイル
 
 - 新規: `scripts/web-relay/{env.sh,pack.sh,registry.mjs,relay.sh,testpeer.mjs,rotate-web-token.sh,mcp-client.mjs,verify.mjs,events-fixture.mjs}`、`docs/web-relay.md`、この文書。
@@ -33,7 +36,7 @@
 - Sam 自身の実環境からの HTTP MCP 往復・相関・失効の確認（#9 終了条件 2）。
 - 起動済みの実セッションと Sam の双方向往復（#9 終了条件 3）。対象セッションの指定は Issue・PR のどこにも無く、Sam へ照会が要る。
 - このスクリプトを HTTPS の前段つきで使った実測、Linux での実測、他の Mac での再現。
-- この commit での `npm test` 全体（追加は scripts と docs だけで、package の code・試験は変えていない）。
+- `CI=1` での `npm test`、Linux での `npm test`、mesh の試験の複数回実行（AM-C の #10）。
 - (5) の検査は隔離 broker の peer 数 2 を期待値にしている。peer を足すと FAIL になる。
 - AM-B/C/D の子 PR の合流（まだ出ていない）。
 
