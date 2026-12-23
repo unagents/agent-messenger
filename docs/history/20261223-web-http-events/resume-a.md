@@ -511,3 +511,54 @@
 1. `wt-am-a-26` で `git status` と `git log --oneline -3`、`gh pr view 27 --repo unagents/agent-messenger` を確かめる。
 2. broker の全体を確かめるなら `cd packages/broker && npx vitest run` を一時停止なしで最後まで走らせる。
 3. 以降は前の節の「再開の手順」2・3 と「将来の切替手順」に従う（push 前に Gitea と GitHub の branch 一覧を照合、force なし）。
+
+## 追記 2026-12-24 07:47 JST: PR #27・#28 の統合 branch への合流、Host 許可・登録 URL 維持・rollback の手順
+
+対象は統合 branch `feature/web-http-events-resume` と候補 PR #21（draft、宛先 master）。作業は worktree `wt-am-a-26`（合流のため detached HEAD）。この節が最新で、前の 2 節の「未実施・未検証」のうち、下に書いた項目だけが更新される。稼働中の 443 入口・外部中継・web・実 broker・公開範囲は変更も停止もしていない。
+
+### 指示（sam-http から agent-messenger で受領、07:27 JST）
+- 親の上で PR #27・#28 の独立差分レビューを各 1 回、認証入口と abort・未読回収の競合を確認し、必要最小の修正の後に親候補へ合流する。隔離環境だけで最小の統合確認をし、Funnel の Host 許可と登録 URL 維持・rollback の手順を準備する。現行通信の切替、master への merge、正式配布は別判断。全 workspace の試験の反復はしない。
+
+### 実施内容
+- PR #27（AM-A、秘密 path と query token の入口）: 独立レビュー（委譲）を 1 回。結論は高・中の指摘なし、低 2 件。うち 1 件（`docs/web.md` の秘密 path の項が、query token 未設定の場合を分けていなかった）を 242b74c で直した（文書 1 行。実装と試験は変えていない）。残りの低 1 件は未対応で、内容はこの文書に写していない（委譲結果はセッション履歴にある）。
+- PR #28（AM-B、切断した `check_messages` の本文を未読へ戻す）: 独立レビューの委譲は 2 回とも報告を返さなかった（未完了）。代わりに AM-A が code を読んだ（#28 の作者ではない）。読んで確かめた点:
+  - #28 の code 差分は `packages/client/src/hosts/web.ts` の `tools/call` で signal を `registry.call` へ渡す変更と、`docs/web.md` の 1 行、試験 `web-reconnect.test.ts`（5 件）。`packages/core` と `web/http.ts` は変えていない。
+  - signal は `core/src/tools/registry.ts` から `check_messages` の handler（`core/src/tools/defs.ts`）へ届き、abort 時は `core/src/inbox.ts` の `restore` が本文を持ち越しの先頭へ戻し、次の `check_messages` が新着より先に返す。
+  - 切断の検知（`res` の close 時に書き終えていなければ abort）は基点 f481e02 の `http.ts` に元からあり、#27 の入口（秘密 path・query token）でも同じ `dispatch` を通る。
+- 合流: 親 f481e02 の上に #27（head 242b74c）を merge commit 820fe6f、続けて #28（head 39b5ceb）を merge commit 9792302 で合流した。衝突は 0 件（`docs/web.md` と `hosts/web.ts` は自動 merge）。
+- push: fast-forward を確かめ、force なしで Gitea へ push した。push の前後で Gitea と GitHub の branch 一覧は一致（96 本）、変わったのは統合 branch だけ。GitHub 上で #27・#28 は MERGED、PR #21 の head は 9792302（draft のまま）。この追記の commit を push すると head はさらに 1 つ進む（文書だけ）。
+
+### 確認できた事実（合流 commit 9792302、手元、macOS、隔離の試験だけ）
+- `packages/client` の `npm run build` exit 0、`npm run typecheck` exit 0。
+- `npx vitest run web`（packages/client）: 9 file・114 件すべて合格。内訳は `web-reconnect` 5、`web-e2e` 12、`web-http-query` 7、`web-http` 10、`web-events` 30、`web-events-gap` 13、`web-events-spec-diff` 14、`web-webhook` 17、`web-git-hang` 6。
+  - 既存 path + Bearer、秘密 path、query token の入口: `web-http`・`web-http-query`・`web-e2e`。
+  - HTTP 再接続と未読の回収、通知（Events）の重複なし: `web-reconnect`・`web-e2e`。
+  - `Host`・`Origin` の検査: `web-http` の 1 件。
+- 統合 branch は master に対して 111 commit 先、遅れ 0、56 files、+8532 / -68。
+
+### Funnel の Host 許可と登録 URL の維持（準備だけ。未実行）
+- 本体は `Host` を検査し、許可に無ければ 403（`Host not allowed`）を返す。許可は loopback・待ち受けアドレスと `AGENT_MESSENGER_WEB_ALLOWED_HOSTS`（カンマ区切り）。web を直接 Funnel の後ろに置くなら、Funnel の host 名をこの変数に入れる。
+- 前の節で伏せ字のまま読んだ `run.sh` の変数名は、文字数から `AGENT_MESSENGER_WEB_ALLOWED_HOSTS` と推定する（未確認。値に Funnel の host 名が入っているかも読んでいない）。
+- 切替前の確認（loopback だけで足りる）: web の port へ `Host: <Funnel の host 名>` を付けて `GET /health` と `/mcp/<秘密>` の initialize を送り、403 にならないこと。403 なら変数へ host 名を足して web を再起動する。
+- 登録 URL（`https://<Funnel の host 名>/mcp/<秘密>`）は、外部中継が今照合している秘密と同じ値を `AGENT_MESSENGER_WEB_PATH_SECRET` に入れれば変わらない（値が本体の形式に合うことは前の節で確認済み）。切替の各段は前々節の「将来の切替手順」のとおりで、未実行。
+
+### rollback の手順（未実行）
+- 合流を戻す: 統合 branch で `git revert -m 1 9792302`（#28）と `git revert -m 1 820fe6f`（#27）を必要な方だけ行い、force なしで push する。push の前に Gitea と GitHub の branch 一覧を照合する。
+- 切替を戻す: 前々節の「将来の切替手順」の「戻し方」（443 の向き先を外部中継の port へ戻す。web の環境変数を外し、entry を元の build にして再起動）。
+
+### 変更ファイル
+- 合流で入ったもの: #27 の `packages/client/src/web/http.ts`・`hosts/web.ts`・`test/web-http-query.test.ts`・`test/web-e2e.test.ts`・`docs/web.md`、#28 の `hosts/web.ts`・`test/web-reconnect.test.ts`・`docs/web.md`・AM-B の引継ぎ文書。
+- AM-A がこの節の作業で変えたのは `docs/web.md` の 1 行（242b74c）と、この追記。
+
+### 未実施・未検証（完了として扱わない）
+- #28 の独立レビュー（委譲）は成立していない。上の確認は AM-A が code を読んだもので、abort の時点ごとの競合（同時の `check_messages`、新着との順序）は動作では確かめていない。
+- 秘密 path・query token 経由での「切断 → 未読の回収」の試験は無い（`web-reconnect` は Bearer の入口）。
+- 合流 commit での packages/client 全体・全 workspace の試験は実行していない（指示により反復しない）。broker の試験全体を停止なしで通した実行も無いまま。
+- 稼働中の入口への適用、Funnel の Host 許可の実値の確認、実 client が余分な Authorization を送らないこと、ChatGPT の MCP 登録が URL の query を保つか。
+- master への merge、正式 release・publish（別判断）。
+
+### 再開の手順
+1. Gitea と GitHub の branch 一覧を照合し、統合 branch が両方で同じ commit（この追記の commit）を指すことを確かめる。
+2. `wt-am-a-26` は detached HEAD。作業を続けるなら統合 branch の head から新しい branch を切る（`feat/messenger-web-gate-auth` は 242b74c のままで merge 済み）。
+3. 試験を足すなら、`web-reconnect.test.ts` の 1 件目を秘密 path の入口で繰り返す 1 件が最小。
+4. 切替は Sam・利用者の承認の後、前々節の「将来の切替手順」とこの節の Host 許可の確認に従う。
