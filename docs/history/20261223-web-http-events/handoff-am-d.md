@@ -2,7 +2,47 @@
 
 `task.md` はメインだけが編集するので、AM-D の作業状況はこの文書に書く。
 
-## 2026-12-23 23:08 JST 時点（最新）
+## 2026-12-23 23:18 JST 時点（最新）: 統合 branch の巻き戻しを発見、Sam の判断待ち
+
+対象 branch `feat/messenger-resume-d`（worktree `wt-resume-d`）、PR #19（open、未 merge）、PR 先 `feature/web-http-events-resume`。
+
+### 実施内容
+
+- `01887a5`: 認証主体の無い `events/subscribe`・`events/unsubscribe` を `-32024`（Forbidden）で断るようにした（実装・試験・`docs/web.md`）。GitHub へ push 済み。Issue #12 に 14:13Z で報告済み。
+- その後の確認で、統合 branch の巻き戻しと branch 5 本の削除を見つけ、Issue #12 に「Sam宛・AM-D」で報告した（コメント 7995935765）。復旧の push はしていない。
+
+### 確認できた事実
+
+- GitHub の activity 記録（すべて 2026-12-23T13:56:15Z）: 統合 branch が force push で `d56d41a` から `2f12789` へ。削除は `feat/messenger-resume-a`（`3c3c442`）、`feat/messenger-resume-a-snap`（`a56d084`）、`feat/messenger-resume-b`（`455aef9`）、`feat/messenger-resume-c`（`34d63aa`）、`int/web-http-events-pr8-tests`（`2ea50c0`）。同じ時刻に `feat/messenger-resume-d` の push `cdcfc36` → `61c3d3f`。
+- AM-D はその回（local の reflog で 13:56:11Z）、`61c3d3f` を GitHub ではなく local の `origin`（mirror 側）へ push していた。force・mirror・prune の指定は使っていない。
+- mirror 側も統合 branch は `2f12789` で、上の 5 branch が無い。head の本数と名前は GitHub と一致（93 本）。
+- 14:01Z・14:13Z の push（`48978f9`、`01887a5`）は GitHub へ直接行い、他の branch に変化は無かった。
+- `d56d41a` と 5 branch の先頭は GitHub に object が残り、local にもあり、すべて `01887a5` の祖先。`2f12789` は `d56d41a` の祖先。
+- PR #13〜#18 は MERGED の表示のままだが、merge commit は今の統合 branch に無い。PR #19 は head `01887a5`、base `2f12789`、差分 41 commit、MERGEABLE。
+
+### 未確認
+
+- 原因。「mirror 側から GitHub への同期が mirror 側の状態で GitHub を上書きした」は推測。mirror 側の設定は API が 401 で読めていない。
+
+### 古くなった記述
+
+- この文書の下の節と Issue #12 の 13:51Z・14:01Z・14:13Z の報告にある「PR #17 は統合 branch へ merge 済み」「PR #19 は統合 branch `d56d41a` の上」は、13:56:15Z より前の状態。
+
+### 検証
+
+- `01887a5` で build・typecheck・全 workspace の test が rc=0、web 試験 6 ファイル 94 件合格（macOS arm64）。独立レビュー実施済み（結果は Issue #12 の 14:13Z の報告）。
+- この節を入れた commit は文書だけの変更で、回帰は取り直していない。
+- 未実施: #12 終了条件 3（本物の Sam 待機会話での自動起床・本文取得・返信）、Linux・HTTPS 前段つきの実測、長時間の追加試験。
+
+### 残作業と再開手順
+
+1. Issue #12 のコメント 7995935765 への Sam の返答を読む（統合 branch を `d56d41a` へ戻す操作と 5 branch の復元を誰が行うか、mirror 側の同期設定の確認）。
+2. 指示があるまで統合 branch と他担当の branch には触れない。
+3. push は GitHub へ直接だけ行う（`git push <GitHub の URL> HEAD:refs/heads/feat/messenger-resume-d`）。local の `origin` へは push しない。
+4. 統合 branch が戻ったら、PR #19 の差分が自分の commit だけになっていることを確かめ、AM-A の統合を待つ。
+5. Sam 側の接続方式が決まったら、AM-A（Issue #9）と合流して実イベントの受入を行う。
+
+## 2026-12-23 23:08 JST 時点（旧。上の節と食い違う箇所は上の節が正しい）
 
 残件だった「認証主体を特定できない events 呼び出しの error code」を、同じ branch・同じ PR #19 に 1 commit 足して直した。下の 22:58 の節はその前の状態で、その節の残件のうちこの 1 件は対応済みになった。
 
