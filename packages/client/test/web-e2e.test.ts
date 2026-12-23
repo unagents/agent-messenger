@@ -242,7 +242,9 @@ describe("web e2e", () => {
       const a = hook.accepted("/all")[0];
       expect(a.signed && a.fresh).toBe(true);
       expect(a.subscription).toBe(all.id);
-      expect(a.id).toBe(a.body.eventId);
+      expect(a.id).toMatch(/^msg_[0-9a-f]{32}$/); // webhook-id is per delivery, not the event id
+      expect(a.id).not.toBe(a.body.eventId);
+      expect(a.body.eventId).toMatch(/^evt_[0-9a-f]{32}$/);
       expect(a.body.name).toBe(EVENT_MESSAGE_RECEIVED);
       expect(a.body.data).toMatchObject({ from_name: "web-e2e-alice", to_name: WEB_NAME });
       expect(typeof a.body.data.message_id).toBe("number");
@@ -492,7 +494,7 @@ describe("web e2e: parallel calls, several clients, bulk", () => {
 
     // the receiver does not know this secret: it answers 401 to the challenge, so nothing is registered
     const other = "whsec_" + randomBytes(32).toString("base64");
-    await expect(rpc(w.port, session, "events/subscribe", { name: EVENT_MESSAGE_RECEIVED, arguments: {}, delivery: { mode: "webhook", url: `${base}/forged`, secret: other } })).rejects.toMatchObject({ code: -32015 });
+    await expect(rpc(w.port, session, "events/subscribe", { name: EVENT_MESSAGE_RECEIVED, arguments: {}, delivery: { mode: "webhook", url: `${base}/forged`, secret: other } })).rejects.toMatchObject({ code: -32027 });
     for (const url of ["not a url", "file:///etc/passwd"]) {
       await expect(rpc(w.port, session, "events/subscribe", { name: EVENT_MESSAGE_RECEIVED, arguments: {}, delivery: { mode: "webhook", url, secret: SECRET } })).rejects.toMatchObject({ code: expect.any(Number) });
     }

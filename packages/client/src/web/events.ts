@@ -20,7 +20,8 @@ import type { CallbackPolicy, PostOptions, WebhookResponse } from "./webhook.js"
 
 export const EVENT_MESSAGE_RECEIVED = "message.received";
 export const INVALID_PARAMS = -32602;
-export const CALLBACK_ENDPOINT_ERROR = -32015;
+export const CALLBACK_ENDPOINT_ERROR = -32027;
+export const RESOURCE_EXHAUSTED = -32025;
 export const DEFAULT_TTL_MS = 24 * 60 * 60_000;
 export const MIN_TTL_MS = 60_000;
 export const MAX_TTL_MS = 30 * 24 * 60 * 60_000;
@@ -95,6 +96,8 @@ interface Subscription {
 
 interface Delivery {
   eventId: string;
+  /** the `webhook-id` of this delivery; absent only in a state file written before it existed */
+  messageId?: string;
   subscriptionId: string;
   /** serialized once: the same bytes on every attempt */
   body: string;
@@ -179,6 +182,11 @@ export function subscriptionId(principal: string, url: string, name: string, arg
 
 export function eventIdOf(key: string): string {
   return "evt_" + sha(key).slice(0, 32);
+}
+
+/** The `webhook-id` of one event on one subscription: random, never derived from the event id, kept for every retry. */
+function newMessageId(): string {
+  return "msg_" + randomBytes(16).toString("hex");
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -380,11 +388,17 @@ export function createEventHub(opts: EventHubOptions): EventHub {
       }
       const d = state.deliveries.find((x) => x.subscriptionId === id);
       if (!d || d.nextAt > now()) return;
+      if (!d.messageId) {
+        // queued by a version that sent the event id as webhook-id: give it its own id once, stored for the retries
+        d.messageId = newMessageId();
+        saveQuietly("a message id");
+      }
+      const messageId = d.messageId;
       const ts = Math.floor(now() / 1000);
       let status = 0;
       let failure = "";
       try {
-        status = (await post(sub.url, headersFor(sub.id, d.eventId, signatures(sub, d.eventId, ts, d.body), ts), d.body, postOpts)).status;
+        status = (await post(sub.url, headersFor(sub.id, messageId, signatures(sub, messageId, ts, d.body), ts), d.body, postOpts)).status;
       } catch (e) {
         failure = e instanceof CallbackError ? e.reason : e instanceof Error ? e.message : String(e);
       }
@@ -396,16 +410,12 @@ export function createEventHub(opts: EventHubOptions): EventHub {
         saveQuietly("a delivery");
         continue;
       }
-      if (status === 410) {
-        removeSubscription(id, "the callback answered 410");
-        saveQuietly("a removal");
-        return;
-      }
       d.attempts++;
-      if (status === 413 || d.attempts >= maxAttempts) {
+      // 410 and 413 end this delivery only (no retry); the subscription and the rest of its queue stay
+      if (status === 410 || status === 413 || d.attempts >= maxAttempts) {
         state.deliveries.splice(at, 1);
         state.dropped++;
-        log(`web: event ${d.eventId} for ${id} dropped (${status === 413 ? "the callback answered 413" : `${d.attempts} attempts failed`}); the message stays unread for check_messages`);
+        log(`web: event ${d.eventId} for ${id} dropped (${status === 410 || status === 413 ? `the callback answered ${status}` : `${d.attempts} attempts failed`}); the message stays unread for check_messages`);
         saveQuietly("a drop");
         continue;
       }
@@ -431,7 +441,7 @@ export function createEventHub(opts: EventHubOptions): EventHub {
         ttl = Math.min(Math.max(p.ttlMs, minTtl), maxTtl);
       }
       const id = subscriptionId(principal, t.url, t.name, t.args);
-      if (!state.subscriptions.some((s) => s.id === id) && state.subscriptions.length >= MAX_SUBSCRIPTIONS) throw new RpcError(-32000, "too many subscriptions");
+      if (!state.subscriptions.some((s) => s.id === id) && state.subscriptions.length >= MAX_SUBSCRIPTIONS) throw new RpcError(RESOURCE_EXHAUSTED, "too many subscriptions", { limit: "subscriptions", max: MAX_SUBSCRIPTIONS });
 
       const cacheKey = principal + "\n" + t.url;
       if ((verified.get(cacheKey) ?? 0) <= now()) {
@@ -510,7 +520,7 @@ export function createEventHub(opts: EventHubOptions): EventHub {
           state.dropped++;
           log(`web: queue of ${s.id} is full; event ${victim.eventId} dropped`);
         }
-        state.deliveries.push({ eventId, subscriptionId: s.id, body, attempts: 0, nextAt: now() });
+        state.deliveries.push({ eventId, messageId: newMessageId(), subscriptionId: s.id, body, attempts: 0, nextAt: now() });
         queued++;
       }
       state.seen.push(ev.key);

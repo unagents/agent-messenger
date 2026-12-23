@@ -38,10 +38,12 @@ export const DEFAULT_WEB_HOST = "127.0.0.1";
 export const DEFAULT_WEB_PORT = 7910;
 export const MIN_TOKEN_LENGTH = 16;
 
-/** No `claude/channel`: an HTTP client gets no notifications; events leave through webhooks. */
+export const EVENTS_EXTENSION = "io.modelcontextprotocol/events";
+
+/** No `claude/channel`: an HTTP client gets no notifications; events leave through webhooks. Events are declared as an extension (no `listChanged`: the catalog is fixed). */
 export const WEB_CAPABILITIES = {
   tools: {},
-  events: {},
+  extensions: { [EVENTS_EXTENSION]: {} },
 };
 
 export interface StartWebOptions {

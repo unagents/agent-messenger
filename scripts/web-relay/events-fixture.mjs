@@ -98,7 +98,7 @@ try {
     check(5, "webhook を 1 件だけ受信（再送・重複なし）", got && new Set(attempts.map((x) => x.id)).size === 1 && attempts.length === 1, `受信 ${attempts.length} 件`);
     if (a) {
       check(6, "署名（HMAC-SHA256）と timestamp が正しい", a.signed && a.fresh, `signed=${a.signed} fresh=${a.fresh}`);
-      check(7, "webhook-id = eventId、購読 id header、event の中身", a.id === a.body?.eventId && a.sub === subId && a.body?.name === "message.received" && a.body?.data?.from_name === PEER_NAME && a.body?.data?.to_name === WEB_NAME, `from=${a.body?.data?.from_name} to=${a.body?.data?.to_name} sub一致=${a.sub === subId}`);
+      check(7, "webhook-id は配信ごとの msg_ id（eventId と別）、body の eventId は evt_、購読 id header、event の中身", /^msg_[0-9a-f]{32}$/.test(a.id) && a.id !== a.body?.eventId && String(a.body?.eventId ?? "").startsWith("evt_") && a.sub === subId && a.body?.name === "message.received" && a.body?.data?.from_name === PEER_NAME && a.body?.data?.to_name === WEB_NAME, `from=${a.body?.data?.from_name} to=${a.body?.data?.to_name} sub一致=${a.sub === subId}`);
       check(8, "event に本文が入っていない", !a.raw.includes(nonce), "nonce が body に無い");
     }
     const echo = await waitEcho(session, nonce);
