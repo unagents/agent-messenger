@@ -368,3 +368,15 @@ Tests  44 passed (44)
 - 変更ファイル: この文書だけ。code は変更していない。
 - 阻害要因: Sam の返信待ち（14:14 JST 時点で agent-messenger に新着なし）。`git()` の timeout を直すかどうかは `mi04l763` の判断待ち。
 - 再開手順: (1) `check_messages` と PR #4・Issue #3 の新着を読む（PR は `wt-web-int/.scratch/bin/gh-arm64` で読む）。(2) PR #4 に「14:00 JST」の報告が 2 件あれば新しい方を削除する。(3) `git()` の修正が入ったら、実 git と終わらない偽 git の 2 条件で `web` の起動を再実測し、Linux x86_64 と Mac で `CI=1 npm test` を再実測する。(4) `wt-web-int` のローカル commit は未 push で、push は `mi04l763` の担当。
+
+## 最新状態（2026-12-23 14:25 JST、独立レビュー側 wt-web-int）
+
+14:20 JST の節の続き。14:20 JST の節の内容は有効で、ここは投稿結果と停止理由の追記。
+
+- 実施内容: PR #4 にコメント 7980450142 を投稿した（05:14:47Z）。読み戻しで「14:20 JST」の報告は 1 件、「14:00 JST」の報告（7980387321）も 1 件、全 32 件。`mi04l763` へ同じ内容と local commit `5fc9a97` を agent-messenger で連絡した（14:16 JST、送信成功）。
+- 確認できた事実: 14:16 JST の読み取りで PR #4 は OPEN、head は `402af00`（`mi04l763` が push 済みと連絡）。Issue #3 は OPEN、コメント 2 件で新着なし。Sam の新着コメントは PR #4・Issue #3 のどちらにも無い。relay の port 7910・7911 の `/health` は 200。
+- 変更ファイル: この文書だけ。code は変更していない。`wt-web-int` の local commit は `5fc9a97` とこの追記の commit で、どちらも未 push。
+- 未実施: 接続済みの `web` が再登録や broker の切替えで `git()` を通らないことの実行による確認、実物の `/usr/local/bin/git` での `web` 起動、Linux での同じ確認。
+- 阻害要因: 次の 2 点は利用者の判断待ち。(a) `git()` に timeout を入れるかどうか（git が終わらない環境では `web` が listen の前に止まる。7980387321 で実測済み）。(b) `CI=1` で `packages/cli` の `help / version` が `[log] ` 前置で失敗する件（Linux x86_64 と Mac arm64 で 37/38）を code で直すか、試験側で直すか。
+- その他: 止まった `/usr/local/bin/gh` 2 個（pid 46940・47004）と git 1 個（pid 5713）は SIGKILL 後も残っている（stat U）。
+- 再開手順: (1) `check_messages` と PR #4・Issue #3 の新着を `wt-web-int/.scratch/bin/gh-arm64` で読む。(2) 利用者の判断が出たら `mi04l763` へ伝える。修正は `mi04l763` の担当で、レビュー側は同じ箇所を編集しない。(3) 修正の push 後、実 git と終わらない偽 git の 2 条件で `web` の起動を再実測し、Linux x86_64 と Mac で `CI=1 npm test` を再実測して PR #4 に報告する。(4) local commit の push は `mi04l763` に任せる。
