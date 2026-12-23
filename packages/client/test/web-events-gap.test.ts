@@ -4,7 +4,7 @@
  * The webhook POST is replaced by a recorder; nothing leaves the process.
  */
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -159,5 +159,99 @@ describe("web: events gap tests", () => {
     const s = stored().subscriptions;
     expect(s).toHaveLength(1);
     expect(s[0]).toMatchObject({ secret: nextSecret, previousSecret: oldSecret, previousSecretUntil: base + 60_000 });
+  });
+
+  it("G: 100 subscriptions are accepted, the 101st new one is refused with -32000 and changes nothing, a refresh still works at the limit, and an unsubscribe frees one slot", async () => {
+    const rec = recorder();
+    const h = hub(rec);
+    const secret = newSecret();
+    const urlOf = (i: number) => `https://hooks.example.com/h${i}`;
+    for (let i = 0; i < 100; i++) await h.subscribe(P, sub(urlOf(i), secret));
+    expect(h.stats()).toMatchObject({ subscriptions: 100, queued: 0 });
+    expect(stored().subscriptions).toHaveLength(100);
+    expect(rec.verifications()).toHaveLength(100);
+
+    expect(await code(h.subscribe(P, sub(urlOf(100), secret)))).toBe(-32000);
+    expect(h.stats()).toMatchObject({ subscriptions: 100, queued: 0 });
+    expect(stored().subscriptions).toHaveLength(100);
+    expect(stored().deliveries).toHaveLength(0);
+    expect(rec.verifications()).toHaveLength(100); // refused before any verification POST
+
+    const r = await h.subscribe(P, sub(urlOf(0), secret));
+    expect(r.id).toBe(subscriptionId(P, urlOf(0), EVENT_MESSAGE_RECEIVED, {}));
+    expect(stored().subscriptions).toHaveLength(100);
+
+    h.unsubscribe(P, { name: EVENT_MESSAGE_RECEIVED, delivery: { mode: "webhook", url: urlOf(1) } });
+    expect(h.stats().subscriptions).toBe(99);
+    await h.subscribe(P, sub(urlOf(100), secret));
+    expect(h.stats().subscriptions).toBe(100);
+    expect(stored().subscriptions).toHaveLength(100);
+    expect(await code(h.subscribe(P, sub(urlOf(101), secret)))).toBe(-32000);
+  });
+
+  describe("S: state file shape", () => {
+    const goodSub = (over: Record<string, unknown> = {}) => ({
+      id: subscriptionId(P, URL_A, EVENT_MESSAGE_RECEIVED, {}),
+      principal: P,
+      name: EVENT_MESSAGE_RECEIVED,
+      arguments: {},
+      url: URL_A,
+      secret: newSecret(),
+      expiresAt: Date.now() + 3_600_000,
+      createdAt: Date.now(),
+      ...over,
+    });
+    const delivery = (subscriptionId: string) => ({ eventId: "evt_x", subscriptionId, body: JSON.stringify({ eventId: "evt_x" }), attempts: 0, nextAt: 0 });
+    const write = (o: unknown) => writeFileSync(stateFile, JSON.stringify(o));
+    const make = () => createEventHub({ stateFile, principal: P, post: recorder().post, retryMinMs: 20, retryMaxMs: 40 });
+
+    it("S: a state file with version 2, or subscriptions / deliveries that are not arrays, is refused as an unknown format", () => {
+      for (const o of [
+        { version: 2, subscriptions: [], deliveries: [] },
+        { version: 1, subscriptions: {}, deliveries: [] },
+        { version: 1, subscriptions: [], deliveries: {} },
+      ]) {
+        write(o);
+        expect(() => make()).toThrow(/unknown format/);
+      }
+    });
+
+    it("S: a null subscription or a null delivery refuses the start, and a non-object subscription is removed", async () => {
+      write({ version: 1, subscriptions: [null], deliveries: [] });
+      expect(() => make()).toThrow();
+      write({ version: 1, subscriptions: [goodSub()], deliveries: [null] });
+      expect(() => make()).toThrow();
+      write({ version: 1, subscriptions: [5, "x"], deliveries: [] });
+      const h = hub(recorder());
+      expect(h.stats().subscriptions).toBe(0);
+    });
+
+    it("S: a subscription without a principal is removed, and a delivery that points at no subscription is discarded", async () => {
+      const noPrincipal = goodSub();
+      delete (noPrincipal as Record<string, unknown>).principal;
+      write({ version: 1, subscriptions: [noPrincipal], deliveries: [delivery(noPrincipal.id)] });
+      const h1 = hub(recorder());
+      expect(h1.stats()).toMatchObject({ subscriptions: 0, queued: 0 });
+      await h1.stop();
+      write({ version: 1, subscriptions: [goodSub()], deliveries: [delivery("sub_missing")] });
+      const rec = recorder();
+      const h2 = hub(rec);
+      expect(h2.stats()).toMatchObject({ subscriptions: 1, queued: 0 });
+      await sleep(50);
+      expect(rec.hits).toHaveLength(0);
+    });
+
+    it("S: a subscription whose secret is missing or not a string never signs or posts, and publish does not throw", async () => {
+      for (const secret of [undefined, 42]) {
+        const s = goodSub({ secret });
+        write({ version: 1, subscriptions: [s], deliveries: [delivery(s.id)] });
+        const rec = recorder();
+        const h = hub(rec);
+        expect(() => h.publish(ev("k-" + String(secret)))).not.toThrow();
+        await sleep(80);
+        expect(rec.hits).toHaveLength(0);
+        await h.stop();
+      }
+    });
   });
 });
