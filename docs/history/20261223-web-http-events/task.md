@@ -352,3 +352,19 @@ Tests  44 passed (44)
 
 - 13:55 JST の節の「対象」に書いた branch `feature/web-http-events` は誤り。`wt-web-int` の branch は `int/web-http-events-pr8-tests`（upstream の設定なし）。`git rev-parse --abbrev-ref HEAD` で読んだ。`mi04l763` の指摘による。HEAD `6464b1e` の記載は変わらない。
 - この Mac の `/usr/local/bin/gh`（x86_64）は `pr comment` と `pr view` が 12 分たっても終わらなかった（出力 0 バイト）。理由は未確認。PR の読み書きは `wt-web-int/.scratch/bin/gh-arm64` を使う。
+
+## 最新状態（2026-12-23 14:20 JST、wt-web-int 独立レビュー）: 再接続で `git()` を通るかどうか（code の読み取り）
+
+- 対象: `wt-web-int`、branch `int/web-http-events-pr8-tests`、code は `cf1ae76` と同じ。
+- 実施内容: `packages/core/src/messenger.ts` と `packages/core/src/peer.ts`、`packages/client/src/hosts/web.ts` の読み取りだけ。実行による確認はしていない。
+- 確認できた事実（読み取り）:
+  - `detectGitRoot` の呼び出しは `messenger.ts` 741 行目（`startSteps`）の 1 か所。`startSteps` の呼び出しは 701 行目（`doConnect`）の 1 か所。`doConnect` の呼び出しは 823 行目（`connect`）の 1 か所。
+  - `connect` は `connectPromise` があればそれを返す。`connectPromise` を消すのは `doConnect` が失敗したときだけ。
+  - `hosts/web.ts` が `client.connect()` を呼ぶのは 149 行目の 1 回。
+  - 自動の再登録（453 行目）と `setBroker`（952・958 行目）は `registerPeer` を直接呼び、`detectGitRoot` を呼ばない。
+- 読み取りからの結論: 接続済みの `web` は、再登録や broker の切替えでは `git()` を通らない。`git()` で止まるのは起動時の `connect` の 1 回（14:00 JST の節で実測済み）。
+- 未実施: 上の結論の実行による確認（接続済みの `web` で broker を止めて再登録させ、git の呼び出し回数を数える）。実物の `/usr/local/bin/git` での `web` 起動。Linux での同じ確認。
+- PR #4 のコメント `7980387321` は 14:13 JST の読み戻しで 1 件だけ。止まった `/usr/local/bin/gh` 2 個（pid 46940・47004）と git 1 個（pid 5713）は SIGKILL を送っても残っている（stat U）。46940 は投稿用なので、後から届いた場合は重複した自分のコメントを削除する。
+- 変更ファイル: この文書だけ。code は変更していない。
+- 阻害要因: Sam の返信待ち（14:14 JST 時点で agent-messenger に新着なし）。`git()` の timeout を直すかどうかは `mi04l763` の判断待ち。
+- 再開手順: (1) `check_messages` と PR #4・Issue #3 の新着を読む（PR は `wt-web-int/.scratch/bin/gh-arm64` で読む）。(2) PR #4 に「14:00 JST」の報告が 2 件あれば新しい方を削除する。(3) `git()` の修正が入ったら、実 git と終わらない偽 git の 2 条件で `web` の起動を再実測し、Linux x86_64 と Mac で `CI=1 npm test` を再実測する。(4) `wt-web-int` のローカル commit は未 push で、push は `mi04l763` の担当。
