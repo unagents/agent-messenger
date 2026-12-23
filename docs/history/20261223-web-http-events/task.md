@@ -150,3 +150,16 @@ Tests  44 passed (44)
 - 補足: `wt-web-int/` の `origin` は Gitea（pull mirror）で、そこに `feature/web-http-events` は無い。push 先は GitHub で、メインの clone から行う。
 - 変更ファイル: この文書だけ。
 - 引き続き未実施・未確認: Sam の Cloud からの到達と 4 操作、Dot の callback URL と events/subscribe、終了条件 5、Linux native での回帰、Homebrew の git を使った状態での `npm test`。
+
+## 最新状態（2026-12-23 10:20 JST、Sam の結果待ち）
+
+この節が最新。上の節（10:10 JST）の内容は有効で、ここでは追加の事実だけを書く。
+
+- push: `mi04l763`（メイン）が `f0b2bc6..25da161` を force なしで push した（01:11Z の連絡）。10:20 JST に `gh-arm64` で読み、PR #4 は OPEN、headRefOid は `25da161`。`wt-web-int/` の HEAD も `25da161`。
+- Sam 側の結果: 受け取っていない。10:20 JST の `check_messages` は新着なし。PR #4 に 01:01:42Z より後のコメントは無く、Issue #3 に 2026-12-23T00:00Z より後のコメントも無い。
+- 隔離 relay: 127.0.0.1:7910・7911 の `/health` は 200（10:20 JST）。`wt-web/.scratch/sam-relay/web-events.json` は 07:43:19 JST から更新が無く、subscriptions 0 件、deliveries 0 件、seen 2 件、dropped 0。seen の 2 件は 07:42〜07:43 JST のこちらの検証の 2 通と件数が合う。Sam・Dot からの `events/subscribe` は記録されていない（未実施か未到達かは判定できない）。
+- `mi04l763` へ送った回答（10:16・10:17 JST）: 接続先は Funnel の URL（PR #4 のコメント 7970924164）。実測済みは 07:42〜07:43 JST のこちらの検証スクリプトだけ（loopback と Funnel の URL でそれぞれ 8 pass / 0 fail。どちらも Mac 自身から流した）。Sam への結果の催促はメインが行う、と 01:11Z の連絡にある。
+- 残っているプロセス: こちらが 10:09 JST ごろ起動した読み取りコマンド `tailscale serve status`（pid 38774）と `tailscale funnel status`（pid 38803）が応答せず、TERM と KILL を送っても残った（状態 U、親 1。10:15 JST に確認）。Funnel の設定は CLI で読めていない。これ以上の kill は出していない。`/usr/local/bin/tailscale` と `/usr/local/bin/python3` は x86_64 の binary で、python3 で JSON を読む手順も 8 秒で止まった。
+- 変更ファイル: この文書だけ。build・試験はこの節の時点で流していない。
+- 未実施・未確認: Sam の Cloud 環境からの `/health` と initialize / list_peers / send_message / check_messages、既存作業 peer との双方向、短期テスト認証の受け渡し経路の決定、relay 側で要求を観測する手段の用意、Dot の callback URL と `events/subscribe`、終了条件 5、Linux native での回帰、`25da161` での `npm ci`・typecheck・`npm test`。
+- 再開手順: (1) `check_messages` と PR #4・Issue #3 の新着を読む。(2) Sam から `/health` の結果が届いたら、要求を観測できる手段を用意してから 4 操作の確認へ進む。認証の受け渡し経路は Sam か利用者の決定に従う。(3) Sam 自身の 4 操作を確認するまで既存 broker への接続には進まない。(4) commit を足したら SHA・親・変更 file・行数を `mi04l763` へ知らせ、push はメインに任せる。(5) 確認が終わったら Funnel と relay を止め、認証の値を作り直す（残っている 2 つの `tailscale … status` は再起動後に消えたかを確かめる）。
