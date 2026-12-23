@@ -221,3 +221,53 @@
 3. 送信・相関返信・webhook の確認は同じ窓の中で済ませる（窓を閉じる時に HTTP 側の process を入れ替えるので session が切れる）。
 
 - branch: この追記は `feat/messenger-resume-a-handoff3` から統合 branch `feature/web-http-events-resume` への子 PR。
+
+## 追記: 12/24 01:26〜01:40 JST（AM-A、案 C: 試験 peer の返信先を送信元 ID へ、最小回帰、稼働中の合成 peer の差し替え）
+
+この節が最新の状態。これより前の節（「最新」と書いた節を含む）は古い経緯として残す。秘密値・接続先は書かない。
+
+### branch / commit / PR
+- branch: `feat/messenger-resume-a-testpeer-reply`（`feature/web-http-events-resume` の e2662df から作成）。worktree は `wt-resume-int`。
+- commit: be06221（試験スクリプトと手順書）と、この追記の commit。統合 branch への子 PR として出す。merge はしていない。
+- PR #21 の本文は変えていない（「未実証」の項目は変わらない）。
+
+### 実施内容
+- Issue #9 の Sam の回答（コメント 8000235012、案 C）に従い、試験スクリプトだけを直した。製品コード（packages/）の変更は無い。
+  - `scripts/web-relay/testpeer.mjs`: 既定の返信先を、未読の束の先頭の件の送信元 ID にした（check_messages の文面の 3 行目の見出しから読む）。`RELAY_REPLY_TO` を渡したときだけ従来どおり固定の名前へ返す。ID を読めない束には返信せず log に `SKIPPED` を出す。
+  - `scripts/web-relay/relay.sh`: 試験 peer へ渡す `RELAY_REPLY_TO` の既定を空にした（以前は HTTP 側 peer の起動時の名前）。
+  - `docs/web-relay.md`: 上の挙動を「検査」の節に追記した。
+- 稼働中の隔離 relay（git 管理外の作業用ディレクトリ）の合成 peer にも同じ修正を入れ、合成 peer の process だけを 01:36 JST に再起動した。直す前の控えは同じディレクトリの `testpeer.mjs.pre-c-20261224-013634`、再起動前の log の控えは `logs/testpeer-run3-20261224-013634.log`。broker・HTTP 側・registry・token・入口・認証設定には触れていない。
+
+### 確認できた事実
+- 01:17 JST の返信の失敗は、合成 peer の log で「固定の名前の peer が見つからない」error だった（log の 6 件目）。返信先が固定の名前だったことはスクリプトで確かめた。
+- 新しい隔離 relay（port 187xx、01:33:10〜01:34:06 JST、終了後に停止）での回帰:
+  - `verify.mjs` 9 件 PASS。
+  - 改名の回帰（手元の `.scratch/real-c/rename-check.mjs`、git 管理外）10 件 PASS。HTTP 側 peer を set_name で改名した後も、相関 ID つきの echo が戻った。合成 peer の log では返信 6 件が全て送信元 ID 宛てで、ERROR・SKIPPED は 0。
+  - `events-fixture.mjs` 12 件（E0〜E11）PASS。
+  - `RELAY_REPLY_TO` を渡した固定名の経路で `verify.mjs` 9 件 PASS。
+  - 停止後、使った port 4 個の listen は 0、残った process は 0。
+- 稼働中の隔離 relay での確認（01:36:34〜01:36:55 JST）: HTTP 側を通さず、隔離 broker に一時的な stdio peer を 1 個つないで往復した（手元の `.scratch/real-c/side-check.mjs`、git 管理外）。6 件 PASS。改名の前後とも echo が送信元へ戻った。
+- 差し替えの前後で変わらなかったもの: broker・HTTP 側・registry の listen pid、認証なしの POST /mcp が 401、HTTP 側の health 200、隔離 broker の peer 数 2。一時 peer は終了済み。
+- 保存 file の購読は 1 件のまま（配信待ち 0、破棄 0、file の更新時刻は 01:17 のまま）。Sam の回答には「旧試験購読は Sam 側停止済み」とあるが、手元の保存 file からは消えていない。消してよいかは未確認で、触っていない。
+
+### 変更ファイル
+- repo: `scripts/web-relay/testpeer.mjs`、`scripts/web-relay/relay.sh`、`docs/web-relay.md`、この文書。
+- git 管理外: 稼働中の隔離 relay の `testpeer.mjs`（控えあり）、`.scratch/real-c/` の確認用スクリプト 2 本、`.scratch/relay-c-013310/`（回帰の作業 dir。token が残るので不要になったら消す）。
+
+### 未実施・未検証（完了として扱わない）
+- 中継 peer の検査（`bridge-verify.mjs` B1〜B11）は今回実行していない。中継 peer の手順は `RELAY_REPLY_TO` を明示するので経路は従来と同じはずだが、未検証。
+- repo の `npm test`・typecheck・CI は今回実行していない（変更は試験スクリプトと文書だけ）。
+- Sam の HTTP MCP からの送信に対する相関返信（Sam が改名した状態）、Events による自動起動、本文照合、実セッションとの双方向の往復は未実証。
+- 01:16〜01:18 JST の 400・405 の原因は未確認。
+
+### 残作業・阻害要因
+- 次の窓（公開範囲・認証の一時変更）は Sam の指示が要る。今回は開けていない。
+- 隔離 relay の短期 token は 01:57 JST ごろ自動失効する設定（タイマーは動いたまま）。失効後の再発行には承認が要る。
+- 保存されたままの購読 1 件の扱いは Sam の判断待ち。
+- Issue #9・#7 の終了条件は未達。
+
+### 再開の手順
+1. Issue #9 の最新コメントと agent-messenger の未読（`sam` から）を読む。
+2. 稼働中の隔離 relay の状態を確かめる（process 4 個、認証なし 401、peer 数 2、合成 peer の log に `channel confirmed, ready`）。合成 peer を元へ戻すときは控えの `testpeer.mjs.pre-c-20261224-013634` を戻して合成 peer だけ再起動する。
+3. Sam の指示があれば、これまでと同じ手順（入口の一時切替、匿名の窓 10 分、どちらも自動復旧）で窓を開け、Sam が改名した状態の送信 1 通に対して、合成 peer の log に `reply N (sender id)` が ERROR なしで出ることと、Sam 側で相関返信が読めることを同じ窓の中で確かめる。
+4. 結果は秘密値・接続先を伏せて #9 とこの文書へ追記し、PR #21 の本文の「未実証」を更新する。
