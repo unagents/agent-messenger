@@ -44,7 +44,7 @@ broker の解決は `mcp` と同じ環境変数に従う（[setup.md](setup.md)�
 | HTTP session | `initialize` から `DELETE`・無通信の期限まで | HTTP client |
 | 購読 | `events/subscribe` から期限・`events/unsubscribe`・callback の 410 まで。state file に残り、再起動を越える | principal（token） |
 
-HTTP session を作る・消す・失うことは、peer にも購読にも触れない。session が 1 つも無くても peer は受信を続け、event は配信される。token を変えて起動すると、前の token の購読は読み込み時に捨てる。
+HTTP session を作る・消す・失うことは、peer にも購読にも触れない。session が 1 つも無くても peer は受信を続け、event は配信される。token を変えて起動すると、前の token の購読は読み込み時に動作中の状態から外す（state file から消える時点は「運用（失効・復旧）」を参照）。
 
 ## MCP Events
 
@@ -66,8 +66,8 @@ event は `message.received` の 1 種類。method は `events/list`・`events/s
 - `delivery.secret` は subscribe のたび必須（新規も、既存購読の更新も）。省略するか形式が違うと `-32602` で、既存の購読（secret・期限・旧 secret）は変わらない。callback の challenge に失敗した交換も保存しない。
 - 同じ principal・url の challenge は、通過後 `verifyCacheMs`（既定 10 分）の間は再送しない。その間の secret 交換は challenge なしで保存され、rotation の両方署名が始まる。cache が切れたあと、または `verifyCacheMs: 0` で cache を無効にした場合は、交換のときも challenge を送り、失敗すれば保存しない。
 - 同じ secret で subscribe し直すと、同じ購読 id のまま期限だけ更新する。dual-sign は始まらない。rotation の期間中に、いまの secret と同じ値で更新しても、期間は延びず、旧 secret も消えない。
-- secret を変えて subscribe し直すと、5 分間は直前の secret と新しい secret の両方で署名する。覚えている旧 secret は 1 つだけで、交換のたびに期間は 5 分へ戻る。期間中にさらに別の secret へ替えると（A→B→C）、署名は B と C だけで、A は直後から付かない。元の secret へ戻すと（A→B→A）、現行が A・直前が B になり、5 分間は A と B の両方で署名する（rotation はそこで終わらない）。期間を過ぎた配信、および期間を過ぎてから再起動したあとの配信には旧 secret の署名は無い。期間中に再起動しても、state file に残っている間は両方で署名する。
-- replay は提供しない。`events/subscribe` の戻り値の `cursor` は `null`、`truncated` は `false`（過去分を切り詰めて返すことはない）。
+- secret を変えて subscribe し直すと、5 分間は直前の secret と新しい secret の両方で署名する。覚えている旧 secret は 1 つだけで、交換のたびに期間は 5 分へ戻る。期間中にさらに別の secret へ替えると（A→B→C）、署名は B と C だけで、A は直後から付かない。元の secret へ戻すと（A→B→A）、現行が A・直前が B になり、5 分間は A と B の両方で署名する（rotation はそこで終わらない）。期間を過ぎた配信、および期間を過ぎてから再起動したあとの配信には旧 secret の署名は無い。期間中に再起動しても、state file に残っている間は両方で署名する（state file の `previousSecret` と `previousSecretUntil`。2 つの署名は `webhook-signature` に空白区切りで並ぶ）。
+- replay は提供しない。`events/subscribe` の戻り値の `cursor` は `null`、`truncated` は `false`（過去分を切り詰めて返すことはない）。更新の subscribe でも同じ。配信 body の `cursor` も常に `null` で、配信 body に `truncated` は無い。
 
 ### 配信
 
@@ -107,3 +107,28 @@ callback への POST（1 要求に 1 event、body は 256 KiB まで）:
 ## 停止
 
 SIGINT・SIGTERM で、HTTP を閉じ、送信中の配信を待ち、peer を閉じて終了する。配信待ちは state file に残り、次の起動で続きから送る。peer が名前を失って登録し直せないときは exit 1。
+
+## 運用（失効・復旧）
+
+- token の発行と失効は同じ操作で、`AGENT_MESSENGER_WEB_TOKEN` を新しい値にして `web` を再起動する。token は 1 個で、期限や複数 token は無い。確認は、旧 token で 401、新 token で `initialize` が通ること。
+- token を替えると principal が変わる。前の token の購読と配信待ちは、読み込み時に動作中の状態から外す（log に `removed N subscription(s) of a principal that no longer has access`）。state file から消えるのは、新 token の側で次に state file を保存したとき（たとえば subscribe）で、それまでに旧 token で起動し直すと購読・配信待ち・secret が state file から戻る。受け手は新 token で subscribe し直す。
+- 再起動で失われるのは HTTP session（旧 id は 404。`initialize` からやり直す）と verification cache（次の subscribe で challenge を送り直す）。購読・配信待ち・重複排除の記録は、token が同じなら state file から戻る。
+- 期限切れ・410・`events/unsubscribe` のあとに再開するには、新しく subscribe する。過去分は届かない。
+- state file が無ければ空の状態で起動する（購読は失われ、受け手が subscribe し直す）。壊れていれば起動しないので、退避するか直してから起動する。
+- `DELETE /mcp` の成功は 204。その session だけが終わり、peer と購読は変わらない。
+- `web` は送る側なので、`webhook-timestamp` の鮮度は受け手が検査する。
+
+### 公式仕様との差（未対応）
+
+MCP Events の公式仕様文書（2026-12-23 に取得した写し）と比べて、次の点が違う。
+
+| 項目 | 公式仕様 | `web` |
+|---|---|---|
+| capability の位置 | `capabilities.extensions["io.modelcontextprotocol/events"]` | `capabilities.events` |
+| `webhook-id` | `eventId` から導出しない | `eventId` と同じ値 |
+| callback 検証失敗の code | `-32027` | `-32015` |
+| callback の 410 | その配信だけ再送しない。購読には影響しない | 購読と配信待ちを消す |
+| 再送の上限 | 3〜5 回、10〜15 分以内を推奨 | 12 回、間隔は最長 5 分 |
+| 購読数の上限の code | `ResourceExhausted`（`-32025`）、`data.limit` つき | `-32000`、`data` なし |
+
+この表の各行は `packages/client/test/web-events-spec-diff.test.ts` が現在の動作として固定している。動作を変えるときは対応する試験も変える。
