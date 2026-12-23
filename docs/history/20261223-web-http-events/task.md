@@ -347,3 +347,8 @@ Tests  44 passed (44)
 - 後始末: 試験用の broker・`web` はプロセスグループごと止め、port 17931・17932 の listen は 0。試験用の token ファイルは削除した。node プロセス数は試行前と同じ 295。relay の pid（43718・43744）は変わらず、port 7910・7911 の `/health` は 200。
 - 残作業・阻害要因: `git()` に timeout を付けるかどうかの判断と編集は `mi04l763`（wt-web）の担当。Sam の返信待ちは変わらない。
 - 再開手順: (1) `check_messages` と PR #4・Issue #3 の新着を読む。(2) `git()` の修正が入ったら、同じ 2 条件（実 git・終わらない偽 git）で `web` の起動を再実測し、偽 git の条件でも `/health` が 200 になることを確かめる。(3) この節の commit はローカルのみで、push は `mi04l763` の担当。
+
+## 訂正（2026-12-23 14:15 JST、wt-web-int 独立レビュー）: 13:55 JST の節の branch 名
+
+- 13:55 JST の節の「対象」に書いた branch `feature/web-http-events` は誤り。`wt-web-int` の branch は `int/web-http-events-pr8-tests`（upstream の設定なし）。`git rev-parse --abbrev-ref HEAD` で読んだ。`mi04l763` の指摘による。HEAD `6464b1e` の記載は変わらない。
+- この Mac の `/usr/local/bin/gh`（x86_64）は `pr comment` と `pr view` が 12 分たっても終わらなかった（出力 0 バイト）。理由は未確認。PR の読み書きは `wt-web-int/.scratch/bin/gh-arm64` を使う。
