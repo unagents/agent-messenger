@@ -2,7 +2,21 @@
 
 `task.md` はメインだけが編集するので、この作業（担当名 jai-AM-B）の状況はこの文書に書く。Issue #11 の AM-B の引継ぎ（`issue-11-am-b.md`）とは別の作業。
 
-## 2026-12-24 07:14 JST 時点（最新）: 最小修正 1 件と再接続の試験を local commit。push・PR は未実施
+## 2026-12-24 07:21 JST 時点（最新）: PR #28 を作成済み。AM-A の統合待ち
+
+- PR #28（OPEN、未 merge）: https://github.com/unagents/agent-messenger/pull/28 。base `feature/web-http-events-resume`（作成時 `f481e02`）、head branch `feat/messenger-resume-b-session`。作成直後の読み戻しは MERGEABLE。
+- 修正・試験・`docs/web.md` の commit は `3518dee`（`3518deedfe08b030f82037cd17751a6303952c05`）。この節を入れた commit は文書だけの変更で、SHA は `git log --oneline -1` で読む。試験は取り直していない。
+- push は force なしで GitHub へ直接行い、続けて同じ SHA を Gitea（local の `origin`）へ push した。`3518dee` の push の前後で GitHub と Gitea の branch 一覧（`git ls-remote --heads`）は一致していた（前 95 本、後 96 本。増えた 1 本はこの branch）。統合 branch は前後とも `f481e02`。他の branch には push していない。
+- 下の 07:14 JST の節のうち「push・PR は未実施」と「残作業と再開手順」の 1・2 は古い。実施内容・確認できた事実・保証できない点・切り分け・検証・未実施・提案は、下の節のままで変わらない。
+
+### 残作業と再開手順
+
+1. AM-A が PR #28 をレビューして統合 branch へ merge する（独立レビューは未実施）。merge の前に、下の節の「未実施」を読む。
+2. GitHub 上で merge したら、統合 branch の新しい head を Gitea へも force なしで push する（`resume-a.md` の「次に push する前に必ず確かめる」）。
+3. この branch へ追加で push するときは、先に GitHub と Gitea の branch 一覧が一致することを確かめ、GitHub、Gitea の順に force なしで push する。
+4. 取り消すときは PR #28 を close し、branch `feat/messenger-resume-b-session` を GitHub と Gitea の両方から消す。
+
+## 2026-12-24 07:14 JST 時点（旧。上の節と食い違う箇所は上の節が正しい）: 最小修正 1 件と再接続の試験を local commit。push・PR は未実施
 
 - worktree `wt-am-b`、branch `feat/messenger-resume-b-session`、基点 `f481e02`（`feature/web-http-events-resume` に含まれる commit）。
 - 統合は AM-A。認証の入口（Bearer の検査）、常設 broker、実際の経路、稼働中の process、秘密の file には触れていない。新しい Issue は起こしていない。
