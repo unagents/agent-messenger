@@ -2,7 +2,32 @@
 
 旧 PR #4 は closed・未 merge。この文書は再開後の AM-C の作業記録で、旧経緯は同じ dir の `task.md`（編集しない）にある。実 URL・実ホスト名・token はここに書かない。
 
-## 2026-12-23 21:45 JST 頃（最新）
+## 2026-12-23 追記 2（最新。PR #16 作成後のレビュー観点の検査）
+
+- PR: #16（`feat/messenger-resume-c` → `feature/web-http-events-resume`、作成時の head `fc6fc44e04370c00666cefd52ae3196090cc34e0`、OPEN、mergeable）。この追記の commit で head は進む。
+- 独立レビュー: 別担当への委譲を 2 回試み、2 回とも報告本文なしで終わった。独立した第三者のレビューは未実施のまま。以下は実装者（AM-C）自身が同じ観点を再現試験と読取りで検査した結果で、独立レビューの代わりにはならない。
+- 再現試験は git 管理外の `amc-c-runs/review/zz-review.test.ts`（5 件、実行時だけ `packages/broker/test/` へ複写して削除済み）。
+
+| 観点 | 結果 | 確かめた方法 |
+|--|--|--|
+| `snap` の比較 | 同じ `boot` で `n` が小さい一覧だけ適用しない。等しい・大きい `n`、`boot` 違い、`snap` なし・null・文字列・空の `boot`・NaN・Infinity・文字列の `n` は適用する。どの場合も例外なし | 再現試験 14 通り |
+| 要求と応答の計数 | 同じ計数から取る（要求 n=1、次の応答 n=2、`boot` 同一）。新しい応答の後に届いた古い要求は、消えた peer を戻さない | 再現試験 |
+| 古い一覧を捨てた後 | origin の生存時刻は更新、replica は残る、応答は現在の一覧を返す。その後 origin が peer を落とした新しい一覧は従来どおり replica を消す | 再現試験 |
+| 永続化 | `snap` の記録は memory だけ（`state.ts` に `snap`・`boot` の記述なし） | 読取り |
+| mesh の MAC | `meshMac(token, nonce, id, port)` で、要求 body を入力にしていない | 読取り |
+| 既存試験の無変更 | `git diff 2f12789 fc6fc44 --stat -- packages` は `handlers.ts`・`mesh.ts`・新規 `mesh-order.test.ts` の 3 file だけ | 実行 |
+| 再実行 | `mesh.test.ts` + `mesh-order.test.ts` 3 回中 3 回合格（20 件）、broker 全体 1 回合格（230 件）、root `npm run typecheck` rc=0 | 実行 |
+
+検査で分かった、対策の限界（いずれも未対応）:
+
+1. 再起動した origin の、前の起動の一覧が新しい起動の一覧より後に届くと、`boot` が違うので適用される（前の起動の peer が一時的に戻る）。次に届いた新しい一覧で消えることは再現試験で確認した。修正前と同じ挙動で、今回の対策の対象外。
+2. 受け側の記録 `meshSnapSeen` は origin の id ごとに 1 件で、消す処理は無い（50 origin で 50 件）。
+3. origin が有限の巨大な `n` を送ると、同じ `boot` の間はそれより小さい `n` の一覧が適用されない（`n=1e308` の後の `n=7` は不適用）。その origin の再起動で解ける。
+4. 古いとして捨てた要求・応答に載っていた `moved`・`taken_at`・`protocols` も適用しない（messages の受理は行う）。これで takeover の伝播が遅れる経路があるかは試験していない。
+5. `mesh-order.test.ts` は修正を外すと 5 件とも失敗するが、うち 4 件は `meshSnap` が無いことによる TypeError で落ちる（順序の expect まで進まない）。順序の不具合そのものの再現は、修正前の反復実測（下の表）と到着順を固定した scene 2-ii の確認による。
+6. 旧 broker（`snap` を知らない）との混在は、新 broker 同士の実 HTTP の試験（`mesh.test.ts`）が通ることしか確かめていない。旧 broker 側が余分な field を拒否しないことは未確認。
+
+## 2026-12-23 21:45 JST 頃（追記 2 より前の状態。PR 作成直前）
 
 ### branch / worktree
 
@@ -69,7 +94,7 @@ scene だけを 1 file 内で反復する観測試験（毎回 broker を新規�
 
 ### 未検証・残件
 
-1. 独立レビューの結果は、この文書の次の追記に書く（この版を書いた時点では未実施）。
+1. 独立レビューは未実施のまま（委譲 2 回が報告なしで終了）。実装者自身の検査結果は上の追記 2 にある。
 2. `snap` を `packages/protocol` の `MeshSyncRequest` / `MeshSyncResponse` と仕様書へ載せるかどうかは未決定（今は broker 内の型で扱う。旧 broker は余分な field を無視する前提だが、旧 broker との混在は実機では試していない）。
 3. `mesh-held.test.ts` の固定 port は、同じ機械で試験を並走させると落ちうる。未対応。
 4. connect が遅れる OS 側の理由は未確認。
