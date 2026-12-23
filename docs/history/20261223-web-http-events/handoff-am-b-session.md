@@ -2,7 +2,15 @@
 
 `task.md` はメインだけが編集するので、この作業（担当名 jai-AM-B）の状況はこの文書に書く。Issue #11 の AM-B の引継ぎ（`issue-11-am-b.md`）とは別の作業。
 
-## 2026-12-24 07:21 JST 時点（最新）: PR #28 を作成済み。AM-A の統合待ち
+## 2026-12-24 07:27 JST 時点（最新）: AM-A への引継ぎとサムへの報告を送信済み。AM-B の作業は終了
+
+- agent-messenger で `jai-AM-A`（k2vt96ox）へ引継ぎ（PR #28、SHA、変更、検証、未実施、サーバー側で保証できない点、再発時の切り分け、提案）を送信した。`sam-http`（z4nrsw89）へ終了報告を送信した。どちらも送信の結果は `Message sent`（delivery: pull）。相手が読んだかは確認していない。
+- PR #28 の読み戻し（この節の commit を push する前）: state=OPEN、mergeable=MERGEABLE、head=de9f9ef、base=feature/web-http-events-resume 。この節の commit を push したあとの値は、この文書には書いていない（`gh pr view 28 --repo unagents/agent-messenger --json mergeable,headRefOid` で読む）。
+- この節を入れた commit は文書だけの変更。SHA は `git log --oneline -1` で読む。修正と試験の commit は `3518dee` のままで、試験は取り直していない。
+- 06:47 JST の timeout の原因は確定していない。
+- 残作業と再開手順、未実施の項目は下の 07:21 JST の節と 07:14 JST の節のままで変わらない。AM-B 側に残る作業は無い（AM-A のレビューと merge 待ち）。
+
+## 2026-12-24 07:21 JST 時点（旧。上の節と食い違う箇所は上の節が正しい）: PR #28 を作成済み。AM-A の統合待ち
 
 - PR #28（OPEN、未 merge）: https://github.com/unagents/agent-messenger/pull/28 。base `feature/web-http-events-resume`（作成時 `f481e02`）、head branch `feat/messenger-resume-b-session`。作成直後の読み戻しは MERGEABLE。
 - 修正・試験・`docs/web.md` の commit は `3518dee`（`3518deedfe08b030f82037cd17751a6303952c05`）。この節を入れた commit は文書だけの変更で、SHA は `git log --oneline -1` で読む。試験は取り直していない。
