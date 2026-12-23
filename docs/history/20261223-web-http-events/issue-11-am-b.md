@@ -1,0 +1,73 @@
+# Issue #11（AM-B）引継ぎ: web 起動時の git ハングと CLI stdout / 版表示
+
+- 担当: AM-B。worktree `wt-resume-b`、branch `feat/messenger-resume-b`、基点 `2f12789e6687cd05399e2caadef7c2b17b911395`。
+- PR 先: `feature/web-http-events-resume`（統合は AM-A）。master への merge、版の変更、publish、broker 設定の変更はしていない。
+- 共有の `task.md` は編集していない（編集の競合を避けるため、この文書を #11 専用の引継ぎにした）。
+
+## 最新状態（2026-12-23 20:50 JST）
+
+### 実施内容
+
+1. `packages/core/src/peer.ts`
+   - `git()` の `spawnSync` に `timeout: HELPER_TIMEOUT_MS`（3000 ms）と `killSignal: "SIGKILL"` を付け、try/catch で囲んだ。git が無い・非 0 終了・空出力・例外・時間切れのどれでも `null` を返す。
+   - `detectTty()` の `ps` にも同じ上限を付け、`r.error` または stdout 無しなら `null`。
+   - `HELPER_TIMEOUT_MS` を export した。
+2. `packages/cli/src/main.ts`
+   - 引数が `--version` だけのときは citty を通さず `process.stdout.write(VERSION + "\n")`。
+   - それ以外は `runMain(main, { showUsage })` で、usage を `renderUsage` の結果のまま stdout へ書く（consola を通さないので `[log] ` が付かない）。エラー文は従来どおり consola 経由で stderr。
+   - `web` の説明文に「この help の版は CLI loader の版、`web --version` は client の版」を足した。版の値は変えていない。
+3. 追加した試験（Sonnet への委譲で作成、AM-B が実物を読み実行して検査）
+   - `packages/core/test/helpers/fake-git.ts`（hang / fail / empty / none の偽 git。PATH は試験内だけで差し替え）
+   - `packages/core/test/git-root.test.ts`（6 件）
+   - `packages/client/test/web-git-hang.test.ts`（6 件。再登録の検査は AM-B が empty から hang の偽 git に変更）
+   - `packages/cli/test/ci-stdout.test.ts`（CI="1" / "true" / 未設定 × `--version` / `--help` / 不明コマンド、9 件）
+
+### 確認できた事実（macOS arm64、node v24.16.0、npm 11.13.0 での実測）
+
+旧版（src の 2 ファイルだけを基点に戻して build）:
+
+- `git-root.test.ts`: 4 成功 / 2 失敗。hang は `detectGitRoot` が 30.2 秒（偽 git の sleep 30 が終わるまで）、empty は `''` を返す。
+- `web-git-hang.test.ts`: 5 成功 / 1 失敗。hang は 15 秒待っても listen の行が出ない。
+- `CI=1` の `ci-stdout.test.ts` と `cli.test.ts`: 5 失敗 / 29 成功。`--version` の stdout は `[log] 0.13.1\n`。
+
+修正版:
+
+- `git-root.test.ts` 6/6。hang は 3.0 秒で `null`、偽 git のプロセスは残らない。
+- `web-git-hang.test.ts` 6/6。`/health` 200 まで real 0.1 秒、none 0.1 秒、fail 0.3 秒、empty 0.3 秒、hang 3.1 秒。どの条件でも認証付き `POST /mcp` の initialize が 200。hang の偽 git で broker を再起動して再登録させても `rev-parse --show-toplevel` の呼び出しは 1 回のまま。
+- `CI=1` / `CI=true` / `CI` 未設定で `ci-stdout.test.ts` と `cli.test.ts` は 34/34。
+- `CI=1 node packages/cli/dist/main.mjs --version` の stdout は `0.13.1\n`、stderr は空。`--help` の先頭に `[log] ` なし。不明コマンドは exit 1、usage は stdout、`[error] Unknown command ...` は stderr。
+- `npm run build` exit 0。`npm run typecheck` は `CI=1` と未設定の両方で exit 0。
+- `npm test` は `CI=1` と未設定の両方で exit 0（225 / 47 / 513 / 119 / 78 / 44、失敗 0）。
+
+### 2.1 の原因
+
+citty 0.1.6 は `--version`・`--help`・usage を `consola.log` で出す。consola 3.4.2 は `CI` が設定されていると BasicReporter を選び、各行に `[log] ` を付けて stdout に書く。`packages/cli/test/helpers.ts` の `cliEnv` は `CI` を親から引き継ぐので、`CI=1` の既存試験 `help / version` が落ちていた。試験は緩めていない。
+
+### 2.2 版の差の根拠（Sonnet の静的照合を AM-B が確認）
+
+- CLI `--version` と help 見出しは `packages/cli/package.json` の 0.13.1（CLI loader の版）。`web` に version が無いので citty が親の版を見出しに使う。
+- `web` の起動 log・MCP `serverInfo.version`・道具の説明は core / client の 0.14.4。
+- `docs/release-0.14.0.md`〜`release-0.14.4.md` が「cli の版は変えない（0.13.1）」と記録し、`packages/cli/test/cli.test.ts` が `VERSION` を `0.13.1` に固定、`plugin-version.test.ts` が plugin の版を CLI の版に合わせている。package ごとに別の版を持つ運用で、値の誤りではない。
+- ただし `web --help` の見出しは動く client の版ではないので、説明文に注記を足した。
+- 読み取りだけの結論: `agent-messenger web --version` は client の `web.mjs` に渡り 0.14.4 を出す（package の取得が走る経路なので未実行）。
+
+### 未実施・未検証
+
+- Linux での実行（この担当の実測は macOS arm64 だけ）。
+- native（Perry）client の build と実行。`spawnSync` の `timeout` / `killSignal` が Perry で同じに働くかは未確認。
+- 実物の `git` が実際に止まる環境での `web` 起動（偽 git での実測だけ）。
+- `agent-messenger web --version` の実行。
+- broker の mesh のフレークは AM-C 担当で、扱っていない。この担当の 4 回の `npm test`（CI=1・未設定 各 2 回）では失敗 0。
+
+### 設計の判断
+
+- 上限 3000 ms: 通常の `git rev-parse` は 0.3 秒以内（実測）。上限を超えたら git root なしで登録する。git root は peer の表示・絞り込み用で、メッセージの送受信には不要。
+- `SIGKILL`: 止まった git は SIGTERM に応じないことがある。
+- 時間切れのとき子の git が生んだ孫プロセスまでは止めない（`spawnSync` は直接の子だけを kill する）。
+
+### 残作業と再開手順
+
+1. 独立レビューの指摘を反映する。
+2. GitHub へ branch `feat/messenger-resume-b` を push し、`feature/web-http-events-resume` 向けの子 PR を作る。
+3. Issue #11 に結果を「Sam宛・AM-B」で記録する。
+4. 再実測の手順: `npm run build && npm run typecheck`、`CI=1 npm test`、`env -u CI npm test`。旧版の再現は `git stash push -- packages/core/src/peer.ts packages/cli/src/main.ts` の後に build して `packages/core` の `npx vitest run test/git-root.test.ts`、`packages/client` の `npx vitest run test/web-git-hang.test.ts`、`packages/cli` の `CI=1 npx vitest run test/ci-stdout.test.ts test/cli.test.ts`。終わったら `git stash pop` と build。
