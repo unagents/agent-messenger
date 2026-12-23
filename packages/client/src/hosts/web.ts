@@ -177,9 +177,10 @@ export async function startWeb(options: StartWebOptions = {}): Promise<WebHandle
   });
   const registry = client.registry;
   dispatcher.setRequestHandler("tools/list", () => ({ tools: registry.list() }));
-  dispatcher.setRequestHandler("tools/call", async (params: unknown): Promise<ToolResult> => {
+  dispatcher.setRequestHandler("tools/call", async (params: unknown, ctx?: RequestContext): Promise<ToolResult> => {
     const p = (params ?? {}) as { name?: string; arguments?: Record<string, unknown> };
-    return registry.call(p.name ?? "", p.arguments ?? {});
+    // the HTTP client went away before the reply: check_messages puts what it took back as unread (form 114 (6))
+    return registry.call(p.name ?? "", p.arguments ?? {}, { signal: ctx?.signal });
   });
   const who = (ctx?: RequestContext): string => requirePrincipal(ctx?.principal);
   dispatcher.setRequestHandler("events/list", () => hub.list());
