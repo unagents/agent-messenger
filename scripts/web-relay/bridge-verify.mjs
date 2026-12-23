@@ -14,6 +14,13 @@ for (const k of ["BRIDGE_B_DIR", "BRIDGE_B_BROKER_PORT", "BRIDGE_LOG"])
     console.error(`bridge-verify: ${k} が要る`);
     process.exit(2);
   }
+{
+  const n = Number(process.env.BRIDGE_B_BROKER_PORT);
+  if (!Number.isInteger(n) || n < 1 || n > 65535 || (n >= 7900 && n <= 7999)) {
+    console.error("bridge-verify: BRIDGE_B_BROKER_PORT は使えない（79xx は常設の環境が使う）");
+    process.exit(2);
+  }
+}
 const redact = makeRedact();
 let failed = 0;
 function check(no, name, ok, detail = "") {

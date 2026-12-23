@@ -156,7 +156,8 @@ class Side {
     return ok;
   }
   async send(body) {
-    const s = await this.tool("send_message", { to: this.c.allow, message: body });
+    // id を固定したときは id 宛てに送る（同名の別 peer へ届かないようにする）
+    const s = await this.tool("send_message", { to: this.c.allowId ?? this.c.allow, message: body });
     if (s?.isError) throw new Error(`${this.label}: send_message failed`);
   }
 }

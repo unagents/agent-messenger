@@ -40,7 +40,10 @@ gen_token() {
 # 起動用の環境: AGENT_MESSENGER_* / CLAUDE_CODE_MESSAGING_* を全て消し、隔離 broker だけを向ける
 setup_env() {
   local k
-  for k in $(env | grep -oE '^(AGENT_MESSENGER_|CLAUDE_CODE_MESSAGING_)[A-Za-z_0-9]*'); do unset "$k"; done
+  for k in $(env | grep -oE '^(AGENT_MESSENGER_|CLAUDE_CODE_MESSAGING_|NPM_CONFIG_|npm_config_)[A-Za-z_0-9]*'); do unset "$k"; done
+  # 呼び出し側の proxy・node の追加設定を子へ渡さない（loopback 宛ての通信を外へ回さない）
+  unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy NODE_OPTIONS NODE_EXTRA_CA_CERTS
+  export NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost
   umask 077
   [ -s "$D/versions.env" ] || _die "versions.env が無い。先に pack.sh を実行する"
   . "$D/versions.env"

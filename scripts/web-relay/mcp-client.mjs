@@ -9,6 +9,16 @@ if (!process.env.RELAY_DIR) {
 export const DIR = resolve(process.env.RELAY_DIR);
 export const WP = Number(process.env.RELAY_WEB_PORT ?? 17911);
 export const BP = Number(process.env.RELAY_BROKER_PORT ?? 17910);
+/** 常設の環境が使う 79xx と、数字でない port を拒否する（relay.sh を通さない単体実行でも効かせる） */
+export function assertPort(p, label) {
+  const n = Number(p);
+  if (!Number.isInteger(n) || n < 1 || n > 65535 || (n >= 7900 && n <= 7999)) {
+    console.error(`${label}: port ${p} は使えない（79xx は常設の環境が使う）`);
+    process.exit(2);
+  }
+}
+assertPort(WP, "RELAY_WEB_PORT");
+assertPort(BP, "RELAY_BROKER_PORT");
 export const WEB_NAME = process.env.RELAY_WEB_NAME ?? "relay-web";
 export const PEER_NAME = process.env.RELAY_PEER_NAME ?? "relay-test-peer";
 export const MCP_URL = `http://127.0.0.1:${WP}/mcp`;
