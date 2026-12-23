@@ -17,6 +17,8 @@ export type { BrokerInfo } from "./broker-info.js";
 export type { LinkState, LinkStateEvent, MessengerClient, MessengerClientOptions, SendResult } from "./messenger.js";
 export type { PeerProtocolFilter, ProtocolDetail, ProtocolInfo, ProtocolPeer } from "./protocols.js";
 export type { InboundMessage, MessageHandler, Notifier } from "./inbox.js";
+/** @internal (the web host's events): a message handler that resolves with this leaves the message unread. */
+export { KEEP_UNREAD } from "./inbox.js";
 export type { PeerState } from "./peer.js";
 export { ABORTED, CodedError } from "./peer.js";
 export { BROKER_TOO_OLD_MESSAGE } from "./event-stream.js";

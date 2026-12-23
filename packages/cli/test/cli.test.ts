@@ -63,7 +63,7 @@ describe("help / version", () => {
     const env = cliEnv({ url: "http://127.0.0.1:1/", requests: [] } as unknown as MockRegistry, pkgs);
     const h = await runCli(["--help"], env);
     expect(h.status).toBe(0);
-    for (const c of ["mcp", "broker", "status", "peers", "send", "discover"]) expect(h.stdout).toMatch(new RegExp(`\\b${c}\\b`));
+    for (const c of ["mcp", "web", "broker", "status", "peers", "send", "discover"]) expect(h.stdout).toMatch(new RegExp(`\\b${c}\\b`));
     expect(h.stdout).toMatch(/USAGE/);
     const v = await runCli(["--version"], env);
     expect(v.status).toBe(0);
@@ -471,5 +471,44 @@ describe("status / peers / send / discover (real client package, TypeScript brok
     const r = await runCli(["status"], { ...env, AGENT_MESSENGER_PORT: String(broker.port + 2) });
     expect(r.status).toBe(1);
     expect(r.stdout.trim()).toBe(`Broker at http://127.0.0.1:${broker.port + 2} (via env) is not running.`);
+  });
+});
+
+describe("web sub-command", () => {
+  let registry: MockRegistry;
+  let stubs: string;
+  beforeAll(async () => {
+    registry = await startRegistry();
+    stubs = tmp("am-cli-web-stubs-");
+  });
+  afterAll(async () => {
+    await registry.close();
+    rmSync(stubs, { recursive: true, force: true });
+  });
+
+  it("runs the web entry of the node client with its arguments, not the stdio entry", async () => {
+    registry.publish(clientStub(stubs, "1.0.0"));
+    const pkgs = tmp("am-cli-pkgs-");
+    try {
+      const r = await runCli(["web", "--host", "127.0.0.1", "--port", "0"], cliEnv(registry, pkgs, { AGENT_MESSENGER_CLIENT_SPEC: "1.0.0" }));
+      expect(r.status, r.stderr).toBe(0);
+      expect(r.stdout).toMatch(/node-web v1\.0\.0 argv=\["--host","127\.0\.0\.1","--port","0"\]/);
+      expect(r.stdout).not.toMatch(/node-client|native-client/);
+    } finally {
+      rmSync(pkgs, { recursive: true, force: true });
+    }
+  });
+
+  it("fails with a reason when the cached client is too old to have a web entry", async () => {
+    registry.publish(clientStub(stubs, "0.9.0", { web: false }));
+    const pkgs = tmp("am-cli-pkgs-");
+    try {
+      const r = await runCli(["web"], cliEnv(registry, pkgs, { AGENT_MESSENGER_CLIENT_SPEC: "0.9.0" }));
+      expect(r.status).toBe(1);
+      expect(r.stderr).toMatch(/has no web entry/);
+      expect(r.stdout).not.toMatch(/node-client|node-web/);
+    } finally {
+      rmSync(pkgs, { recursive: true, force: true });
+    }
   });
 });

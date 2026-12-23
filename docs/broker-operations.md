@@ -15,6 +15,7 @@
 
 - 参加するのは `AGENT_MESSENGER_MESH=on` で起動した broker のみ。相手は設定ファイル無しで UDP 発見により見つける。fallback の broker（`AGENT_MESSENGER_FALLBACK=1` または `startBroker({ fallback: true })`）は `AGENT_MESSENGER_MESH` の値に依らず常に参加する（0.14.0〜）。
 - 同期は `POST /mesh/sync`（全 mesh broker が相互に送る）。自分に直接登録された peer を送り、相手の peer を受け取る。相手の peer 宛の未配信メッセージも一緒に転送し、相手が受理してから手元で破棄する。
+- 同期の要求と応答は、peer 一覧に任意の `snap`（`boot` = broker の 1 回の起動を表す値、`n` = その起動で一覧を送るたびに 1 増える数）を載せる。受けた broker は、同じ送り元・同じ `boot` で、適用済みの一覧より `n` が小さい一覧を適用しない（peer・protocol 定義・名前の受け継ぎの情報を捨て、送り元の生存だけ記録する。メッセージの受理と応答は行う）。`boot` が違う一覧（送り元の再起動）と `snap` の無い一覧（`snap` を知らない broker）は到着順に適用する。`snap` の記録は memory だけで、再起動で消える。
 - 片側が停止中でも、もう一方は送受信を続ける。停止側の peer 宛メッセージは手元に積まれ、復帰後の次の同期で届く。複製 peer は元 broker の同期が途絶えて `AGENT_MESSENGER_MESH_PEER_TTL_MS` 経つと消える。
 - 相手の見つけ方: mesh broker は起動時に 1 回 probe し、以後 `AGENT_MESSENGER_MESH_ANNOUNCE_MS` ごとに UDP で自分を告知（announce）する。受けた broker は **同じ token の broker だけ**を相手にする。token は UDP に流さず、token を鍵にした HMAC で照合する。token が違う broker は相手にならない（broker ログに `token mismatch` を 1 回出す）。
 - 相手の失効: announce が途絶えて告知間隔の 3 倍 + 5 秒を過ぎ、かつ直近の同期も失敗している相手を一覧から外す。UDP だけが落ちて同期が通っている間は残る。複製した peer の寿命（`AGENT_MESSENGER_MESH_PEER_TTL_MS`）とは別の時計。
