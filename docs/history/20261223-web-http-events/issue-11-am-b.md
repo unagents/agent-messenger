@@ -87,3 +87,16 @@ citty 0.1.6 は `--version`・`--help`・usage を `consola.log` で出す。con
 - 残り: PR #15 のレビュー対応と、統合 branch への取り込み（AM-A 担当）。master への merge と正式 release はしていない。
 - 再開手順: `wt-resume-b` で `git status` と `gh pr view 15 -R unagents/agent-messenger` を確認し、指摘があればこの branch に commit を足して push する。
 - Issue #11 へ「Sam宛・AM-B」の完了報告を投稿した（終了条件 1〜3 の照合、未検証の一覧、レビュー中の指定外の `-v` 実行の報告、上限 3 秒の判断依頼）。上の「残作業と再開手順」の 1〜3 は済み。Issue の checkbox と close は Sam の判断に任せ、触れていない。
+
+## 追加実測: Linux と TTY（2026-12-23、head `1f76e0b` が対象）
+
+上の「未実施・未検証」のうち Linux と TTY の 2 項目は、この節が最新。他の項目は未検証のまま。
+
+- 環境: 使い捨ての Docker container（`node:24-bookworm`、Linux aarch64、node v24.24.0、root で実行）。`git archive` の写しを container 内で git repo にして使った。常設 broker には接続していない。
+- HEAD: `npm ci`、`npm run build`、`npm run typecheck` は exit 0。`CI=1 npm test` と `env -u CI npm test` はどちらも exit 1 で、件数は 225 / 47 / 512 成功・1 失敗（513 中）/ 119 / 78 / 44。失敗は `packages/client/test/web-events.test.ts` の「a 410 removal that could not be written comes back after a restart and ends again on the next 410」の 1 件だけ（496 行の断言）。この担当が追加した試験（`git-root`、`web-git-hang`、`ci-stdout`）に失敗は無い。
+- 同じ試験ファイルを基点 `2f12789` でも実行した: 基点も HEAD も root で 2 回ずつ、同じ 1 件が失敗（29 成功 / 1 失敗）。この担当の変更より前からある失敗で、macOS arm64 では出ていない。原因は未特定。`web-events.test.ts` はこの担当の変更ファイルではないので直していない。
+- container 内の一般ユーザー（node）での実行は exit 1 で試験結果の行を得られず、root 以外で通るかは未確定。
+- Linux で `CI=1` と未設定の `--version` の stdout はどちらも `0.13.1` と改行の 7 byte。
+- TTY（macOS、`script` の疑似端末）: `--help` は `CI=1` と未設定のどちらも色付き（ANSI あり）で、`[log] ` は付かない。
+- 未検証のまま: Linux x64、Linux の一般ユーザーでの実行、native（Perry）client、実物の git が止まる環境、`agent-messenger web --version`。
+- 再実測: `git archive HEAD | docker run -i --rm node:24-bookworm bash -c '...'` で写しを展開し、`npm ci && npm run build && npm run typecheck`、`CI=1 npm test`、`env -u CI npm test`。
