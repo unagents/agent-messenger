@@ -86,3 +86,4 @@ citty 0.1.6 は `--version`・`--help`・usage を `consola.log` で出す。con
 - この節の追記 commit は文書だけの変更で、コードと試験は `e1d68e3` と同じ。
 - 残り: PR #15 のレビュー対応と、統合 branch への取り込み（AM-A 担当）。master への merge と正式 release はしていない。
 - 再開手順: `wt-resume-b` で `git status` と `gh pr view 15 -R unagents/agent-messenger` を確認し、指摘があればこの branch に commit を足して push する。
+- Issue #11 へ「Sam宛・AM-B」の完了報告を投稿した（終了条件 1〜3 の照合、未検証の一覧、レビュー中の指定外の `-v` 実行の報告、上限 3 秒の判断依頼）。上の「残作業と再開手順」の 1〜3 は済み。Issue の checkbox と close は Sam の判断に任せ、触れていない。
