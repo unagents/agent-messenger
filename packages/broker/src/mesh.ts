@@ -5,7 +5,7 @@ import {
   type MeshSyncRequest,
   type MeshSyncResponse,
 } from "@unagents/messenger-protocol";
-import type { BrokerHandlers } from "./handlers.js";
+import type { BrokerHandlers, MeshSnapped } from "./handlers.js";
 import { log } from "./log.js";
 
 export interface MeshOptions {
@@ -111,6 +111,7 @@ export class Mesh {
       messages: origin ? handlers.meshOutbox(origin) : [],
       ...(protocols.length ? { protocols } : {}),
       ...handlers.meshTakeovers(),
+      ...handlers.meshSnap(),
     };
     let res: MeshSyncResponse;
     try {
@@ -127,8 +128,11 @@ export class Mesh {
     if (res.id === id) return this.setLink(url, "self");
     const learned = this.origins.get(url) !== res.id;
     this.origins.set(url, res.id);
-    handlers.meshApplyPeers(res.id, res.peers ?? [], res.moved, res.taken_at);
-    handlers.meshApplyProtocols(res.id, res.protocols ?? []);
+    // an answer built before a list this broker already applied (the other side's own request overtook it) is not applied
+    if (!handlers.meshStale(res.id, (res as MeshSyncResponse & MeshSnapped).snap)) {
+      handlers.meshApplyPeers(res.id, res.peers ?? [], res.moved, res.taken_at);
+      handlers.meshApplyProtocols(res.id, res.protocols ?? []);
+    }
     handlers.meshDrop(res.accepted ?? []);
     // first answer from this broker: messages queued for its peers can go now
     if (learned && handlers.meshOutbox(res.id).length) this.again = true;
