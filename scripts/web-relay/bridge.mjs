@@ -3,6 +3,8 @@
 // - 宛先は固定の 1 件ずつ。本文から宛先を決めない。相関 ID は本文に入れて運ぶ（本文は書き換えない）。
 // - 受信の束は「件数」と各件の見出し行で検査し、合わなければ束ごと捨てる（本文に偽の見出しを入れる注入を通さない）。
 //   そのため本文に空行で挟んだ `---` を含む通信は転送されない。
+// - 許可する相手の id は起動時に list_peers で 1 件へ固定する（名前が 0 件・複数件、指定した id と名前が合わないときは起動しない）。
+// - 転送は at-most-once。送信に失敗した 1 件は送り直さず、件数だけ log に出す。
 // - peer の一覧は中継しない。log は件数と文字数だけで、本文・token は出さない。
 // 必須: RELAY_DIR（A 側の作業 dir） BRIDGE_B_DIR BRIDGE_B_BROKER_PORT BRIDGE_B_WEB_PORT BRIDGE_B_REGISTRY_PORT BRIDGE_B_PEER
 // 任意: BRIDGE_NAME(relay-bridge) BRIDGE_A_PEER(RELAY_WEB_NAME または relay-web) BRIDGE_A_PEER_ID BRIDGE_B_PEER_ID RELAY_*_PORT（A 側）
@@ -46,6 +48,21 @@ if (cfg.A.dir === cfg.B.dir || cfg.A.bp === cfg.B.bp) {
 
 const text = (r) => (r?.content ?? []).map((c) => c.text ?? "").join("\n");
 const HEAD = /^From (?:(.+) \(([A-Za-z0-9_-]+)\)|([A-Za-z0-9_-]+?))(?:@\S+)? at \S+:$/;
+
+/** list_peers の文面を peer ごとの欄（ID・Name など）に分ける */
+export function peersOf(t) {
+  return t
+    .split(/\n\s*\n/)
+    .map((b) => {
+      const f = {};
+      for (const l of b.split("\n")) {
+        const i = l.indexOf(": ");
+        if (i > 0) f[l.slice(0, i).trim()] = l.slice(i + 2).trim();
+      }
+      return f;
+    })
+    .filter((f) => f.ID);
+}
 
 /** check_messages の文面を件ごとに分ける。件数や見出しが合わなければ null（束ごと捨てる） */
 export function parseBatch(t) {
@@ -113,7 +130,27 @@ class Side {
     if (!confirm) throw new Error(`${this.label}: kind=confirm が 120 秒以内に来ない`);
     const c = await this.tool("confirm_channel", { token: confirm.params.meta.token });
     if (c?.isError) throw new Error(`${this.label}: confirm_channel failed`);
+    await this.resolveAllow();
     console.error(`bridge: ${this.label} ready`);
+  }
+  /** 許可する相手（送信元 = 宛先）の id を起動時に 1 件へ固定する。定まらなければ起動しない */
+  async resolveAllow() {
+    let peers = [];
+    let hits = [];
+    for (let i = 0; i < 20 && hits.length === 0; i++) {
+      if (i > 0) await sleep(1500);
+      const r = await this.tool("list_peers", { scope: "all" });
+      peers = r?.isError ? [] : peersOf(text(r));
+      hits = peers.filter((f) => f.Name === this.c.allow);
+    }
+    if (this.c.allowId) {
+      // id を指定したとき: その id の peer が 1 件あり、名前も合うこと（同名の別 peer があっても id で決まる）
+      const byId = peers.filter((f) => f.ID === this.c.allowId);
+      if (byId.length !== 1 || byId[0].Name !== this.c.allow) throw new Error(`${this.label}: 指定した id の peer が無い、または名前が合わない`);
+      return;
+    }
+    if (hits.length !== 1) throw new Error(`${this.label}: 許可する相手の名前が ${hits.length} 件で、1 件に定まらない（id を指定する）`);
+    this.c.allowId = hits[0].ID;
   }
   request(method, params) {
     const id = this.next++;
@@ -147,7 +184,7 @@ class Side {
     }
     const ok = [];
     for (const it of items) {
-      if (it.name === this.c.allow && (!this.c.allowId || it.id === this.c.allowId) && it.body) ok.push(it.body);
+      if (it.name === this.c.allow && it.id === this.c.allowId && it.body) ok.push(it.body);
       else {
         this.dropped++;
         console.error(`bridge: ${this.label} dropped 1 (許可した送信元でない、または本文が空) total_dropped=${this.dropped}`);
@@ -156,8 +193,9 @@ class Side {
     return ok;
   }
   async send(body) {
-    // id を固定したときは id 宛てに送る（同名の別 peer へ届かないようにする）
-    const s = await this.tool("send_message", { to: this.c.allowId ?? this.c.allow, message: body });
+    // 起動時に固定した id 宛てに送る（同名の別 peer へ届かないようにする）
+    if (!this.c.allowId) throw new Error(`${this.label}: 宛先の id が未確定`);
+    const s = await this.tool("send_message", { to: this.c.allowId, message: body });
     if (s?.isError) throw new Error(`${this.label}: send_message failed`);
   }
 }
@@ -180,6 +218,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     console.error(`bridge: start failed: ${String(e.message ?? e).slice(0, 200)}`);
     shutdown(1);
     await sleep(3000);
+    process.exit(1); // 起動に失敗したら ready を出さない
   }
   console.error("bridge: ready");
   while (!stopping) {
@@ -187,14 +226,22 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       [A, B],
       [B, A],
     ]) {
+      let bodies = [];
       try {
-        for (const body of await from.poll()) {
+        bodies = await from.poll();
+      } catch (e) {
+        console.error(`bridge: ${String(e.message ?? e).slice(0, 200)}`);
+      }
+      // 1 件ずつ送る。失敗した 1 件は送り直さない（二重送信を避ける。at-most-once）。残りは続けて送る
+      for (const body of bodies) {
+        try {
           await to.send(body);
           from.forwarded++;
           console.error(`bridge: ${from.label}->${to.label} forwarded ${from.forwarded} (${body.length} chars)`);
+        } catch {
+          from.lost = (from.lost ?? 0) + 1;
+          console.error(`bridge: ${from.label}->${to.label} lost 1 (送信に失敗。送り直さない。${body.length} chars) total_lost=${from.lost}`);
         }
-      } catch (e) {
-        console.error(`bridge: ${String(e.message ?? e).slice(0, 200)}`);
       }
     }
     await sleep(1500);

@@ -65,7 +65,7 @@ const del = await http("DELETE", undefined, { session, token });
 check(8, "DELETE /mcp で session 終了", del.status >= 200 && del.status < 300, `status=${del.status}`);
 
 const after = await http("POST", { jsonrpc: "2.0", id: 99, method: "tools/list" }, { session, token });
-check(9, "終了後の session id での呼び出しが拒否される", after.status === 404 || after.status === 400, `status=${after.status}`);
+check(9, "終了後の session id での呼び出しが拒否される", after.status === 404, `status=${after.status}`);
 
 console.log(`${failed === 0 ? "VERIFY OK" : "VERIFY FAILED"}${rotated ? " (rotated)" : ""}: ${failed} failed`);
 process.exit(failed === 0 ? 0 : 1);

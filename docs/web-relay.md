@@ -9,6 +9,7 @@
 - 作業 dir は必ず `RELAY_DIR` で指定する（既定値は無い。repo 内の `.scratch/<名前>/` など git 管理外の場所を勧める。state・token・log・pid・npm cache・インストール先は全てこの下）。
 - port は環境変数で替えられる。既定は broker 17910 / web 17911 / registry 17921（`RELAY_BROKER_PORT` `RELAY_WEB_PORT` `RELAY_REGISTRY_PORT`）。79xx は常設の環境が使うので拒否する。
 - bind は 127.0.0.1 のみ。HTTPS 終端は別途、合意済みの経路で前段に置く（この repo のスクリプトは公開を行わない）。
+- 外向きの通信が 1 種類ある。疑似 registry（`registry.mjs`）は `@unagents/*` 以外のパッケージの取得を公開の npm registry へ中継する（読み取りだけ）。それ以外の通信は loopback だけ。
 - 許可ホスト（`AGENT_MESSENGER_WEB_ALLOWED_HOSTS`）は、前段を置く場合だけ `RELAY_ALLOWED_HOSTS` で渡す。未指定なら設定しない。
 
 ## 手順
@@ -30,7 +31,7 @@ bash $S/relay.sh stop
 ## 接続
 
 - URL: `http://127.0.0.1:<web port>/mcp`（既定 17911）
-- 認証: `Authorization: Bearer <token>`。token は `$RELAY_DIR/web-token`（0600）にあり、標準出力・log・コマンド引数には出さない。
+- 認証: `Authorization: Bearer <token>`。token は `$RELAY_DIR/web-token`（0600）にあり、標準出力・log・コマンド引数には出さない。起動する子プロセスの環境変数には載るので、同じ user のプロセスからは読める。
 - 起動時に `AGENT_MESSENGER_*` と `CLAUDE_CODE_MESSAGING_*` を全て unset し、`AGENT_MESSENGER_DISCOVERY=off`、config・client state は作業 dir 内の存在しない file へ向ける。これで常設の broker（LAN 上）に接続しない。PATH は node の dir とシステムの dir だけにする。
 
 ## 検査
@@ -71,7 +72,10 @@ node $S/events-fixture.mjs                                 # fixture の port: R
 
 - 宛先は固定で、本文から宛先を決めない。`send_message` に相関用の欄は無いので、相関 ID は本文に入れて運ぶ（本文は書き換えない）。
 - 受信の束は件数と各件の見出し行で検査し、合わなければ束ごと捨てる（本文に偽の見出しを入れる注入を通さない）。このため、空行で挟んだ `---` を本文に含む通信は転送されない。
+- 許可する相手の id は起動時に `list_peers` で 1 件へ固定し、以後は id で照合・送信する。名前が 0 件または複数件のとき、`BRIDGE_A_PEER_ID` / `BRIDGE_B_PEER_ID` で指定した id の peer が無い・名前が合わないときは、`bridge: ready` を出さずに終了 code 1 で終わる。同名の peer が複数ある broker では id を必ず指定する。
+- 転送は at-most-once。受信は取得と同時に既読になるので、送信に失敗した 1 件は失われる（送り直さない。`lost 1` と件数だけ log に出す）。
 - peer の一覧は中継しない。log は件数と文字数だけで、本文・token は出さない。
+- `relay.sh stop` は中継 peer を止めない。起動時に pid を控え、その pid へ TERM を送って止める（下の例）。
 - `side.sh <cmd...>` は、`env.sh` の隔離環境のまま任意のコマンドを 1 個の隔離 broker 向けに起動する。
 
 ```bash
@@ -82,6 +86,7 @@ RELAY_DIR=$A RELAY_REPLY_TO=relay-bridge bash $S/relay.sh start          # 試�
 env $BE RELAY_DIR=$B RELAY_REPLY_TO=relay-bridge bash $S/relay.sh start
 RELAY_DIR=$A BRIDGE_B_DIR=$B BRIDGE_B_BROKER_PORT=18910 BRIDGE_B_WEB_PORT=18911 BRIDGE_B_REGISTRY_PORT=18921 \
   BRIDGE_B_PEER=relay-test-peer node $S/bridge.mjs > $A/logs/bridge.log 2>&1 &    # log に `bridge: ready` が出るまで待つ
+echo $! > $A/bridge.pid
 RELAY_DIR=$A BRIDGE_B_DIR=$B BRIDGE_B_BROKER_PORT=18910 BRIDGE_LOG=$A/logs/bridge.log node $S/bridge-verify.mjs   # 項番 B1〜B11
 ```
 
@@ -92,7 +97,8 @@ RELAY_DIR=$A BRIDGE_B_DIR=$B BRIDGE_B_BROKER_PORT=18910 BRIDGE_LOG=$A/logs/bridg
 ## 後片付け
 
 ```bash
-bash $S/relay.sh stop      # 各 process を process group ごと止める
+kill "$(cat $A/bridge.pid)"  # 中継 peer を起こした場合だけ。先に止める
+bash $S/relay.sh stop      # 各 process を process group ごと止める（A・B それぞれの RELAY_DIR と port で実行）
 bash $S/relay.sh status    # listeners が 0 であること
 ```
 

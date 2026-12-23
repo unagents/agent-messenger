@@ -109,9 +109,9 @@ try {
     const before = attempts.length;
     const nonce2 = `evt-${randomBytes(6).toString("hex")}`;
     await callTool(session, "send_message", { to: PEER_NAME, message: `fixture ${nonce2}` });
-    await waitEcho(session, nonce2); // 着信は届いたが event にはならない
-    await sleep(2000);
-    check(11, "購読解除後の着信は webhook にならない", attempts.length === before, `解除前 ${before} 件、解除後 ${attempts.length} 件`);
+    const echo2 = await waitEcho(session, nonce2); // 着信は届いたが event にはならない（着信が無ければ検査にならないので FAIL）
+    await sleep(5000);
+    check(11, "購読解除後の着信は webhook にならない", echo2.ok && attempts.length === before, `着信の確認=${echo2.ok}、解除前 ${before} 件、解除後 ${attempts.length} 件`);
     subId = null;
   }
 } catch (e) {
@@ -124,7 +124,8 @@ try {
 }
 if (unmeasured) {
   console.log(`UNMEASURED: ${redact(unmeasured)}`);
-  process.exit(3);
+  if (failed > 0) console.log(`EVENTS FAILED: ${failed} failed`);
+  process.exit(failed === 0 ? 3 : 1);
 }
 console.log(`${failed === 0 ? "EVENTS OK" : "EVENTS FAILED"}: ${failed} failed`);
 process.exit(failed === 0 ? 0 : 1);
