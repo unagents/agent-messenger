@@ -389,14 +389,25 @@ describe("web: events specification, the points brought in line and the differen
     expect(stored().deliveries).toHaveLength(0);
   });
 
-  it("retry bound (remaining difference): 12 attempts by default before the event is dropped; the specification suggests 3 to 5 (SHOULD)", async () => {
+  it("retry bound: an explicit maxAttempts still overrides the default (12, the previous default)", async () => {
+    const rec = recorder();
+    rec.answer = () => 500;
+    const h = hub(rec, { retryMinMs: 1, retryMaxMs: 2, maxAttempts: 12 });
+    await h.subscribe(P, sub(URL_A, newSecret()));
+    h.publish(ev("k4x"));
+    expect(await until(() => h.stats().dropped === 1)).toBe(true);
+    expect(rec.events()).toHaveLength(12);
+    expect(h.stats()).toMatchObject({ subscriptions: 1, queued: 0 });
+  });
+
+  it("retry bound: 5 attempts by default (the first send included) before the event is dropped, within the 3 to 5 the specification suggests (SHOULD)", async () => {
     const rec = recorder();
     rec.answer = () => 500;
     const h = hub(rec, { retryMinMs: 1, retryMaxMs: 2 });
     await h.subscribe(P, sub(URL_A, newSecret()));
     h.publish(ev("k4"));
     expect(await until(() => h.stats().dropped === 1)).toBe(true);
-    expect(rec.events()).toHaveLength(12);
+    expect(rec.events()).toHaveLength(5);
     expect(h.stats()).toMatchObject({ subscriptions: 1, queued: 0 });
   });
 });
