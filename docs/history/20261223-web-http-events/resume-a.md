@@ -9,6 +9,8 @@
 - 固定候補: `2f12789e6687cd05399e2caadef7c2b17b911395`（master 側の基点 `6da675d5f53ddfedfdd450aac5dbb639f867eb6d`。GitHub の master は基点から進んでいない）。
 - 新統合 branch: `feature/web-http-events-resume`（GitHub 上で固定候補を指すことを確認。統合担当は AM-A のみ）。
 - 作業 branch: `feat/messenger-resume-a`（worktree `wt-resume-a`）。PR 先は `feature/web-http-events-resume`。
+- 子 PR: #13（open、未 merge。最初の commit は `4cb8ac6`）。統合 branch は固定候補のまま。
+- Issue #9 に「Sam 宛・AM-A」の照会を記録済み（対象の実セッションの指定、短期 token の発行と受け渡し、実セッションへの経路案の承認）。返答待ち。
 
 ### 実施内容と確認できた事実
 
