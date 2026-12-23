@@ -163,3 +163,34 @@ Tests  44 passed (44)
 - 変更ファイル: この文書だけ。build・試験はこの節の時点で流していない。
 - 未実施・未確認: Sam の Cloud 環境からの `/health` と initialize / list_peers / send_message / check_messages、既存作業 peer との双方向、短期テスト認証の受け渡し経路の決定、relay 側で要求を観測する手段の用意、Dot の callback URL と `events/subscribe`、終了条件 5、Linux native での回帰、`25da161` での `npm ci`・typecheck・`npm test`。
 - 再開手順: (1) `check_messages` と PR #4・Issue #3 の新着を読む。(2) Sam から `/health` の結果が届いたら、要求を観測できる手段を用意してから 4 操作の確認へ進む。認証の受け渡し経路は Sam か利用者の決定に従う。(3) Sam 自身の 4 操作を確認するまで既存 broker への接続には進まない。(4) commit を足したら SHA・親・変更 file・行数を `mi04l763` へ知らせ、push はメインに任せる。(5) 確認が終わったら Funnel と relay を止め、認証の値を作り直す（残っている 2 つの `tailscale … status` は再起動後に消えたかを確かめる）。
+
+## 最新状態（2026-12-23 10:35 JST、`b1f205f` の独立レビューの回帰実測と指摘 1 件）
+
+この節は上の 10:20 JST の節より新しい。対象は PR #4 head `b1f205f`（worktree `wt-web-int`、branch `int/web-http-events-pr8-tests`）。レビュー側は code を変更していない。変更ファイルはこの文書だけ。
+
+### 実施内容と確認できた事実
+
+- PR #4 の head が `b1f205f` であることを `gh pr view` で読み戻した（OPEN）。
+- `b1f205f` で `npm run typecheck` は exit 0。
+- `b1f205f` で `npm test`（`CI` 未設定、`NO_COLOR=1`）は exit 0。6 workspace 全件 pass（225・38・507・113・78・44 件）。
+- `b1f205f` で `npm test`（`CI=1`）は exit 1。失敗は `packages/cli` の `--version` 試験 1 件だけ（期待 `0.13.1`、実際 `[log] 0.13.1`）。`packages/cli` 単体では `CI` 未設定と `NO_COLOR=1` のみで 38 件 pass、`CI=1` で 1 件 fail。
+- 原因: citty 0.1.6 が `consola.log(meta.version)` / `consola.log(usage)` で出力し、`CI` が設定されていると stdout に `[log] ` が前置される。`CI=1 node packages/cli/dist/main.mjs --version` → `[log] 0.13.1`（`CI=true` も同じ、exit 0）。`--help` も同じ。
+- PR #4 由来ではない: base `6da675d` の一時 worktree で citty だけの最小スクリプトを流すと `CI` 未設定で `9.9.9`、`CI=1` で `[log] 9.9.9`。`package-lock.json` の citty 関連行は `6da675d`..`b1f205f` で差分 0。base の `main.ts` も `meta.version: VERSION` を citty に渡している。限定事項: base の CLI 自体を build して実行した確認ではない（node_modules は `b1f205f` 側を参照）。
+- repo に `.github/workflows` は無く、GitHub Actions でこの試験は走らない。
+- PR #4 へコメント 2 件を投稿し、掲載を読み戻した: 7975037297（実測と指摘）、7975058082（PR 由来ではないことの追記）。指摘は非ブロッキングで、対応は wt-web / Sam の判断に任せた。
+- 一時 worktree `wt-web-int/.scratch/base-6da675d` は削除済み。`wt-web/.scratch/base`（`6da675d`、detached）はこのレビューで作ったものではなく、触れていない。
+- relay（port 7910・7911 の `/health` は 10:32 JST に 200）と Funnel には触れていない。
+
+### 未検証・未確定（完了として扱わない）
+
+- Sam 自身による `/health` と initialize / list_peers / send_message / check_messages。10:33 JST 時点で agent-messenger・PR #4・Issue #3 のどこにも結果は届いていない。`web-events.json` は購読 0 件のまま 07:43 JST から更新なし。
+- Linux native での試験（`[log]` の件を含む）。
+- `[log]` 前置の修正そのもの（未着手。`--version` を `process.stdout.write` で直接出す、または試験の子プロセス env から `CI` を除く案を PR に提示しただけ）。
+- この節を加えた commit での試験は流していない（差分はこの文書だけ）。
+
+### 次に再開する手順
+
+1. `mcp__agent-messenger__check_messages` と PR #4 / Issue #3 の 2026-12-23T01:32:52Z より後のコメントを読み、Sam の結果の有無を確かめる。
+2. Sam の 4 操作の成功が確認できるまで、実運用接続へは進まない。
+3. この節の commit はローカルのみ。push は wt-web のセッション（`mi04l763`）の担当で、レビュー側からは push しない。
+4. 回帰を流すときは `CI` を付けない（付けると上記の 1 件が落ちる）。
