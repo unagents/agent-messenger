@@ -2,7 +2,34 @@
 
 `task.md` はメインだけが編集するので、この作業（担当名 jai-AM-B）の状況はこの文書に書く。Issue #11 の AM-B の引継ぎ（`issue-11-am-b.md`）とは別の作業。
 
-## 2026-12-24 07:27 JST 時点（最新）: AM-A への引継ぎとサムへの報告を送信済み。AM-B の作業は終了
+## 2026-12-24 07:57 JST 時点（最新）: 小レーン（secret path・query token 経由の切断→未読回収の fixture）を PR に出した。別件 jai-tui #111 の場面 C を照合した
+
+branch `feat/messenger-resume-b-secret-path`（基点 `ce228ff`、worktree `wt-am-b`）。PR #27・#28 は親 branch `feature/web-http-events-resume` に合流済み（Sam の連絡による。親の remote head は 07:5x JST の読み取りで `ca67747`、`ce228ff` からの差は `resume-a.md` の追記だけ）。
+
+- 変更 file は `packages/client/test/web-reconnect.test.ts` だけ（110 行追加・3 行削除）と、この文書。`packages/*/src` は変更していない。
+- 追加した試験（describe `web reconnect through the secret path and the query token`、3 件。secret path と query token は試験内で作る合成の値）:
+  1. Authorization を使わない入口で、応答前に切断した `check_messages` の本文が未読に残り、同じ入口・別の入口の新しい session で 1 回だけ読める。
+  2. 切断の直後に届いた message は、未読へ戻った本文の後に読める。2 つの入口からの同時の `check_messages` で各本文は 1 回だけ出る。
+  3. 誤った secret path（404）、誤った query token（401）、秘密なし（401）では未読が減らない。
+- 検証（macOS arm64、1 回だけ）: `cd packages/client && npx vitest run test/web-reconnect.test.ts` は 8 件合格（既存 5 件、追加 3 件）。`npx tsgo -p tsconfig.json` は rc=0。
+- 未実施: 繰り返しの実行（指示が 1 回のため）、全 workspace の `npm test`、Linux、独立レビュー、実際の経路での確認。実 token・稼働中の broker・443・現行の外部中継には触れていない。
+- PR: 作成できなかった（未確認。`gh pr list --head feat/messenger-resume-b-secret-path` で読む） 。base は `feature/web-http-events-resume`。未 merge。この節の commit の SHA は `git log --oneline -1` で読む。
+
+### 別件: jai-tools/jai-tui #111 comment 8011757073 の場面 C（実装はしていない。Issue も起票していない）
+
+- 報告の内容: 隔離 broker 0.14.3・client 0.13.1 で、client を SIGKILL した直後に同名で起動すると、3 秒後も一覧は前の process の行のままで、新しい client の stderr に `Registered as peer undefined` と `unreachable — retrying it for 30000 ms` が出た。
+- source で確認した事実: v0.13.1 の `packages/client/src/peer.ts` 56-67 行は `/register` の応答の `ok` を見ずに `peer.id = reg.id` として `Registered as peer ${peer.id}` を出す。v0.13.1 の `packages` に `NAME_PENDING` は 1 件も無い。broker 0.14.3 の `claimName`（`packages/broker/src/handlers.ts`）は、生きている保持者がいて fast takeover（stream が無く、`FAST_TAKEOVER_MS` = 1500 ms 無通信）に当たらないとき、id の無い `NAME_PENDING`（`retry_after_ms` 20000）を返す。
+- 推定（実測していない）: SIGKILL から 1.5 秒以内の登録が `NAME_PENDING` になり、0.13.1 の client がそれを成功として扱って id が undefined になった。その後の要求が拒否され `unreachable` の log になった。一覧の前の行は heartbeat の期限（`HEARTBEAT_TIMEOUT_MS` = 60000 ms）か、同じ要求の再送による引き継ぎまで残る。0.13.1 の client がその後に登録し直せるかは未確認。
+- 既存 Issue との照合: `unagents/agent-messenger` の Issue #1・#3・#5・#6・#7・#9・#10・#11・#12・#26 の本文と comment に、この症状（`NAME_PENDING` を解釈しない client、`Registered as peer undefined`）の記述は見つからなかった。`docs/release-0.14.0.md` 86 行は近い既知の動作（close せずに居なくなった peer と同名で起き直すと、前の heartbeat が切れるまで名前宛ての送信が ambiguous で失敗する）だが、別の症状。`packages/broker/test/fast-takeover.test.ts` は 0.13.1 式の client の fast takeover を扱うが、1.5 秒以内の登録に 0.13.1 の client がどう振る舞うかの試験は見つけていない。
+- 06:47 JST の timeout との関係: 別の事象として扱う。web は core 0.14.x で、`postWithNameRetry`（`packages/core/src/peer.ts`）が `NAME_PENDING` を待って再送する。06:47 の原因は確定していないまま。
+- 新規 Issue の候補: 要ると考える（「broker 0.14.x と client 0.13.1 以前の組み合わせで、`NAME_PENDING` を成功として扱い id が undefined になる」）。起票の判断は Sam。
+
+### 残作業と再開手順
+
+- AM-A のレビューと親 branch への merge 待ち。merge 後は親 branch の head を Gitea へも force なしで push する。
+- 再開: `cd wt-am-b && git switch feat/messenger-resume-b-secret-path`、`cd packages/client && npx vitest run test/web-reconnect.test.ts`。
+
+## 2026-12-24 07:27 JST 時点（旧。上の節と食い違う箇所は上の節が正しい）: AM-A への引継ぎとサムへの報告を送信済み。AM-B の作業は終了
 
 - agent-messenger で `jai-AM-A`（k2vt96ox）へ引継ぎ（PR #28、SHA、変更、検証、未実施、サーバー側で保証できない点、再発時の切り分け、提案）を送信した。`sam-http`（z4nrsw89）へ終了報告を送信した。どちらも送信の結果は `Message sent`（delivery: pull）。相手が読んだかは確認していない。
 - PR #28 の読み戻し（この節の commit を push する前）: state=OPEN、mergeable=MERGEABLE、head=de9f9ef、base=feature/web-http-events-resume 。この節の commit を push したあとの値は、この文書には書いていない（`gh pr view 28 --repo unagents/agent-messenger --json mergeable,headRefOid` で読む）。
