@@ -54,6 +54,7 @@ import type {
 } from "@unagents/messenger-protocol";
 import type { Envelope, NameConflict } from "@unagents/messenger-protocol";
 import { HEARTBEAT_TIMEOUT_MS, INVALID_ENVELOPE, NAME_PENDING, NAME_PENDING_RETRY_MS, NAME_TAKEN, PEER_DOWN_MODE, PROTOCOL_MAX_STORED, PUSH_BODY_TOO_LONG, pushBodyError } from "@unagents/messenger-protocol";
+import { randomUUID } from "node:crypto";
 import { log } from "./log.js";
 import { checkDefinition, checkEnvelope, checkMeta, compareVersions, protocolHash, sanitizeDecls } from "./protocol.js";
 import type { BrokerState, HeldMessage } from "./state.js";
@@ -105,6 +106,21 @@ export interface HandlerOptions {
 /** A request the broker refuses as malformed: answered with HTTP 400 (other thrown errors are 500). */
 export class BadRequestError extends Error {}
 
+/**
+ * Mesh order: position of a peer list among the lists one broker run sent (`boot` = that run, `n` grows by one per list).
+ * A broker's lists reach another broker on two paths (its own `/mesh/sync` requests and its answers to the other's requests),
+ * and a request can arrive long after it was built (a connect issued just before the other side listens may complete ~90ms late),
+ * so the receiver must not let an older list replace a newer one. Optional on the wire: absent from older brokers.
+ */
+export interface MeshSnap {
+  boot: string;
+  n: number;
+}
+/** The optional `snap` a `/mesh/sync` request or answer carries next to its `peers`. */
+export interface MeshSnapped {
+  snap?: MeshSnap;
+}
+
 export class BrokerHandlers {
   private readonly recentMeshKeys = new Set<string>();
   /** Mesh protocol conflicts already logged (`name@version:hash`), so a standing conflict warns once, not every round. */
@@ -121,6 +137,12 @@ export class BrokerHandlers {
   private readonly startedAt = Date.now();
   /** 形103: replicas their origin dropped, waiting for the other origins to say whether the id moved (id -> origin, origins still to sync). */
   private readonly dropWaits = new Map<string, { origin: string; waiting: Set<string>; since: number }>();
+  /** Mesh order: identifies this run of the broker in the `snap` of every peer list it sends. Memory only. */
+  private readonly meshBoot = randomUUID();
+  /** Mesh order: counter of the peer lists this broker sent (requests and answers alike). */
+  private meshSnapN = 0;
+  /** Mesh order: origin -> newest `snap` applied from it. Memory only. */
+  private readonly meshSnapSeen = new Map<string, MeshSnap>();
 
   constructor(
     private readonly state: BrokerState,
@@ -1025,6 +1047,30 @@ export class BrokerHandlers {
     this.state.scheduleSave();
   }
 
+  /** Mesh order: stamp for a peer list built now (take it in the same tick as `meshLocalPeers()`). */
+  meshSnap(): Required<MeshSnapped> {
+    return { snap: { boot: this.meshBoot, n: ++this.meshSnapN } };
+  }
+
+  /**
+   * Mesh order: true when the list stamped `snap` was built by `origin` before one already applied here
+   * (same broker run, lower count): it must not be applied; `origin` is only noted alive.
+   * False (and remembered) otherwise. A list without a valid `snap` (older broker) is never stale.
+   */
+  meshStale(origin: string, snap: unknown): boolean {
+    if (!snap || typeof snap !== "object") return false;
+    const { boot, n } = snap as Partial<MeshSnap>;
+    if (typeof boot !== "string" || !boot || typeof n !== "number" || !Number.isFinite(n)) return false;
+    const last = this.meshSnapSeen.get(origin);
+    if (last && last.boot === boot && n < last.n) {
+      this.state.originSeen.set(origin, Date.now());
+      log.debug(`mesh: ignored an out-of-order peer list from ${origin} (${n} < ${last.n})`);
+      return true;
+    }
+    this.meshSnapSeen.set(origin, { boot, n });
+    return false;
+  }
+
   /** Replace everything held for `origin` by `peers` and note that `origin` is alive. */
   meshApplyPeers(origin: string, peers: Peer[], moved?: MeshMove[], takenAt?: Record<string, string>): void {
     const now = new Date().toISOString();
@@ -1190,11 +1236,14 @@ export class BrokerHandlers {
     if (!body.from) throw new Error("mesh sync: missing from");
     // listed itself in the member list: answer with our id so the sender sees it is talking to itself
     if (body.from === this.opts.id) return { id: body.from, peers: [], accepted: [] };
-    this.meshApplyPeers(body.from, body.peers ?? [], body.moved, body.taken_at);
-    this.meshApplyProtocols(body.from, body.protocols ?? []);
+    // a request built before a list we already applied (it was delayed on the way) carries stale peers: only its messages count
+    if (!this.meshStale(body.from, (body as MeshSyncRequest & MeshSnapped).snap)) {
+      this.meshApplyPeers(body.from, body.peers ?? [], body.moved, body.taken_at);
+      this.meshApplyProtocols(body.from, body.protocols ?? []);
+    }
     const accepted = this.meshAccept(body.from, body.messages ?? []);
     const protocols = this.meshLocalProtocols();
-    return { id: this.opts.id ?? "", peers: this.meshLocalPeers(), accepted, ...(protocols.length ? { protocols } : {}), ...this.meshTakeovers() };
+    return { id: this.opts.id ?? "", peers: this.meshLocalPeers(), accepted, ...(protocols.length ? { protocols } : {}), ...this.meshTakeovers(), ...this.meshSnap() };
   }
 
   /** Route table in `BROKER_POST_ROUTES` order. */
