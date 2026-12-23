@@ -194,3 +194,13 @@ Tests  44 passed (44)
 2. Sam の 4 操作の成功が確認できるまで、実運用接続へは進まない。
 3. この節の commit はローカルのみ。push は wt-web のセッション（`mi04l763`）の担当で、レビュー側からは push しない。
 4. 回帰を流すときは `CI` を付けない（付けると上記の 1 件が落ちる）。
+
+## 最新状態（2026-12-23 10:47 JST、10:35 JST の節の「Linux native での試験」の訂正）
+
+この節は上の 10:35 JST の節より新しい。対象は PR #4 head `5724a1c`（`mi04l763` が force なしで push し、レビュー側で `gh pr view` により head を読み戻した）。変更ファイルはこの文書だけ。
+
+- 訂正: 10:35 JST の節の未検証項目「Linux native での試験（`[log]` の件を含む）」は範囲が広すぎた。Linux x64 native は `dd115b0` で実測済みと、この文書の 09:10 JST ごろの行に記録がある（lenovo-ts、`npm ci`・build・typecheck・`npm test` が exit 0、native 込み `e2e-mcp.mjs --broker direct` が 110 passed / 0 failed）。レビュー側はこの実測を再実行していない（記録の読み取りだけ）。
+- レビュー側で確認した事実: `git diff --stat dd115b0 HEAD -- 'packages/*/src' 'packages/*/test' package-lock.json` の出力は空（差分 0）。
+- Linux で未検証として残るもの: `CI=1` を付けたときの `--version` 試験の挙動（Mac でだけ実測）、Linux arm64、native binary の配布 package としての install 経路、`dd115b0` より後の commit での Linux 実測（src・試験の差分は無い）。
+- Sam 自身による `/health` と initialize / list_peers / send_message / check_messages は 10:45 JST 時点でも未着（agent-messenger、PR #4、Issue #3 のいずれにも結果なし。`web-events.json` は 07:43 JST から更新なし）。
+- 再開手順は 10:35 JST の節と同じ。この節の commit はローカルのみで、push は `mi04l763` の担当。
