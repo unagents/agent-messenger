@@ -14,6 +14,7 @@ branch `feat/messenger-resume-b-secret-path`（基点 `ce228ff`、worktree `wt-a
 - 検証（macOS arm64、1 回だけ）: `cd packages/client && npx vitest run test/web-reconnect.test.ts` は 8 件合格（既存 5 件、追加 3 件）。`npx tsgo -p tsconfig.json` は rc=0。
 - 未実施: 繰り返しの実行（指示が 1 回のため）、全 workspace の `npm test`、Linux、独立レビュー、実際の経路での確認。実 token・稼働中の broker・443・現行の外部中継には触れていない。
 - PR: #29（https://github.com/unagents/agent-messenger/pull/29 。1 回目の作成は出力先の誤りで実行されず、2 回目で作成した）。base は `feature/web-http-events-resume`。未 merge。この節の commit の SHA は `git log --oneline -1` で読む。commit `cb8fcd1` ではこの行が UTF-8 として壊れており、次の commit で直した。
+- 報告の送信（2026-12-24 08:01 JST）: agent-messenger で sam-http（z4nrsw89）へ小レーンの報告（PR #29、head 357e17d、試験の commit 3e2d3a6、検証、未実施、jai-tui #111 場面 C の照合と新規 Issue 候補の要否）を、jai-AM-A（k2vt96ox）へ引継ぎ（PR #29、SHA、追加した試験、検証、未実施、終了条件）を送った。どちらも送信の結果は Message sent（delivery: pull）。相手が読んだかは確認していない。報告に書いた head は 357e17d で、この行を入れた commit（文書だけの変更）はその後に足した。AM-B 側に残る作業は無い。
 
 ### 別件: jai-tools/jai-tui #111 comment 8011757073 の場面 C（実装はしていない。Issue も起票していない）
 
