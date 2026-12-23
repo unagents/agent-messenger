@@ -480,3 +480,34 @@
 1. `wt-am-a-26` で `git status` と `git log --oneline -3` を確かめる。子 PR #27 の状態を `gh pr view 27 --repo unagents/agent-messenger` で確かめる。
 2. push の前に Gitea と GitHub の branch 一覧を照合する（01:38〜01:45 JST の節の注意）。
 3. 独立レビューの後、統合 branch へ merge commit で merge し、直後に統合 branch の head を Gitea へ force なしで push する。
+
+## 追記 2026-12-24 07:17 JST: #26 の報告後の確認（root の typecheck・試験、Host 許可の変数名、resession）
+
+対象は worktree `wt-am-a-26`、branch `feat/messenger-web-gate-auth`、子 PR #27（OPEN、未 merge）。この節より前の「未実施・未検証」のうち、下に書いた項目だけが更新される。それ以外は前の節のまま。
+
+### 実施内容と確認できた事実
+- Sam（sam-http）へ #26 の報告を送った。Sam は受領済みで、独立レビュー・互換確認・Host 許可・rollback 確認は AM-B 合流時に親が処理する、との扱い。Sam の指示で推論セッションの切替（resession）を一回行った。
+- 追記前の PR #27 の head は 09d917f（Gitea と GitHub で一致）、統合 branch は f481e02 のまま、worktree は clean だった。
+- root の `npm run typecheck`（全 workspace）: exit 0。
+- root の `npm test`（全 workspace、1 回目）: exit 1。broker が 20 file 中 4 file・242 件中 4 件失敗（238 件合格）。他は合格: cli 4 file・47 件、client 60 file・548 件、core 17 file・119 件、nuxt 8 file・78 件、protocol 4 file・44 件。
+  - 失敗した 4 件: `test/fallback.test.ts`、`test/fast-takeover.test.ts`、`test/mesh.test.ts`、`test/mesh3.test.ts` の各 1 件。いずれも 35 秒前後かかっていた。
+  - この 1 回目の実行は、途中でハーネスの一時停止（SIGSTOP）を受けてから再開したもの。
+- 失敗した 4 file だけを停止なしで再実行: 4 file・33 件すべて合格（exit 0）。
+- 基点 f481e02 から PR head までの差分に `packages/broker` 配下の file は 0 件。
+- 推定（未証明）: 1 回目の 4 件の失敗は一時停止による時間切れ。根拠は上の 3 点だけで、失敗時の error 文は読んでいない。
+- git 管理外の `wt-resume-a/.scratch/real/perm/run.sh` の web 起動部（49〜53 行）に出る環境変数名（名前だけを読んだ）: `AGENT_MESSENGER_CLIENT_STATE`、`AGENT_MESSENGER_DISCOVERY`、`AGENT_MESSENGER_HOST`、`AGENT_MESSENGER_NAME`、`AGENT_MESSENGER_PORT`、`AGENT_MESSENGER_WEB_ALLOWED_HOSTS`、`AGENT_MESSENGER_WEB_STATE`、`AGENT_MESSENGER_WEB_TOKEN`。前の節で「変数名は未確認」とした点は、`AGENT_MESSENGER_WEB_ALLOWED_HOSTS` が使われていると確認できた。
+- Issue #26 の comment は 0 件だった。
+
+### 変更ファイル
+- この追記だけ。code・試験・`docs/web.md` は変えていない。
+- 稼働中の 443 入口・外部中継・web は変更も停止もしていない。`perm/` は読んだだけ。
+
+### 未実施・未検証（完了として扱わない）
+- broker の試験全体（20 file）を停止なしで通した実行は無い。合格を確認したのは、失敗した 4 file の再実行と、1 回目に合格した 16 file だけ。
+- `AGENT_MESSENGER_WEB_ALLOWED_HOSTS` の値に Funnel の host 名が入っているか（値は読んでいない）。
+- 前の節の残り: 稼働中の入口への適用、ChatGPT の MCP 登録が URL の query を保つか、独立レビュー、#27 の merge、PR #21 本文の更新、AM-B の #3 / #12 差分との合流、実 client が余分な Authorization を送らないこと。
+
+### 再開の手順
+1. `wt-am-a-26` で `git status` と `git log --oneline -3`、`gh pr view 27 --repo unagents/agent-messenger` を確かめる。
+2. broker の全体を確かめるなら `cd packages/broker && npx vitest run` を一時停止なしで最後まで走らせる。
+3. 以降は前の節の「再開の手順」2・3 と「将来の切替手順」に従う（push 前に Gitea と GitHub の branch 一覧を照合、force なし）。
