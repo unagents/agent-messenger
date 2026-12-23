@@ -8,7 +8,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { EVENT_MESSAGE_RECEIVED, INVALID_PARAMS, createEventHub, subscriptionId, type EventHub, type EventHubOptions } from "../src/web/events.js";
+import { EVENT_MESSAGE_RECEIVED, INVALID_PARAMS, createEventHub, eventIdOf, subscriptionId, type EventHub, type EventHubOptions } from "../src/web/events.js";
+import { verifyWebhook } from "../src/web/webhook.js";
 
 const P = "principal-a";
 const URL_A = "https://hooks.example.com/a";
@@ -130,7 +131,7 @@ describe("web: events gap tests", () => {
     expect(stored().subscriptions.find((s) => s.id === before.id)).toEqual(before);
   });
 
-  it("F: a queued event is not delivered once the subscription has expired, and the queue is discarded", async () => {
+  it("F: after the subscription has expired no event is sent: what the receiver got stays the same set, none of the waiting events reaches it, and the queue is discarded", async () => {
     let skew = 0;
     const rec = recorder();
     rec.answer = () => 500;
@@ -138,14 +139,75 @@ describe("web: events gap tests", () => {
     await h.subscribe(P, sub(URL_A, newSecret(), { ttlMs: 5000 }));
     h.publish(ev("exp-1"));
     h.publish(ev("exp-2"));
+    h.publish(ev("exp-3"));
     expect(await until(() => rec.events().length >= 1)).toBe(true);
+    expect(h.stats().queued).toBe(3);
+    // fix what the receiver got up to the moment the clock crosses the expiry (nothing awaits between these lines)
+    const idsOf = () => rec.events().map((x) => x.parsed.eventId as string);
+    const idsBefore = new Set(idsOf());
+    const countBefore = rec.events().length;
+    const waiting = [eventIdOf("exp-2"), eventIdOf("exp-3")];
+    expect(idsBefore).toEqual(new Set([eventIdOf("exp-1")]));
     skew = 20_000;
-    expect(await until(() => h.stats().subscriptions === 0)).toBe(true);
-    const n = rec.events().length;
-    await sleep(100);
-    expect(rec.events()).toHaveLength(n);
-    expect(h.stats().queued).toBe(0);
+    // wait for the state, not for a time: the subscription is gone and the queue is empty
+    expect(await until(() => h.stats().subscriptions === 0 && h.stats().queued === 0)).toBe(true);
+    expect(new Set(idsOf())).toEqual(idsBefore);
+    expect(rec.events()).toHaveLength(countBefore);
+    for (const w of waiting) expect(idsOf()).not.toContain(w);
+    expect(stored().subscriptions).toHaveLength(0);
     expect(stored().deliveries).toHaveLength(0);
+  });
+
+  it("F: after another principal has saved, no subscription, queued event or secret of the earlier principal is left in the state file", async () => {
+    const rec = recorder();
+    rec.answer = () => 500;
+    const h1 = hub(rec, { retryMinMs: 60_000 });
+    const secret = newSecret();
+    await h1.subscribe(P, sub(URL_A, secret));
+    h1.publish(ev("p1-1"));
+    expect(await until(() => rec.events().length === 1)).toBe(true);
+    await h1.stop();
+    expect(stored().deliveries).toHaveLength(1);
+    const h2 = hub(recorder(), { principal: "principal-b" });
+    await h2.subscribe("principal-b", sub("https://hooks.example.com/b", newSecret()));
+    const s = stored();
+    expect(s.subscriptions.map((x) => x.principal)).toEqual(["principal-b"]);
+    expect(s.deliveries).toHaveLength(0);
+    const raw = readFileSync(stateFile, "utf8");
+    expect(raw).not.toContain(secret);
+    expect(raw).not.toContain(eventIdOf("p1-1"));
+    expect(raw).not.toContain(P);
+  });
+
+  it("C: the previous secret still signs one millisecond before previousSecretUntil and no longer signs at previousSecretUntil itself", async () => {
+    const base = Date.now();
+    let clock = base;
+    const heads: { id: string; ts: number; body: string; sig: string }[] = [];
+    const rec = recorder();
+    const post = (async (url: string, headers: Record<string, string>, body: string) => {
+      const parsed = JSON.parse(body);
+      if (parsed.type === "verification") return { status: 200, body: JSON.stringify({ challenge: parsed.challenge }) };
+      heads.push({ id: headers["webhook-id"], ts: Number(headers["webhook-timestamp"]), body, sig: headers["webhook-signature"] });
+      return { status: 200, body: "" };
+    }) as unknown as NonNullable<EventHubOptions["post"]>;
+    const h = hub(rec, { post, now: () => clock, rotationMs: 60_000 });
+    const oldSecret = newSecret();
+    const nextSecret = newSecret();
+    await h.subscribe(P, sub(URL_A, oldSecret));
+    await h.subscribe(P, sub(URL_A, nextSecret));
+    clock = base + 59_999;
+    h.publish(ev("rot-1"));
+    expect(await until(() => heads.length === 1)).toBe(true);
+    clock = base + 60_000;
+    h.publish(ev("rot-2"));
+    expect(await until(() => heads.length === 2)).toBe(true);
+    const ok = (secret: string, x: (typeof heads)[number]) => x.sig.split(" ").some((part) => verifyWebhook(secret, x.id, x.ts, x.body, part));
+    expect(heads[0].sig.split(" ")).toHaveLength(2);
+    expect(ok(nextSecret, heads[0])).toBe(true);
+    expect(ok(oldSecret, heads[0])).toBe(true);
+    expect(heads[1].sig.split(" ")).toHaveLength(1);
+    expect(ok(nextSecret, heads[1])).toBe(true);
+    expect(ok(oldSecret, heads[1])).toBe(false);
   });
 
   it("C: a stop inside the rotation window leaves the new secret, the previous one and its end in the state file", async () => {
@@ -171,9 +233,11 @@ describe("web: events gap tests", () => {
     expect(stored().subscriptions).toHaveLength(100);
     expect(rec.verifications()).toHaveLength(100);
 
+    const beforeRefusal = stored().subscriptions;
     expect(await code(h.subscribe(P, sub(urlOf(100), secret)))).toBe(-32000);
     expect(h.stats()).toMatchObject({ subscriptions: 100, queued: 0 });
     expect(stored().subscriptions).toHaveLength(100);
+    expect(stored().subscriptions).toStrictEqual(beforeRefusal); // every existing subscription, secret and expiry included, is unchanged
     expect(stored().deliveries).toHaveLength(0);
     expect(rec.verifications()).toHaveLength(100); // refused before any verification POST
 
@@ -186,7 +250,9 @@ describe("web: events gap tests", () => {
     await h.subscribe(P, sub(urlOf(100), secret));
     expect(h.stats().subscriptions).toBe(100);
     expect(stored().subscriptions).toHaveLength(100);
+    const beforeSecondRefusal = stored().subscriptions;
     expect(await code(h.subscribe(P, sub(urlOf(101), secret)))).toBe(-32000);
+    expect(stored().subscriptions).toStrictEqual(beforeSecondRefusal);
   });
 
   describe("S: state file shape", () => {
@@ -216,11 +282,11 @@ describe("web: events gap tests", () => {
       }
     });
 
-    it("S: a null subscription or a null delivery refuses the start, and a non-object subscription is removed", async () => {
+    it("S: a null subscription or a null delivery refuses the start with a TypeError, and a non-object subscription is removed", async () => {
       write({ version: 1, subscriptions: [null], deliveries: [] });
-      expect(() => make()).toThrow();
+      expect(() => make()).toThrow(TypeError);
       write({ version: 1, subscriptions: [goodSub()], deliveries: [null] });
-      expect(() => make()).toThrow();
+      expect(() => make()).toThrow(TypeError);
       write({ version: 1, subscriptions: [5, "x"], deliveries: [] });
       const h = hub(recorder());
       expect(h.stats().subscriptions).toBe(0);
@@ -241,16 +307,31 @@ describe("web: events gap tests", () => {
       expect(rec.hits).toHaveLength(0);
     });
 
-    it("S: a subscription whose secret is missing or not a string never signs or posts, and publish does not throw", async () => {
-      for (const secret of [undefined, 42]) {
-        const s = goodSub({ secret });
-        write({ version: 1, subscriptions: [s], deliveries: [delivery(s.id)] });
-        const rec = recorder();
-        const h = hub(rec);
-        expect(() => h.publish(ev("k-" + String(secret)))).not.toThrow();
-        await sleep(80);
-        expect(rec.hits).toHaveLength(0);
-        await h.stop();
+    it("S: a subscription whose secret is missing or not a string never posts: its queued events stay queued with a growing attempt count, the signing failure is logged, and nothing is thrown or left unhandled", async () => {
+      const unhandled: unknown[] = [];
+      const onUnhandled = (e: unknown) => unhandled.push(e);
+      process.on("unhandledRejection", onUnhandled);
+      process.on("uncaughtException", onUnhandled);
+      try {
+        for (const secret of [undefined, 42]) {
+          const s = goodSub({ secret });
+          write({ version: 1, subscriptions: [s], deliveries: [delivery(s.id)] });
+          const rec = recorder();
+          const logs: string[] = [];
+          const h = hub(rec, { log: (m) => logs.push(m) });
+          expect(h.publish(ev("k-" + String(secret)))).toBe(1);
+          // the head (written by the file) is attempted, fails to sign and is kept with attempts >= 1
+          expect(await until(() => (stored().deliveries as { attempts: number }[]).some((d) => d.attempts >= 1))).toBe(true);
+          expect(rec.hits).toHaveLength(0);
+          expect(h.stats()).toMatchObject({ subscriptions: 1, queued: 2, dropped: 0 });
+          expect(logs.some((m) => /invalid signing secret/.test(m) && /will retry/.test(m))).toBe(true);
+          await new Promise<void>((r) => setImmediate(r)); // let a pending unhandled rejection surface
+          expect(unhandled).toEqual([]);
+          await h.stop();
+        }
+      } finally {
+        process.off("unhandledRejection", onUnhandled);
+        process.off("uncaughtException", onUnhandled);
       }
     });
   });
