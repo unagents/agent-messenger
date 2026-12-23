@@ -44,7 +44,7 @@ broker の解決は `mcp` と同じ環境変数に従う（[setup.md](setup.md)�
 | HTTP session | `initialize` から `DELETE`・無通信の期限まで | HTTP client |
 | 購読 | `events/subscribe` から期限・`events/unsubscribe`・callback の 410 まで。state file に残り、再起動を越える | principal（token） |
 
-HTTP session を作る・消す・失うことは、peer にも購読にも触れない。session が 1 つも無くても peer は受信を続け、event は配信される。token を変えて起動すると、前の token の購読は読み込み時に捨てる。
+HTTP session を作る・消す・失うことは、peer にも購読にも触れない。session が 1 つも無くても peer は受信を続け、event は配信される。token を変えて起動すると、前の token の購読は読み込み時に動作中の状態から外す（state file から消える時点は「運用（失効・復旧）」を参照）。
 
 ## MCP Events
 
@@ -111,7 +111,7 @@ SIGINT・SIGTERM で、HTTP を閉じ、送信中の配信を待ち、peer を�
 ## 運用（失効・復旧）
 
 - token の発行と失効は同じ操作で、`AGENT_MESSENGER_WEB_TOKEN` を新しい値にして `web` を再起動する。token は 1 個で、期限や複数 token は無い。確認は、旧 token で 401、新 token で `initialize` が通ること。
-- token を替えると principal が変わる。前の token の購読と配信待ちは読み込み時に捨てる（log に `removed N subscription(s) of a principal that no longer has access`）。受け手は新 token で subscribe し直す。
+- token を替えると principal が変わる。前の token の購読と配信待ちは、読み込み時に動作中の状態から外す（log に `removed N subscription(s) of a principal that no longer has access`）。state file から消えるのは、新 token の側で次に state file を保存したとき（たとえば subscribe）で、それまでに旧 token で起動し直すと購読・配信待ち・secret が state file から戻る。受け手は新 token で subscribe し直す。
 - 再起動で失われるのは HTTP session（旧 id は 404。`initialize` からやり直す）と verification cache（次の subscribe で challenge を送り直す）。購読・配信待ち・重複排除の記録は、token が同じなら state file から戻る。
 - 期限切れ・410・`events/unsubscribe` のあとに再開するには、新しく subscribe する。過去分は届かない。
 - state file が無ければ空の状態で起動する（購読は失われ、受け手が subscribe し直す）。壊れていれば起動しないので、退避するか直してから起動する。
