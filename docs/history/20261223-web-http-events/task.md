@@ -231,3 +231,19 @@ Tests  44 passed (44)
 - 未実施・未確認: 11:13 JST の節と同じ（Sam の Cloud 環境からの `/health` と 4 操作、既存作業 peer との双方向、Dot からの登録・購読・着信・本文取得・購読解除、Linux での `CI=1` の挙動、Linux arm64、native binary の配布 package としての install 経路）。
 - 阻害要因: Sam の返信待ち。relay の `/health` 観測手段の追加は relay への変更になるため、`mi04l763` が利用者の判断を待っている（未着手）。
 - 再開手順: (1) `check_messages` と PR #4（コメント `7976357295` より後）・Issue #3 の新着を読む。(2) Sam の回答の分類に応じて、不達なら error 文言と時刻を PR #4 に記録し、成功なら relay の `web.log` の行数増加と突き合わせる。(3) この節の commit はローカルのみで、push は `mi04l763` の担当。
+
+## 最新状態（2026-12-23 12:36 JST、Sam の返信待ちの継続と Linux `CI=1` 実測の失敗）
+
+この節は上の 11:32 JST の節より新しい。対象は PR #4 head `479ba9b`（OPEN、`mi04l763` が force なしで push し、レビュー側で `gh pr view` により読み戻した）。変更ファイルはこの文書だけ。
+
+- 実施内容:
+  - 12:05 JST に Sam（`wlkcok91`）へ `send_ping` を 1 回送った（件名 1 行、秘密値なし）。
+  - `b1f205f..479ba9b` の差分を読み取った。commit 4 件、変更は `docs/history/20261223-web-http-events/task.md` だけ（docs 以外 0 件）。レビュー済みの `b1f205f` より後に未レビューの code 差分は無い。
+  - Linux での `CI=1` の `--version` の挙動を lenovo-ts で実測しようとした（12:20 JST と 12:28 JST の 2 回、読み取りのみの予定）。2 回とも ssh が `Connection timed out during banner exchange` で失敗し、実測できていない。
+- 確認できた事実:
+  - 12:34 JST 時点で Sam の返信は agent-messenger・PR #4（コメント `7976357295` より後）・Issue #3 のどこにもない。relay の `web.log` は 11 行のまま 07:39 JST から、`web-events.json` は 07:43 JST から更新なし。port 7910・7911 の `/health` は 200（12:34 JST）。
+  - `wt-web-int` の `origin` は Gitea（mirror）を指し、`git ls-remote --heads origin feature/web-http-events` の出力は空だった。PR #4 の head は `gh` で GitHub から読んでいる。`wt-web-int` の branch `int/web-http-events-pr8-tests` に upstream は設定されていない。
+  - lenovo-ts: ssh 設定は `tailscale ip -4 lenovo` を使う proxycommand。この Mac から `tailscale status` は 10 秒以内に返らず、host 名 `lenovo-ts` の port 22 への `nc -z` は接続できなかった（12:28 JST）。原因は未確認。
+- 未実施・未確認: 11:13 JST の節と同じ（Sam の Cloud 環境からの `/health` と 4 操作、既存作業 peer との双方向、Dot からの登録・購読・着信・本文取得・購読解除、Linux での `CI=1` の挙動、Linux arm64、native binary の配布 package としての install 経路）。
+- 阻害要因: Sam の返信待ち。lenovo-ts へ ssh で到達できない。relay の `/health` 観測手段の追加は `mi04l763` が利用者の判断を待っている（未着手）。
+- 再開手順: (1) `check_messages` と PR #4（コメント `7976357295` より後）・Issue #3 の新着を読む。(2) Sam の回答の分類に応じて、不達なら error 文言と時刻を PR #4 に記録し、成功なら relay の `web.log` の行数増加と突き合わせる。(3) Linux の `CI=1` は、この Mac の `tailscale status` が返ることを確かめてから `ssh lenovo-ts` で `~/am-issue3-linux-native/` の build 済み CLI に対して `CI=1 node <main.mjs> --version` を実行する。(4) この節の commit はローカルのみで、push は `mi04l763` の担当。
