@@ -26,6 +26,10 @@ import { createMcpHttpServer, principalOf } from "../web/http.js";
 
 export const WEB_ENV = {
   TOKEN: "AGENT_MESSENGER_WEB_TOKEN",
+  /** optional: a second secret accepted as `?token=<value>` on `/mcp`, for clients that can only be given a URL */
+  QUERY_TOKEN: "AGENT_MESSENGER_WEB_QUERY_TOKEN",
+  /** optional: a secret path segment, `/mcp/<value>` is accepted without `Authorization` (replaces an entry relay that only checked the path) */
+  PATH_SECRET: "AGENT_MESSENGER_WEB_PATH_SECRET",
   HOST: "AGENT_MESSENGER_WEB_HOST",
   PORT: "AGENT_MESSENGER_WEB_PORT",
   ALLOWED_HOSTS: "AGENT_MESSENGER_WEB_ALLOWED_HOSTS",
@@ -37,6 +41,8 @@ export const WEB_ENV = {
 export const DEFAULT_WEB_HOST = "127.0.0.1";
 export const DEFAULT_WEB_PORT = 7910;
 export const MIN_TOKEN_LENGTH = 16;
+/** a URL is copied and stored in more places than a header, so the query token is longer */
+export const MIN_QUERY_TOKEN_LENGTH = 32;
 
 export const EVENTS_EXTENSION = "io.modelcontextprotocol/events";
 
@@ -86,6 +92,20 @@ export async function startWeb(options: StartWebOptions = {}): Promise<WebHandle
   const token = (env[WEB_ENV.TOKEN] ?? "").trim();
   if (token.length < MIN_TOKEN_LENGTH) {
     throw new Error(`${WEB_ENV.TOKEN} must be set to a secret of at least ${MIN_TOKEN_LENGTH} characters (clients send it as "Authorization: Bearer <token>")`);
+  }
+  const queryToken = (env[WEB_ENV.QUERY_TOKEN] ?? "").trim();
+  if (queryToken !== "") {
+    if (!new RegExp(`^[A-Za-z0-9_-]{${MIN_QUERY_TOKEN_LENGTH},}$`).test(queryToken)) {
+      throw new Error(`${WEB_ENV.QUERY_TOKEN} must be at least ${MIN_QUERY_TOKEN_LENGTH} characters of A-Z a-z 0-9 _ - (clients send it as "?token=<value>" on /mcp)`);
+    }
+    if (queryToken === token) throw new Error(`${WEB_ENV.QUERY_TOKEN} must differ from ${WEB_ENV.TOKEN}`);
+  }
+  const pathSecret = (env[WEB_ENV.PATH_SECRET] ?? "").trim();
+  if (pathSecret !== "") {
+    if (!new RegExp(`^[A-Za-z0-9_-]{${MIN_QUERY_TOKEN_LENGTH},}$`).test(pathSecret)) {
+      throw new Error(`${WEB_ENV.PATH_SECRET} must be at least ${MIN_QUERY_TOKEN_LENGTH} characters of A-Z a-z 0-9 _ - (clients use it as "/mcp/<value>")`);
+    }
+    if (pathSecret === token || pathSecret === queryToken) throw new Error(`${WEB_ENV.PATH_SECRET} must differ from ${WEB_ENV.TOKEN} and ${WEB_ENV.QUERY_TOKEN}`);
   }
   const host = options.host ?? ((env[WEB_ENV.HOST] ?? "").trim() || DEFAULT_WEB_HOST);
   const portText = (env[WEB_ENV.PORT] ?? "").trim();
@@ -169,6 +189,8 @@ export async function startWeb(options: StartWebOptions = {}): Promise<WebHandle
   const http = createMcpHttpServer({
     dispatcher,
     token,
+    queryToken: queryToken || undefined,
+    pathSecret: pathSecret || undefined,
     host,
     port,
     allowedHosts: list(env[WEB_ENV.ALLOWED_HOSTS]),
@@ -184,7 +206,7 @@ export async function startWeb(options: StartWebOptions = {}): Promise<WebHandle
     throw e;
   }
   hub.start();
-  log(`web: MCP (Streamable HTTP) on http://${bound.host.includes(":") ? `[${bound.host}]` : bound.host}:${bound.port}/mcp, events: ${EVENT_MESSAGE_RECEIVED}, state ${stateFile}`);
+  log(`web: MCP (Streamable HTTP) on http://${bound.host.includes(":") ? `[${bound.host}]` : bound.host}:${bound.port}/mcp, events: ${EVENT_MESSAGE_RECEIVED}, state ${stateFile}, query token: ${queryToken ? "on" : "off"}, secret path: ${pathSecret ? "on" : "off"}`);
 
   let closing: Promise<void> | null = null;
   return {
