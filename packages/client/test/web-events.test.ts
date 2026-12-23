@@ -3,7 +3,7 @@
  * de-duplication and persistence. The webhook POST is replaced by a recorder; nothing leaves the process.
  */
 import { createHmac, randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -489,7 +489,9 @@ describe("web: MCP Events hub, review B minor 4", () => {
     // queued and stored while the directory is still writable; the request is out and waits at the gate
     expect(h.publish(ev("g1"))).toBe(1);
     expect(await until(() => rec.events().length === 1)).toBe(true);
-    chmodSync(dir, 0o500);
+    // a directory at the path of save()'s temporary file: the write fails for every user, root included (a read-only directory does not stop root)
+    const blocker = `${stateFile}.${process.pid}.tmp`;
+    mkdirSync(blocker);
     try {
       release();
       expect(await until(() => h.stats().subscriptions === 0)).toBe(true);
@@ -497,7 +499,7 @@ describe("web: MCP Events hub, review B minor 4", () => {
       // while it runs, nothing more goes to the removed subscription
       expect(h.stats().queued).toBe(0);
     } finally {
-      chmodSync(dir, 0o700);
+      rmdirSync(blocker);
     }
     await h.stop();
     const onDisk = JSON.parse(readFileSync(stateFile, "utf8")) as { subscriptions: unknown[]; deliveries: unknown[] };
