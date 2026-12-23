@@ -380,3 +380,17 @@ Tests  44 passed (44)
 - 阻害要因: 次の 2 点は利用者の判断待ち。(a) `git()` に timeout を入れるかどうか（git が終わらない環境では `web` が listen の前に止まる。7980387321 で実測済み）。(b) `CI=1` で `packages/cli` の `help / version` が `[log] ` 前置で失敗する件（Linux x86_64 と Mac arm64 で 37/38）を code で直すか、試験側で直すか。
 - その他: 止まった `/usr/local/bin/gh` 2 個（pid 46940・47004）と git 1 個（pid 5713）は SIGKILL 後も残っている（stat U）。
 - 再開手順: (1) `check_messages` と PR #4・Issue #3 の新着を `wt-web-int/.scratch/bin/gh-arm64` で読む。(2) 利用者の判断が出たら `mi04l763` へ伝える。修正は `mi04l763` の担当で、レビュー側は同じ箇所を編集しない。(3) 修正の push 後、実 git と終わらない偽 git の 2 条件で `web` の起動を再実測し、Linux x86_64 と Mac で `CI=1 npm test` を再実測して PR #4 に報告する。(4) local commit の push は `mi04l763` に任せる。
+
+## 最新状態（2026-12-23 14:25 JST、独立レビュー側 wt-web-int）: Sam 用の短期テスト token を用意した
+
+- 経緯: 利用者の指示（Sam Cloud からの GET /health は 200 を確認済み、現行 token は Sam へ未受領、隔離テスト broker に限定した短時間有効で試験後に失効できる token を用意、秘密値は PR・Issue に書かず利用者へ個別に提示）。`mi04l763` へ 14:18 JST に予告し、relay・token・Funnel を操作していないとの返信を受けてから実行した。
+- 実施内容: `wt-web/.scratch/sam-relay/rotate-web-token.sh` を新規に置き、14:19:49〜14:19:56 JST に relay の `web`（port 7911）だけを新しい token で起動し直した。`web` の pid は 43721 から 48713 に変わった。broker（pid 43695、port 7910）、registry（pid 43593）、`relay-test-peer`（pid 48301）は同じ pid のまま。Funnel、本番 broker、code、branch、PR の head は操作していない。
+- token の扱い: `web` は token を環境変数 1 個で受け取り、期限や複数 token の機能は無い。発行と失効はどちらも token の入れ替えと `web` の再起動で行う。新 token は `wt-web/.scratch/sam-relay/web-token`（0600、49 バイト）。旧 token は同じ場所の `web-token.revoked-20261223-141949`（0600）。値はどの出力・文書・PR にも書いていない。
+- 実測（14:19〜14:20 JST、Mac から）:
+  - 旧 token で `POST /mcp` は 401、token なしも 401。
+  - 新 token の `verify.mjs` は loopback（127.0.0.1:7911）で 8 pass / 0 fail、Funnel URL（port 8443）で 8 pass / 0 fail（initialize、tools/list 13 個、list_peers に `relay-test-peer`、既存 broker の peer は見えない、send_message、check_messages で echo を取得、DELETE 204）。Funnel URL の `/health` は 200。
+  - `web-events.json`: subscriptions 0、deliveries 0、seen 4、dropped 0。
+- 失効: 16:20:03 JST に `rotate-web-token.sh expire` を実行する timer（pid 48827、`run/expire.pid`）を置いた。即時に失効させるときは `bash wt-web/.scratch/sam-relay/rotate-web-token.sh` を手動で実行する（timer は取り消される。この場合も新しい token ができるので、渡さなければ誰も使えない）。Mac の再起動や sleep で timer は当てにならないので、試験後は手動の失効を行う。
+- 未実施・未確認: Sam 自身による initialize / list_peers / `relay-test-peer` への送信 / 返信取得。Sam Cloud からの `/health` 200 は利用者の記載で、こちらでは確認していない。token を利用者から Sam へ渡す作業。MCP Events の Dot からの購読。
+- 変更ファイル: この文書と、git 管理外の `wt-web/.scratch/sam-relay/rotate-web-token.sh`・`web-token`。code は変更していない。
+- 再開手順: (1) `check_messages` と PR #4・Issue #3 の新着を読む。(2) Sam の試験結果が届いたら、relay の `logs/web.log` と `web-events.json` で着信を突き合わせて PR #4 に記録する。(3) 試験が終わったら `rotate-web-token.sh` を手動で実行し、渡した token で 401 になることを確認して記録する。(4) 16:20 JST を過ぎて試験が未了なら、token は失効済みなので、もう一度利用者へ新しい token の場所を伝える。(5) この節の commit は未 push。push は `mi04l763` の担当。
