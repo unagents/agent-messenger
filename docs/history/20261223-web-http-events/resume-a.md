@@ -632,3 +632,50 @@
 1. `cd wt-am-a-26 && git fetch origin`。統合 branch の head を Gitea（`git ls-remote --heads origin feature/web-http-events-resume`）と GitHub（`gh api repos/unagents/agent-messenger/branches/feature/web-http-events-resume -q .commit.sha`）で照合する。
 2. Sam が `7e2e5dd` の合流を承認したら、差が文書 1 行だけであることを `git diff 357e17d 7e2e5dd --stat` で確かめ、merge commit で合流し、force なしで push する。PR #29 が MERGED になったことを確かめる。
 3. 戻す時は `git revert -m 1 43a1c14`（#29）、`git revert -m 1 9792302`（#28）、`git revert -m 1 820fe6f`（#27）。
+
+## 追記 2026-12-24 08:09 JST（AM-A: PR #29 の close、旧 client の扱い、候補と rollback。これが最新の状態）
+
+対象: 統合 branch `feature/web-http-events-resume`、worktree `wt-am-a-26`（detached HEAD）。前の節（08:05 JST）の「Sam の判断待ち」はここで解けた。
+
+### 経緯（前の節の後）
+
+- 08:06 JST ごろ: 前の節の commit `b75116b` を force なしで push し、Gitea・GitHub とも `b75116b` で一致した。PR #21 の本文の head 行を更新し、Sam（sam-http）へ報告を送った（送信の結果は Message sent）。前の節ではどれも未記載だった。
+- 08:08 JST: Sam の返信。統合 `b75116b` と web 117 件を確認した。PR #29 の `7e2e5dd` は handoff だけなら親 branch へ追加しない。`357e17d` が祖先であることを確かめ、完了コメントを付けて PR #29 を close してよい。`NAME_PENDING` は現行 client で修正済みなので、旧 client の更新推奨を記録し、新規 Issue は作らない。候補と rollback の手順を保全し、resession を 1 回行う。正式配布と稼働中の通信の切替は別判断。
+
+### 実施内容と確認できた事実
+
+- `git merge-base --is-ancestor 357e17d <統合 branch の head b75116b>` は成立した。
+- `git diff --name-only 357e17d 7e2e5dd` は `docs/history/20261223-web-http-events/handoff-am-b-session.md` の 1 file だけ（1 commit）。親 branch には入れていない。
+- PR #29 に完了コメント（合流 SHA `43a1c14`、確認の結果、文書だけの残り `7e2e5dd`）を付けて close した。close の後の読み戻し: `CLOSED head=7e2e5dd comments=1`。branch `feat/messenger-resume-b-secret-path` は消していない。GitHub 上の表示は MERGED ではなく CLOSED。戻す時は `gh pr reopen 29 --repo unagents/agent-messenger`。
+- この節では code も試験も変えていない。試験の実行もしていない。
+
+### 旧 client の NAME_PENDING（Sam の判断: 新規 Issue は作らない）
+
+- 推奨: client を 0.14.x へ上げる。v0.14.0〜v0.14.4 の core は `NAME_PENDING` の時に待って同じ要求を送り直す（`packages/core/src/peer.ts` の `postWithNameRetry`）。
+- v0.13.1 以前の client を残す間: 同名で起こし直す前に 2 秒以上空ける（`docs/release-0.14.2.md` の「既知の事」(a): 前の持ち主が 1.5 秒黙っていれば名前を受け継ぐ）。同じ名前が生きている間の 2 つ目は「Registered as peer undefined」のまま使えない。
+- 根拠は source と文書を読んだことだけ。AM-A は実行で再現していない。AM-B の実測（3 秒後も前の行のまま）の原因は推定のまま。
+
+### 候補（提示のみ。master への merge・公開はしていない）
+
+- 候補は PR #21（OPEN・draft、base master）。head はこの節の commit（`git log --oneline -1` で読む）。
+- `packages/*/src` の最新は merge commit `9792302`。その後は PR #29 の合流 `43a1c14`（試験 1 file と AM-B の引継ぎ文書）と、引継ぎ文書の commit だけ。
+- 確認済みの範囲: `43a1c14` で `packages/client` の build・typecheck は rc=0、`npx vitest run web` 1 回は 9 file・117 件すべて合格。
+
+### rollback の手順（準備だけ。未実行）
+
+- 合流を戻す: `git revert -m 1 43a1c14`（#29）、`git revert -m 1 9792302`（#28）、`git revert -m 1 820fe6f`（#27）。新しい順に行い、force は使わない。
+- 稼働中の入口の切替の戻し方、Funnel の Host 許可、登録 URL の維持は「追記 2026-12-24 07:47 JST」の節にある。そこに書いた Host 許可の変数名は推定で、値は読んでいない。
+
+### 未実施・未検証（完了として扱わない）
+
+- PR #29 の独立レビュー（委任）。AM-A（作者ではない）が差分を読んだだけ。追加した試験の繰り返しの実行、Linux での実行。
+- #28 の独立レビュー（Sam の判断で追加はしない）。abort の時点ごとの競合は PR #29 の試験 1 件が 1 回通っただけ。
+- 合流 commit での packages/client 全体・全 workspace の試験（指示どおり実行していない）。
+- 稼働中の入口への適用、Funnel の Host 許可の実値の確認、実 client での確認、現行通信の切替、master への merge、正式 release・publish（別判断）。
+- この commit の push、PR #21 本文の更新、resession、Sam への報告の送信の成否は、この節には書けていない（commit の後に行うため）。
+
+### 再開の手順
+
+1. `cd wt-am-a-26 && git fetch origin`。統合 branch の head を Gitea（`git ls-remote --heads origin feature/web-http-events-resume`）と GitHub（`gh api repos/unagents/agent-messenger/branches/feature/web-http-events-resume -q .commit.sha`）で照合し、この文書の最後の commit と同じかを確かめる。
+2. AM-A に残る作業は無い。Sam（sam-http）の指示が来るまで待機する。指示が無いまま切替・master merge・正式配布へ進まない。
+3. 切替の指示が来たら、07:47 JST の節の手順を、Host 許可の変数名と実値を確かめてから使う。
