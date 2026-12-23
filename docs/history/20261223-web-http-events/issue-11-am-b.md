@@ -79,3 +79,10 @@ citty 0.1.6 は `--version`・`--help`・usage を `consola.log` で出す。con
 - 任意の指摘（変更していない）: 上限 3 秒は遅い disk で git root が null になり得る（送受信は続く。延ばすなら `HELPER_TIMEOUT_MS` だけ）。空の stdout は修正前の `""` から `null` に変わる。`--version` の判定は citty と同じ「引数が `--version` だけ」。TTY での usage の色は未実測。client の試験が core の `test/helpers` を相対 import している。`withPath` は process の PATH を差し替えるので threads プールでは競合し得る。tmp が git repo の中にある環境では「非 git」の検査が落ちる。
 - 反映後の再実測（macOS arm64）: `web-git-hang.test.ts` 6/6、`npm run typecheck` exit 0、`CI=1 npm test` と `env -u CI npm test` はどちらも exit 0（225 / 47 / 513 / 119 / 78 / 44、失敗 0）。偽 git の残プロセスと tmp の残骸は 0。
 - レビュー中の事故: レビュー担当が指定外の `-v` を 1 回実行し、既定の `mcp` が既存の broker に短時間登録された（プロセスは終了済み、設定の変更なし）。Issue #11 に報告する。
+
+## 提出（2026-12-23）
+
+- branch `feat/messenger-resume-b` を GitHub へ push した。子 PR は #15（base `feature/web-http-events-resume`、作成時の head `e1d68e3`、open、mergeable）。PR に CI の check は付いていない。
+- この節の追記 commit は文書だけの変更で、コードと試験は `e1d68e3` と同じ。
+- 残り: PR #15 のレビュー対応と、統合 branch への取り込み（AM-A 担当）。master への merge と正式 release はしていない。
+- 再開手順: `wt-resume-b` で `git status` と `gh pr view 15 -R unagents/agent-messenger` を確認し、指摘があればこの branch に commit を足して push する。
