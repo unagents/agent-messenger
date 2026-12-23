@@ -27,6 +27,18 @@ const STATE = join(dir, "events.json");
 const BROKER_TOKEN = "test-token";
 const WEB_TOKEN = "web-reconnect-token-fedcba98765432";
 const WRONG_TOKEN = "web-reconnect-wrong-0123456789";
+// synthetic secrets of this run only (32 characters of A-Z a-z 0-9 _ -): the URL-only ways in
+const QUERY_TOKEN = randomBytes(24).toString("base64url");
+const PATH_SECRET = randomBytes(24).toString("base64url");
+
+/** One way into the MCP endpoint: the plain path with the bearer token, the secret path, or the query token. */
+interface Route {
+  path: string;
+  bearer: boolean;
+}
+const BEARER: Route = { path: "/mcp", bearer: true };
+const SECRET_PATH: Route = { path: `/mcp/${PATH_SECRET}`, bearer: false };
+const QUERY: Route = { path: `/mcp?token=${QUERY_TOKEN}`, bearer: false };
 const SECRET = "whsec_" + randomBytes(32).toString("base64");
 const WEB_NAME = "web-reconnect";
 
@@ -47,6 +59,8 @@ function webEnv(): Record<string, string | undefined> {
     AGENT_MESSENGER_NAME: WEB_NAME,
     AGENT_MESSENGER_WEB_TOKEN: WEB_TOKEN,
     AGENT_MESSENGER_WEB_STATE: STATE,
+    AGENT_MESSENGER_WEB_QUERY_TOKEN: QUERY_TOKEN,
+    AGENT_MESSENGER_WEB_PATH_SECRET: PATH_SECRET,
     AGENT_MESSENGER_WEB_ALLOW_PRIVATE_CALLBACKS: "1",
   };
 }
@@ -168,13 +182,13 @@ async function sender(name: string) {
 }
 
 /** POST check_messages on a raw socket and destroy it as soon as the request is written: the reply is never read. */
-function dropMidCall(port: number, session: string): Promise<void> {
+function dropMidCall(port: number, session: string, route: Route = BEARER): Promise<void> {
   return new Promise<void>((resolve) => {
     const body = JSON.stringify({ jsonrpc: "2.0", id: rpcId++, method: "tools/call", params: { name: "check_messages", arguments: {} } });
     const head = [
-      "POST /mcp HTTP/1.1",
+      `POST ${route.path} HTTP/1.1`,
       `Host: 127.0.0.1:${port}`,
-      `Authorization: Bearer ${WEB_TOKEN}`,
+      ...(route.bearer ? [`Authorization: Bearer ${WEB_TOKEN}`] : []),
       "Accept: application/json, text/event-stream",
       "Content-Type: application/json",
       `Mcp-Session-Id: ${session}`,
@@ -362,5 +376,98 @@ describe("web reconnect", () => {
     const text = await read(s2);
     expect(occurrences(text, "guarded-2#")).toBe(1);
     expect(occurrences(text, "from carol#")).toBe(1);
+  }, 20_000);
+});
+
+async function httpVia(route: Route, method: string, body?: unknown, session?: string): Promise<HttpReply> {
+  const headers: Record<string, string> = { accept: "application/json, text/event-stream" };
+  if (route.bearer) headers.authorization = `Bearer ${WEB_TOKEN}`;
+  if (body !== undefined) headers["content-type"] = "application/json";
+  if (session) headers["mcp-session-id"] = session;
+  const res = await fetch(`http://127.0.0.1:${web.port}${route.path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  const text = await res.text();
+  let json: unknown = undefined;
+  try {
+    json = text ? JSON.parse(text) : undefined;
+  } catch {
+    // not JSON
+  }
+  return { status: res.status, session: res.headers.get("mcp-session-id"), json };
+}
+
+async function openVia(route: Route): Promise<string> {
+  const r = await httpVia(route, "POST", { jsonrpc: "2.0", id: rpcId++, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "0" } } });
+  expect(r.status).toBe(200);
+  expect(typeof r.session).toBe("string");
+  await httpVia(route, "POST", { jsonrpc: "2.0", method: "notifications/initialized" }, r.session!);
+  return r.session!;
+}
+
+const checkCall = () => ({ jsonrpc: "2.0", id: rpcId++, method: "tools/call", params: { name: "check_messages", arguments: {} } });
+
+async function readVia(route: Route, session: string): Promise<string> {
+  const r = await httpVia(route, "POST", checkCall(), session);
+  expect(r.status).toBe(200);
+  expect(r.json.error).toBeUndefined();
+  return textOf(r.json.result);
+}
+
+describe("web reconnect through the secret path and the query token", () => {
+  it("a check_messages dropped before the reply on a URL-only way in leaves the text unread: a new session on the same or another way in reads it once", async () => {
+    const before = await peers();
+    const subs = web.stats().subscriptions;
+    const cases: [Route, Route][] = [
+      [SECRET_PATH, SECRET_PATH],
+      [QUERY, QUERY],
+      [SECRET_PATH, QUERY],
+      [QUERY, BEARER],
+    ];
+    for (let i = 0; i < cases.length; i++) {
+      const [dropOn, readOn] = cases[i];
+      const tag = `gate-lost-${i}#`;
+      const s1 = await openVia(dropOn);
+      await say(alice, tag);
+      await dropMidCall(web.port, s1, dropOn);
+      await sleep(150);
+      const s2 = await openVia(readOn);
+      expect(s2).not.toBe(s1);
+      expect(occurrences(await readVia(readOn, s2), tag), `case ${i}`).toBe(1);
+      expect(occurrences(await readVia(readOn, s2), tag), `case ${i} again`).toBe(0);
+    }
+    expect(hook.accepted("/all")).toHaveLength(sentCount);
+    noRepeats();
+    expect(await peers()).toBe(before);
+    expect(web.stats().subscriptions).toBe(subs);
+  }, 20_000);
+
+  it("a message that arrives right after a dropped call is read after the restored one, and two concurrent calls on the two ways in deliver each text once", async () => {
+    const a = await openVia(SECRET_PATH);
+    const b = await openVia(QUERY);
+    await say(alice, "edge-old#");
+    await dropMidCall(web.port, a, SECRET_PATH);
+    await say(alice, "edge-new#"); // no wait in between: it arrives while the dropped call is being undone
+    await sleep(150);
+    const replies = await Promise.all([readVia(SECRET_PATH, a), readVia(QUERY, b)]);
+    for (const tag of ["edge-old#", "edge-new#"]) expect(occurrences(replies[0], tag) + occurrences(replies[1], tag), tag).toBe(1);
+    // the calls are serialized inside the peer: one reply carries both, the restored text first
+    const both = replies.find((t) => t.includes("edge-old#") && t.includes("edge-new#"));
+    expect(both).toBeDefined();
+    expect(both!.indexOf("edge-old#")).toBeLessThan(both!.indexOf("edge-new#"));
+    const again = (await readVia(SECRET_PATH, a)) + (await readVia(QUERY, b));
+    expect(again).not.toContain("edge-old#");
+    expect(again).not.toContain("edge-new#");
+    expect(hook.accepted("/all")).toHaveLength(sentCount);
+    noRepeats();
+  }, 20_000);
+
+  it("a wrong secret path (404), a wrong query token (401) and no secret at all (401) leave the unread text alone", async () => {
+    const s = await openVia(SECRET_PATH);
+    await say(alice, "gate-guard#");
+    expect((await httpVia({ path: `/mcp/${PATH_SECRET}x`, bearer: false }, "POST", checkCall(), s)).status).toBe(404);
+    expect((await httpVia({ path: `/mcp/${PATH_SECRET.slice(0, -1)}`, bearer: false }, "POST", checkCall(), s)).status).toBe(404);
+    expect((await httpVia({ path: `/mcp?token=${QUERY_TOKEN}x`, bearer: false }, "POST", checkCall(), s)).status).toBe(401);
+    expect((await httpVia({ path: "/mcp", bearer: false }, "POST", checkCall(), s)).status).toBe(401);
+    expect(occurrences(await readVia(QUERY, s), "gate-guard#")).toBe(1);
+    expect(occurrences(await readVia(SECRET_PATH, s), "gate-guard#")).toBe(0);
   }, 20_000);
 });
