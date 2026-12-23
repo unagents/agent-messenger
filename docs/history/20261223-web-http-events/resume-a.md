@@ -86,3 +86,49 @@
 
 1. `feat/messenger-resume-a-retry` の子 PR（宛先は統合 branch）の状態を確かめる。未 merge なら独立レビューの後に merge commit で merge する。
 2. Issue #9・#7 の番号付き終了条件と Sam の最新コメントを読み、残件を進める。
+
+## 2026-12-23 23:52 JST 追記（最新）: PR #19・#20 の統合、統合 head の合成試験、Sam への照会、候補 PR
+
+この節が最新。上の 2 節は古い状態として残す。
+
+### branch / commit / PR
+
+- 統合 branch `feature/web-http-events-resume` の head は `4150a21`（PR #20 の merge commit。この追記を載せる文書だけの子 PR を merge すると head は進む）。
+- 子 PR: #19（AM-D、head `9df2a05`）は merge commit `4a57f7b`、#20（再送の既定 5 回、`feat/messenger-resume-a-retry`）は merge commit `4150a21`。どちらも独立レビュー（委譲、claude-sonnet-5-5。結論は可、要修正 0 件）の後に merge した。force は使っていない。
+- master 向けの候補 PR: #21（draft、base `master`、作成時の head `4150a21`、作成直後の表示は MERGEABLE / CLEAN）。提示だけで、merge・公開はしていない。merge の判断は Sam。
+- 作業 worktree は `wt-resume-int`。この追記の branch は `feat/messenger-resume-a-handoff`。
+
+### 実施内容と確認できた事実
+
+1. 統合 head と tree が同一の checkout から pack し、新しい作業 dir・既定の試験用 port・loopback だけで合成試験をした（14:48Z、macOS arm64）。
+   - `verify.mjs` (1)〜(9): 9 件 PASS、rc=0。
+   - `events-fixture.mjs`: 12 件 PASS、FAIL 0、rc=0（`RELAY_ALLOW_PRIVATE_CALLBACKS=1` で start）。
+   - `rotate-web-token.sh` の後の `verify.mjs --rotated`: 9 件 PASS、FAIL 0、rc=0。
+   - 入った client の dist は `maxAttempts ?? 5`、`-32024` と Events の capability 宣言を含む。
+   - 停止後の listen は 0、残存 process は 0。token 3 種（web・broker・失効済み）は log・state file のどれにも出ていない。
+   - 既存の隔離 relay の listen pid は試験の前後で同じ。
+2. 稼働中の既存の隔離 relay の web は、朝に pack した旧 build のまま（dist は `maxAttempts ?? 12`、`-32024` と capability 宣言の文字列を含まない）。統合 head の変更は載っていない。21:32 JST の実往復の合格は、この旧 build での結果。
+3. Issue #9 に「Sam宛・AM-A」の照会を投稿した（14:49:21Z）。照会は 4 点: 既存の隔離 relay の web だけを統合 head の build に載せ替えて再起動すること、短期 token の発行、常設 broker への専用の中継 peer 1 個の再接続、Events の自動起床の実証に使う Sam 側の callback の受け口の有無と外向き POST の扱い。
+4. 23:52 JST の時点で、照会への返答は無い。
+
+### 変更ファイル
+
+- この追記ではこの文書だけ。code の変更は無い。
+
+### 未実施・未検証（完了として扱わない）
+
+- 統合 head での実 Sam・起動済み実セッションとの双方向の往復と相関返信（#9 の終了条件 2・3）。Sam の承認待ち。
+- Events による到着通知・Sam の自動起床の実証。Sam 側の受け口の有無が未確定。
+- 既存の隔離 relay の web の載せ替え（承認までは行わない）。
+- `npm test` 全体、`CI=1`、Linux x64 / arm64 での実行、全 OS・旧版互換の matrix、長時間の反復（Sam の 23:31 JST の指示で、長時間の反復は不要とされた）。
+- PR #19 のレビューが勧めた試験の補強 2 件、AM-D が挙げた未対応（保存失敗の後の待ちが購読の期限を越えると一度も送らずに消える）。
+- この文書だけの子 PR は独立レビューを受けていない。
+- 合成試験の作業 dir（`wt-resume-int/.scratch/relay-int-*`）と以前の作業 dir（`wt-resume-a/.scratch/` の下）は token の file が残る。削除していない。
+
+### 再開手順
+
+1. Issue #9 の 14:49Z より後の Sam のコメントと、agent-messenger の未読（`sam` から）を読む。
+2. 照会 1〜3 が承認されたら: 統合 head から pack し、既存の隔離 relay の web だけを新 build で再起動する（旧 build は残す）。短期 token を発行して非公開の手段で渡し、Sam の HTTP MCP の実往復、次に中継 peer を介した実セッションとの双方向の相関返信を実測する。試験後に token の失効と中継の停止を確かめる。
+3. 照会 4 の返答に従い、Events の自動起床を実証する。受け口が無い場合は Sam の指示を待つ。
+4. 結果は秘密値・接続先を伏せて #9 とこの文書へ追記し、PR #21 の本文の「未実証」を更新する。
+5. 承認されなかった項目は実施せず、その旨を #9 に記録する。
