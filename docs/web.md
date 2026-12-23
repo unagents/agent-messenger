@@ -36,7 +36,7 @@ broker の解決は `mcp` と同じ環境変数に従う（[setup.md](setup.md)�
 - `/mcp` は全要求に `Authorization: Bearer <token>` が要る（無い・違うと 401）。
 - `AGENT_MESSENGER_WEB_QUERY_TOKEN` を設定したときだけ、`/mcp?token=<値>` でも通る（Authorization は不要）。`token` が誤り・空・重複（2 個以上）なら 401。正しい `token` に誤った Authorization が付いていても 401。Bearer と同じ principal として扱うので、session と購読は Bearer 経由と共通になる。未設定なら query は無視され、従来どおり Bearer だけで決まる。
 - query token は URL に載るので、reverse proxy の access log・client の履歴に残りうる。proxy 側で query を log に出さない設定にし、漏れたら値を替える。`web` 自身は URL を log・応答・redirect に出さない。
-- `AGENT_MESSENGER_WEB_PATH_SECRET` を設定したときだけ、`/mcp/<値>` を `/mcp` と同じ入口として受ける（Authorization は不要、Bearer と同じ principal）。照合は完全一致で、末尾の `/`・大文字小文字の違い・ほかの `/mcp/...` は未設定のときと同じ 404。正しい path に誤った Authorization や誤り・空・重複の `token` が付いていれば 401。path も URL に載るので、扱いは query token と同じ。
+- `AGENT_MESSENGER_WEB_PATH_SECRET` を設定したときだけ、`/mcp/<値>` を `/mcp` と同じ入口として受ける（Authorization は不要、Bearer と同じ principal）。照合は完全一致で、末尾の `/`・大文字小文字の違い・ほかの `/mcp/...` は未設定のときと同じ 404。正しい path に誤った Authorization が付いていれば 401。`AGENT_MESSENGER_WEB_QUERY_TOKEN` も設定しているときは、正しい path に誤り・空・重複の `token` が付いていても 401（未設定なら query は無視する）。path も URL に載るので、扱いは query token と同じ。
 - 秘密 path や query token を設定しても、`/mcp` + Bearer はそのまま通る。URL の秘密だけを外へ出すときは、前段の proxy で `/mcp/<値>`（または `/mcp?token=`）と `/health` 以外を通さない。
 - `initialize` の応答の `Mcp-Session-Id` を以後の要求に付ける。無いと 400、知らない・期限切れの id は 404（client は `initialize` からやり直す）。
 - HTTP session は無通信 30 分で消える。上限は 1000（超えると 503）。要求 body は 1 MiB まで（413）。
