@@ -1,9 +1,20 @@
 // 隔離 broker 上の echo 試験 peer: stdio の `agent-messenger mcp` をここから駆動する。
-// kind=confirm の channel 確認（confirm_channel）の後、未読の束ごとに RELAY_REPLY_TO へ echo を 1 通返す。環境は relay.sh から渡る。
+// kind=confirm の channel 確認（confirm_channel）の後、未読の束ごとに echo を 1 通返す。環境は relay.sh から渡る。
+// 返信先: 既定は束の先頭の件の送信元 ID（名前に依らないので、相手が set_name で改名しても届く）。
+//   RELAY_REPLY_TO を渡したときだけ、その固定の名前へ返す（中継 peer の試験用）。
 import { spawn } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 
-const REPLY_TO = process.env.RELAY_REPLY_TO ?? "relay-web";
+const FIXED_REPLY_TO = process.env.RELAY_REPLY_TO || "";
+// check_messages の文面（core の formatMessage）: 1 行目 `N message(s):`、空行、3 行目が先頭の件の見出し `From <name> (<id>)[@host] at <時刻>:`（名前が無ければ `From <id>...`）。
+// 3 行目は本文より前にあるので、本文に偽の見出しを入れても先頭の送信元は変えられない。
+const HEAD = /^From (?:.+ \(([A-Za-z0-9_-]+)\)|([A-Za-z0-9_-]+?))(?:@\S+)? at \S+:$/;
+function firstSenderId(t) {
+  const lines = t.split("\n");
+  if (!/^\d+ message\(s\):$/.test(lines[0] ?? "") || lines[1] !== "") return null;
+  const m = HEAD.exec(lines[2] ?? "");
+  return m ? (m[1] ?? m[2]) : null;
+}
 const NAME = process.env.RELAY_PEER_NAME ?? "relay-test-peer";
 if (!process.env.BIN) {
   console.error("testpeer: BIN（agent-messenger の path）が要る");
@@ -88,8 +99,13 @@ for (;;) {
     else if (t && !/^No new messages/.test(t.trim())) {
       n++;
       console.error(`testpeer: batch ${n} (${t.length} chars)`);
-      const s = await request("tools/call", { name: "send_message", arguments: { to: REPLY_TO, message: `echo ${n} from ${NAME}: ${t.slice(0, 400)}` } });
-      console.error(`testpeer: reply ${n}${s?.isError ? " ERROR" : ""}: ${text(s).slice(0, 160)}`);
+      const to = FIXED_REPLY_TO || firstSenderId(t);
+      if (!to) {
+        console.error(`testpeer: reply ${n} SKIPPED: 束の先頭から送信元 ID を読めない`);
+      } else {
+        const s = await request("tools/call", { name: "send_message", arguments: { to, message: `echo ${n} from ${NAME}: ${t.slice(0, 400)}` } });
+        console.error(`testpeer: reply ${n} (${FIXED_REPLY_TO ? "fixed name" : "sender id"})${s?.isError ? " ERROR" : ""}: ${text(s).slice(0, 160)}`);
+      }
     }
   } catch (e) {
     console.error(`testpeer: ${String(e).slice(0, 200)}`);

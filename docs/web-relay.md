@@ -51,6 +51,8 @@ bash $S/relay.sh stop
 
 全 PASS で exit 0、FAIL があれば 1。出力は token を `<token>` に伏せる。
 
+試験 peer（`testpeer.mjs`）は、未読の束ごとに echo を 1 通、束の先頭の件の送信元 ID へ返す。名前に依らないので、HTTP 側の peer が `set_name` で改名した後も返信は届く。`RELAY_REPLY_TO=<名前>` を渡して起動したときだけ、その固定の名前へ返す（下の中継 peer の試験で使う）。送信元 ID を読めない束には返信せず、log に `SKIPPED` を出す。
+
 ## token の入れ替え（失効）
 
 `rotate-web-token.sh` は web を止め、`web-token` を `web-token.revoked-<時刻>` に退避し、新 token を作って web だけ再起動する。broker・registry・試験 peer は動いたまま。旧 token は直ちに 401 になる。
