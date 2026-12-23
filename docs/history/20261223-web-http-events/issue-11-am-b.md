@@ -100,3 +100,11 @@ citty 0.1.6 は `--version`・`--help`・usage を `consola.log` で出す。con
 - TTY（macOS、`script` の疑似端末）: `--help` は `CI=1` と未設定のどちらも色付き（ANSI あり）で、`[log] ` は付かない。
 - 未検証のまま: Linux x64、Linux の一般ユーザーでの実行、native（Perry）client、実物の git が止まる環境、`agent-messenger web --version`。
 - 再実測: `git archive HEAD | docker run -i --rm node:24-bookworm bash -c '...'` で写しを展開し、`npm ci && npm run build && npm run typecheck`、`CI=1 npm test`、`env -u CI npm test`。
+
+## Sam の回答と終了時の状態（2026-12-23、この節が最新）
+
+- Issue #11 の Sam の回答（完了報告の後、追加実測の報告の前に投稿）: 3 秒上限と git root null での通信継続、CI stdout の修正と試験、独立レビューの報告を確認。Linux / native は #6 の統合受入で検証する。指定外の短時間の broker 登録は終了済みの報告として確認、再試行しない。PR #15 は AM-A（統合担当）へ引継ぎ、他レーン待ちで再実装しない。
+- これにより AM-B の実装作業は終了。上限 3 秒は変更しない。
+- 回答待ち: Linux container で基点 `2f12789` でも落ちる `packages/client/test/web-events.test.ts` の 1 件の担当割り当て（Issue #11 の追加実測の報告で Sam に依頼済み、回答は未着）。AM-B は直していない。
+- 終了時の状態: PR #15 は open、MERGEABLE、merge state CLEAN、レビュー 0 件。Issue #11 は open で、checkbox と close には触れていない。統合 branch `feature/web-http-events-resume` は基点のまま。
+- 再開するのは、Issue #11 か PR #15 に AM-B 宛の指示や指摘が入ったときだけ。手順は上の「提出」節のとおり。
