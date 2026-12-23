@@ -247,3 +247,20 @@ Tests  44 passed (44)
 - 未実施・未確認: 11:13 JST の節と同じ（Sam の Cloud 環境からの `/health` と 4 操作、既存作業 peer との双方向、Dot からの登録・購読・着信・本文取得・購読解除、Linux での `CI=1` の挙動、Linux arm64、native binary の配布 package としての install 経路）。
 - 阻害要因: Sam の返信待ち。lenovo-ts へ ssh で到達できない。relay の `/health` 観測手段の追加は `mi04l763` が利用者の判断を待っている（未着手）。
 - 再開手順: (1) `check_messages` と PR #4（コメント `7976357295` より後）・Issue #3 の新着を読む。(2) Sam の回答の分類に応じて、不達なら error 文言と時刻を PR #4 に記録し、成功なら relay の `web.log` の行数増加と突き合わせる。(3) Linux の `CI=1` は、この Mac の `tailscale status` が返ることを確かめてから `ssh lenovo-ts` で `~/am-issue3-linux-native/` の build 済み CLI に対して `CI=1 node <main.mjs> --version` を実行する。(4) この節の commit はローカルのみで、push は `mi04l763` の担当。
+
+## 最新状態（2026-12-23 12:55 JST、Linux x86_64 での `CI=1` の実測）
+
+この節は上の 12:36 JST の節より新しい。対象は PR #4 head `11dfc5a`（OPEN、レビュー側で `gh pr view` により読み戻した）。変更ファイルはこの文書だけ。
+
+- 実施内容:
+  - lenovo（Linux 6.8.0-139-generic x86_64、node v22.23.4）へ IP 指定の ssh で接続し、build 済み CLI `~/am-issue3-linux-native/src-dd115b0/packages/cli/dist/main.mjs` を読み取りだけで実行した（12:44 JST、lenovo 側への書き込みなし）。
+  - 同じ 4 通りをこの Mac（Darwin 24.6.0 arm64、node v24.16.0）の `wt-web-int` の `packages/cli/dist/main.mjs`（mtime 12-23 09:19）でも実行した（12:51 JST）。
+- 確認できた事実:
+  - Linux x86_64: `CI` 未設定の `--version` は `0.13.1`。`CI=1` と `CI=true` では `[log] 0.13.1`。`CI=1` の `--help` の 1 行目にも `[log] ` が前置される。
+  - Mac arm64: 上と同じ結果。`CI=1` で stderr を捨てても `[log] 0.13.1` が出るので、前置は stdout に出ている。
+  - Linux 側の build ディレクトリは git 管理外で、`dd115b0` はディレクトリ名からの推定。`dd115b0..11dfc5a` は commit 13 件で、`docs/` 以外の変更ファイルは 0 件。
+  - 12:36 JST の節に書いた ssh の失敗は、`ssh lenovo-ts`（`tailscale ip -4 lenovo` を使う proxycommand）経由のときのもの。IP 指定では port 22 に接続できた。proxycommand 側が返らない原因は未確認。
+- 訂正: これより前の節で未検証としていた「Linux での `CI=1` の挙動」は、Linux x86_64 については上のとおり実測済み。`[log] ` 前置の修正そのものは未着手のまま。
+- 未実施・未確認: Sam の Cloud 環境からの `/health` と initialize / list_peers / send_message / check_messages、既存作業 peer との双方向、Dot からの登録・購読・着信・本文取得・購読解除、Linux arm64、native binary の配布 package としての install 経路、Linux 上で `CI=1` を付けた試験一式の実行（今回は `--version` と `--help` の出力だけを見た）。
+- 阻害要因: Sam の返信待ち（12:51 JST 時点で agent-messenger・PR #4・Issue #3 に新着なし）。
+- 再開手順: (1) `check_messages` と PR #4・Issue #3 の新着を読む。(2) Sam の回答が不達なら error 文言と時刻を PR #4 に記録し、成功なら relay の `web.log` の行数増加（現在 11 行）と突き合わせる。(3) `[log] ` 前置を直すかどうかは `mi04l763` と Sam の判断。直す場合はレビュー側で Linux x86_64 と Mac の両方で同じ 4 通りを再実測する。(4) この節の commit はローカルのみで、push は `mi04l763` の担当。
