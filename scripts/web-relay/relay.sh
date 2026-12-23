@@ -48,7 +48,7 @@ case "${1:-status}" in
     alive broker || detach broker "$BIN" broker
     wait_http "http://127.0.0.1:$BP/health" 240 broker || { echo BROKER_NOT_UP; bash "$SCRIPTS/relay.sh" status; exit 1; }
     start_web || exit 1
-    alive testpeer || BIN="$BIN" RELAY_PEER_NAME="$PEER_NAME" RELAY_REPLY_TO="$WEB_NAME" detach testpeer node "$SCRIPTS/testpeer.mjs"
+    alive testpeer || BIN="$BIN" RELAY_PEER_NAME="$PEER_NAME" RELAY_REPLY_TO="${RELAY_REPLY_TO:-$WEB_NAME}" detach testpeer node "$SCRIPTS/testpeer.mjs"
     for i in $(seq 1 60); do grep -q 'channel confirmed, ready' "$D/logs/testpeer.log" 2> /dev/null && break; alive testpeer || break; sleep 1; done
     grep -q 'channel confirmed, ready' "$D/logs/testpeer.log" 2> /dev/null || echo "TESTPEER_NOT_READY"
     bash "$SCRIPTS/relay.sh" status

@@ -65,6 +65,30 @@ node $S/events-fixture.mjs                                 # fixture の port: R
 
 流れ: events/list → events/subscribe（fixture が署名つき verification に challenge で応答）→ 試験 peer へ送って着信 1 件 → webhook の受信と署名（HMAC-SHA256）・timestamp・eventId の検証 → check_messages で本文取得（event に本文は入らない）→ events/unsubscribe → 解除後は届かないこと。口が無い・拒否された場合は「未実測」と理由を出して exit 3（成功扱いにしない）。
 
+## 中継 peer（試験用。隔離 broker 2 個の間）
+
+`bridge.mjs` は隔離 broker 2 個（A・B）に stdio の peer を 1 個ずつ持ち、A では許可した送信元 1 件（既定は A の web）、B では `BRIDGE_B_PEER` 1 件の本文だけを、反対側の同じ固定宛先へそのまま転送する。
+
+- 宛先は固定で、本文から宛先を決めない。`send_message` に相関用の欄は無いので、相関 ID は本文に入れて運ぶ（本文は書き換えない）。
+- 受信の束は件数と各件の見出し行で検査し、合わなければ束ごと捨てる（本文に偽の見出しを入れる注入を通さない）。このため、空行で挟んだ `---` を本文に含む通信は転送されない。
+- peer の一覧は中継しない。log は件数と文字数だけで、本文・token は出さない。
+- `side.sh <cmd...>` は、`env.sh` の隔離環境のまま任意のコマンドを 1 個の隔離 broker 向けに起動する。
+
+```bash
+A=$PWD/.scratch/relay-a; B=$PWD/.scratch/relay-b
+BE="RELAY_BROKER_PORT=18910 RELAY_WEB_PORT=18911 RELAY_REGISTRY_PORT=18921"
+RELAY_DIR=$A bash $S/pack.sh && env $BE RELAY_DIR=$B bash $S/pack.sh
+RELAY_DIR=$A RELAY_REPLY_TO=relay-bridge bash $S/relay.sh start          # 試験 peer の返信先を中継 peer にする
+env $BE RELAY_DIR=$B RELAY_REPLY_TO=relay-bridge bash $S/relay.sh start
+RELAY_DIR=$A BRIDGE_B_DIR=$B BRIDGE_B_BROKER_PORT=18910 BRIDGE_B_WEB_PORT=18911 BRIDGE_B_REGISTRY_PORT=18921 \
+  BRIDGE_B_PEER=relay-test-peer node $S/bridge.mjs > $A/logs/bridge.log 2>&1 &    # log に `bridge: ready` が出るまで待つ
+RELAY_DIR=$A BRIDGE_B_DIR=$B BRIDGE_B_BROKER_PORT=18910 BRIDGE_LOG=$A/logs/bridge.log node $S/bridge-verify.mjs   # 項番 B1〜B11
+```
+
+`bridge-verify.mjs` の項番: B1 initialize、B2 両 broker の peer 数が 3、B3 list_peers に中継 peer、B4〜B6 相関 ID つきの往復（B の試験 peer の束は 1 件だけ増える）、B7〜B8 許可していない送信元の本文を捨て、どちらの側にも届かない、B9 2 回目の往復に前の ID が混ざらない、B10 log に本文が出ない、B11 session 終了。
+
+この中継 peer は隔離 broker 同士の試験用。常設の broker につなぐ使い方は、この repo のスクリプトでは行わない（承認が要る）。
+
 ## 後片付け
 
 ```bash

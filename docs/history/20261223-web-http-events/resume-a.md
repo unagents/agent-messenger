@@ -26,6 +26,8 @@
 5. `npm test` 全体（20:50 JST 追記。`fac82ce`、macOS arm64、`CI` なし、1 回）: rc=0、失敗 0 件。broker 225、messenger 38、client 507、core 113、nuxt 78、protocol 44。旧 PR #4 で時々落ちた mesh の試験はこの 1 回では落ちていない（1 回だけなので、解消の根拠にはならない）。既存の隔離 relay の health・listen pid は前後で不変。
 6. Sam の peer へ ping を 1 回送った（#9 に照会があることだけ。20:50 JST）。21:00 JST 時点で #9 と agent-messenger に返答なし。
 
+7. 中継 peer の合成試験（21:00 JST 追記。照会 3 の案 B の準備。macOS arm64、loopback、新しい作業 dir 2 個で最初から 1 回）: 追加は `scripts/web-relay/bridge.mjs`・`side.sh`・`bridge-verify.mjs`、変更は `relay.sh`（試験 peer の返信先を `RELAY_REPLY_TO` で替えられる。既定は従来どおり）と `docs/web-relay.md`。隔離 relay 2 組（A・B）の間で `bridge-verify.mjs` が 11 PASS / 0 FAIL: 相関 ID つきの往復 2 回、許可していない送信元の本文の破棄、log に本文なし。pack / start rc=0、停止後の listen・残存 process は 0、token を含む file は 0、既存の隔離 relay の health・listen pid は前後で不変。**これは隔離 broker 同士の合成結果で、常設 broker・実セッションには接続していない。終了条件 3 は未実施のまま**。この変更を入れた後の `verify.mjs`・`npm test` の流し直しは未実施（`relay.sh` の変更は返信先の既定値つきの 1 語だけ）。
+
 ### 変更ファイル
 
 - 新規: `scripts/web-relay/{env.sh,pack.sh,registry.mjs,relay.sh,testpeer.mjs,rotate-web-token.sh,mcp-client.mjs,verify.mjs,events-fixture.mjs}`、`docs/web-relay.md`、この文書。
