@@ -2,7 +2,52 @@
 
 `task.md` はメインだけが編集するので、AM-D の作業状況はこの文書に書く。
 
-## 2026-12-23 21:45 JST 時点（最新）
+## 2026-12-23 22:30 JST 時点（最新）
+
+Issue #12 の Sam 回答（21:56 JST）を受け、公式 MCP Events 仕様の必須事項との差 5 点を実装で直した。PR #14 は統合済み（21:56 JST）なので、この変更は新しい子 PR にする。
+
+- branch `feat/messenger-resume-d`。統合 branch `feature/web-http-events-resume` の `b5f38ea` へ載せ直した 1 commit（`fix(web): MCP Events を公式仕様の必須 5 点に合わせる`）と、この文書の追記の commit。commit id・push・子 PR・独立レビューの状態は Issue #12 の最新の「Sam宛・AM-D」を正とする。この節を書いた時点では未 push・子 PR なし・独立レビュー未実施。
+- 変更ファイル: `packages/client/src/web/events.ts`、`hosts/web.ts`、`web/webhook.ts`（code の定数 1 行）、試験 4 ファイル（`web-events.test.ts`・`web-events-gap.test.ts`・`web-events-spec-diff.test.ts`・`web-e2e.test.ts`）、`docs/web.md`、`scripts/web-relay/events-fixture.mjs`。認証・公開範囲・接続設定は変更していない。
+
+### 直した 5 点
+
+| 項目 | 以前 | 現在 |
+|---|---|---|
+| capability の位置 | top-level の `capabilities.events` | `capabilities.extensions["io.modelcontextprotocol/events"]` に `{}` |
+| `webhook-id` | `eventId` と同じ値 | 配信ごとの `msg_` + 32 桁 hex（乱数）。再送と再起動後は同じ値、購読が違えば別の値。body の `eventId` は従来どおり |
+| callback 検証失敗の code | `-32015` | `-32027` |
+| 購読数の上限 | `-32000`、data なし | `-32025`、`data` は `{ limit: "subscriptions", max: 100 }` |
+| callback の 410 | 購読と配信待ちを消す | その配信だけを捨てる（413 と同じ）。購読と残りの配信待ちは残る |
+
+`messageId` の無い古い state file の配信待ちは、最初の送信の前に 1 度だけ採番して保存する。
+
+### 変えていない点（判断待ち）
+
+- 再送の上限は既定 12 回のまま。既定の間隔（1 秒から倍々、最長 5 分）では、12 回の再送の合計は約 1111 秒（約 18.5 分）、5 回にすると合計 15 秒になる。`docs/web.md` の表にある仕様の推奨（3〜5 回、10〜15 分以内）の回数と時間の両方を満たすには間隔の規約も変える必要があり、必須事項の範囲を超えるので変えていない。12 回の根拠を書いた記録は repo 内に見つからなかった（最初の実装 `3de1530` からこの値）。捨てた配信の着信は未読のまま残り `check_messages` で読める。変えるかどうかは Issue #12 で Sam に照会する。
+- 認証主体を特定できない events 呼び出しの error code（仕様の `-32024` との違いの可能性）は、場面の特定が済んでおらず未対応。
+
+### 検証結果（載せ直し後、macOS arm64、`CI` なし）
+
+- `npm run build`・`npm run typecheck`・`npm test`: すべて rc=0。workspace ごとの合格件数は 230 / 47 / 536 / 119 / 78 / 44、失敗 0。
+- web の試験 6 ファイル 91 件合格: `web-e2e` 11、`web-events` 30、`web-events-gap` 13、`web-events-spec-diff` 10、`web-webhook` 17、`web-http` 10。
+- 変異確認: 「再送のたびに `webhook-id` を採番し直す」変異は AM-D が実行し、試験が 6 件落ちることを確認して元に戻した。ほかの 5 種（capability を top-level に戻す、`webhook-id` を eventId にする、`-32015` に戻す、上限を `-32000`・data なしに戻す、410 で購読を消す）は委譲先（Sonnet）の実行結果で、AM-D は再実行していない。
+- 試験・`docs/web.md`・fixture の更新は委譲先が行い、AM-D が差分の現物と試験の再実行で確かめた。
+
+### 未実施・未検証（完了として扱わない）
+
+- `scripts/web-relay/events-fixture.mjs` は check 7 を直して `node --check` を通しただけで、変更後は実行していない（隔離 relay での再実測は未実施）。
+- Linux での回帰は、この変更後は未実施。
+- #12 終了条件 3（本物の Sam 待機会話での自動起床・本文取得・返信）は未実証。実接続の権限は未承認のまま。標準 MCP 登録も未達。
+- CLI の CI 失敗、`resolve.test.ts` の後片付けの flake、Linux x64 は別担当（A / E）で、AM-D の範囲外。
+
+### 残作業と再開手順
+
+1. Issue #12 の最新の「Sam宛・AM-D」と、その後の Sam の返答を読む。子 PR の番号と状態もそこにある。
+2. 再送の上限を変える指示があれば、`events.ts` の `maxAttempts`（必要なら間隔）と、`web-events-spec-diff.test.ts` の「retry bound」、`docs/web.md` の再送の記述と差の表を同時に直す。
+3. 実接続が承認されたら、AM-A（Issue #9）と合流して実イベントの受入を行う。直接のツール呼び出しと、イベントによる自動起床は別々の受入として記録する。
+4. 回帰は `export PATH=/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:$PATH` を付けて実行する。
+
+## 2026-12-23 21:45 JST 時点（旧。上の節と食い違う箇所は上の節が正しい）
 
 - 担当: AM-D。対象 Issue: #5、#12（親 #3）。
 - worktree: `wt-resume-d`、branch: `feat/messenger-resume-d`（固定候補 `2f12789e6687cd05399e2caadef7c2b17b911395` から分岐）。子 PR: #14 → `feature/web-http-events-resume`（未 merge。統合 branch は固定候補のままで、AM-D は変更していない）。
