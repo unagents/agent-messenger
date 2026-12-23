@@ -562,3 +562,12 @@
 2. `wt-am-a-26` は detached HEAD。作業を続けるなら統合 branch の head から新しい branch を切る（`feat/messenger-web-gate-auth` は 242b74c のままで merge 済み）。
 3. 試験を足すなら、`web-reconnect.test.ts` の 1 件目を秘密 path の入口で繰り返す 1 件が最小。
 4. 切替は Sam・利用者の承認の後、前々節の「将来の切替手順」とこの節の Host 許可の確認に従う。
+
+## 追記 2026-12-24 07:48 JST: PR #21 の本文を更新、Sam への報告
+
+対象は前の節と同じ（統合 branch `feature/web-http-events-resume`、候補 PR #21）。この節が最新で、前の節の内容はそのまま有効。code・試験・`docs/web.md` は変えていない。
+
+- PR #21 の本文の先頭に「更新 2026-12-24 07:47 JST」の節（合流の SHA、試験結果、未実施・未検証、手順の場所）を足した。以前の本文は下に残した。読み戻しで、draft のまま・以前の本文が残っていることを確かめた。これで、前の節までの「未実施」のうち「PR #21 本文の更新」は済み。
+- この追記の commit の push で統合 branch と PR #21 の head が 1 つ進む（文書だけ）。code の最新は merge commit 9792302 のまま。PR 本文の head の行はこの commit に合わせて直す。
+- この後、Sam（sam-http）へ SHA と結果を agent-messenger で報告して作業を終える。送信の成否はこの文書には書けていない（commit の後に送るため）。
+- 残作業・未検証・再開の手順は前の節（07:47 JST）のとおり。
