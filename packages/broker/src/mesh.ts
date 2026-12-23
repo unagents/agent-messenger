@@ -5,7 +5,7 @@ import {
   type MeshSyncRequest,
   type MeshSyncResponse,
 } from "@unagents/messenger-protocol";
-import type { BrokerHandlers, MeshSnapped } from "./handlers.js";
+import type { BrokerHandlers } from "./handlers.js";
 import { log } from "./log.js";
 
 export interface MeshOptions {
@@ -129,7 +129,7 @@ export class Mesh {
     const learned = this.origins.get(url) !== res.id;
     this.origins.set(url, res.id);
     // an answer built before a list this broker already applied (the other side's own request overtook it) is not applied
-    if (!handlers.meshStale(res.id, (res as MeshSyncResponse & MeshSnapped).snap)) {
+    if (!handlers.meshStale(res.id, res.snap)) {
       handlers.meshApplyPeers(res.id, res.peers ?? [], res.moved, res.taken_at);
       handlers.meshApplyProtocols(res.id, res.protocols ?? []);
     }
