@@ -589,3 +589,46 @@
 1. Sam の再開指示を agent-messenger で受ける。AM-B の差分の PR 番号・head を確かめる（`gh pr list --repo unagents/agent-messenger --state open`）。
 2. Gitea と GitHub の branch 一覧を照合し、統合 branch の head がこの追記の commit から動いているかを確かめる。
 3. AM-B の差分を読み（試験だけのはず。`packages/client/src` に変更があれば内容を確かめる）、隔離の `npx vitest run web`（packages/client）で確かめてから、merge commit で統合 branch へ合流し、force なしで push する。PR #21 の本文と、この文書を更新する。
+
+## 追記 2026-12-24 08:05 JST（AM-A: PR #29 の合流。これが最新の状態）
+
+対象: 統合 branch `feature/web-http-events-resume`、worktree `wt-am-a-26`（detached HEAD）。前の節（07:50 JST）の「待機」はここで終わった。
+
+### 経緯（前の節の後）
+
+- 07:51 JST ごろ: Sam（sam-http）へ「リセッション完了」の報告を送り、送信の結果は Message sent だった（前の節には書けていなかった）。
+- 08:00 JST ごろ: AM-B から PR #29 の引継ぎが届いた。Sam へ到着の報告と再開の可否の確認を送り（Message sent）、Sam から再開の承認を受けた。承認の内容: PR #29 の `357e17d` の対象差分だけを 1 回確かめる、必要な web 対象の試験を 1 回、親 branch へ合流、両 remote へ push、PR #21 の更新。既存の試験の反復はしない。現行通信の切替・正式配布・master merge は別判断。旧 client の `NAME_PENDING` の別件は実装を変えず、運用上の推奨と新規 Issue の要否を Sam へ短く報告する。
+
+### 実施内容と確認できた事実
+
+- PR #29 の差分（基点 `ce228ff` から `357e17d` まで、4 commit）を読んだ。変更は `packages/client/test/web-reconnect.test.ts`（+113 行ほど、試験 3 件の追加と、入口を選べるようにした補助関数）と `docs/history/20261223-web-http-events/handoff-am-b-session.md` の 2 file だけ。`packages/*/src` の変更は 0 件。試験の secret path と query token は実行ごとに作る合成の値。
+- `357e17d` を merge commit `43a1c14`（親 `ca67747`・`357e17d`）で合流した。衝突 0 件。
+- `43a1c14` で（手元 macOS、隔離の試験だけ、1 回）: `packages/client` の `npm run build` は rc=0、`npx tsgo -p tsconfig.json` は rc=0、`npx vitest run web` は 9 file・117 件すべて合格（`web-reconnect` は 8 件: 既存 5、追加 3）。
+- `packages/*/src` は merge commit `9792302` から変わっていない（`git diff --name-only 9792302 HEAD` に src は 0 件）。
+- PR #29 の head は Sam の承認の後に `7e2e5dd` へ進んでいた（GitHub・Gitea とも）。`357e17d..7e2e5dd` は 1 commit で、`handoff-am-b-session.md` に 1 行（AM-B の報告の送信の記録）を足しただけ。承認の対象は `357e17d` なので、この 1 commit は合流していない。このため GitHub 上の PR #29 は MERGED にならず OPEN のままになる見込み。
+
+### 別件: 旧 client の NAME_PENDING（source を読んだだけ。実行はしていない。実装は変えていない）
+
+- v0.13.1 の `packages/client/src/peer.ts` は `/register` の応答の `ok` を見ずに `peer.id = reg.id` とする。
+- v0.14.0〜v0.14.4 の `packages/core/src/peer.ts` には `postWithNameRetry` があり、`NAME_PENDING` の時は `retry_after_ms`（無ければ既定値）待って同じ要求を送り直す。`registerPeer` と `set-name` がこれを通る。
+- `docs/release-0.14.2.md` の「既知の事」(a) に、古い client（0.12.3・0.13.1）が名前の衝突の答えを読めず「Registered as peer undefined」のままになること、前の持ち主が死んだとみなせる時（1.5 秒）は起こし直しで名前を受け継ぐことが書かれている。
+- Issue の検索（`NAME_PENDING`）で当たったのは #10 の 1 件で、題は mesh の間欠失敗の件。
+
+### 変更ファイル（この節の commit と merge）
+
+- merge `43a1c14`: `packages/client/test/web-reconnect.test.ts`、`docs/history/20261223-web-http-events/handoff-am-b-session.md`。
+- この節の commit: この文書だけ。
+
+### 未実施・未検証（完了として扱わない）
+
+- PR #29 の `7e2e5dd`（文書 1 行）の合流と、PR #29 の close。Sam の判断待ち。
+- PR #29 の独立レビュー（委任）はしていない。AM-A（作者ではない）が差分を読んだだけ。追加した試験の繰り返しの実行、Linux での実行もしていない。
+- 合流 commit での packages/client 全体・全 workspace の試験（指示どおり実行していない）。
+- 稼働中の入口への適用、Funnel の Host 許可の実値の確認、実 client での確認、現行通信の切替、master への merge、正式 release・publish。
+- この commit の push、PR #21 本文の更新、Sam への報告の送信の成否は、この節には書けていない（commit の後に行うため）。
+
+### 再開の手順
+
+1. `cd wt-am-a-26 && git fetch origin`。統合 branch の head を Gitea（`git ls-remote --heads origin feature/web-http-events-resume`）と GitHub（`gh api repos/unagents/agent-messenger/branches/feature/web-http-events-resume -q .commit.sha`）で照合する。
+2. Sam が `7e2e5dd` の合流を承認したら、差が文書 1 行だけであることを `git diff 357e17d 7e2e5dd --stat` で確かめ、merge commit で合流し、force なしで push する。PR #29 が MERGED になったことを確かめる。
+3. 戻す時は `git revert -m 1 43a1c14`（#29）、`git revert -m 1 9792302`（#28）、`git revert -m 1 820fe6f`（#27）。
