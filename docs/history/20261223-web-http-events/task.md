@@ -326,3 +326,24 @@ Tests  44 passed (44)
 - 未実施・未確認: `/usr/local/bin/git` が終わらない理由。`web` サブコマンドが git の停止で止まるかどうか。`[log] ` 前置の修正後の再実測。13:05 JST の節の未実施項目は変わらない。
 - 阻害要因: Sam の返信待ち（13:55 JST 時点で agent-messenger に新着なし）。`[log] ` 前置を直すかどうかは `mi04l763` が利用者に確認中。
 - 再開手順: (1) `check_messages` と PR #4・Issue #3 の新着を読む。(2) この Mac で試験を走らせるときは PATH の先頭を `/usr/bin` にし、環境変数は subshell の `export` で渡す。止めるときはプロセスグループごと止める。(3) `git()` の timeout と `[log] ` 前置の修正が入ったら、Linux x86_64 と Mac の両方で `CI=1 npm test` を再実測する。(4) この節の commit はローカルのみで、push は `mi04l763` の担当。
+
+## 最新状態（2026-12-23 14:00 JST、wt-web-int 独立レビュー）: `web` の常駐プロセスは git が終わらないと起動で止まる
+
+13:55 JST の節の「`web` の常駐プロセスが同じ箇所で止まるかどうかは実測していない」を置き換える。ほかの項目は 13:55 JST の節のまま。
+
+- 対象: worktree `wt-web-int`、head `7545210`（code は `cf1ae76` と同じ）。Darwin arm64、node v24.16.0。
+- 実施内容: 隔離した broker（port 17931）と `packages/client/dist/web.mjs`（port 17932）を `env -i` で起動し、PATH だけを変えて 2 条件を比べた。HOME・状態ファイルは `.scratch/web-git-hang1` 配下。
+- 確認できた事実:
+  - 実 git（PATH は `/usr/bin:/bin`）: 1 秒で `/health` が 200、認証なしの `POST /mcp` は 401、log は `web: MCP (Streamable HTTP) on ...` まで進んだ。
+  - 終わらない偽 git（PATH の先頭に `exec /bin/sleep 300` の `git` を置く）: 25 秒待っても `/health` は 200 にならず、port 17932 の listen は無かった。プロセスは生きたままで、子プロセスは偽 git の 1 個だけ。log は `state: starting`、`Broker already running` の 2 行で止まった。偽 git の呼び出しは `rev-parse --show-toplevel` の 1 件だけ。
+  - つまり `packages/core/src/peer.ts` 65 行目の `git()`（timeout なしの `spawnSync`）は、`web` の起動でも listen の前に同期的に待つ。
+- 未実施・未確認:
+  - 25 秒より先の挙動。
+  - 実物の `/usr/local/bin/git`（Homebrew 2.36.1、x86_64）を PATH の先頭にした `web` の起動。偽 git での再現だけ。
+  - Linux での同じ実測。
+  - 起動後（接続済み）の `web` が再接続のときに同じ `git()` を呼ぶかどうか。
+  - 実 git の条件の log に `v0.14.4` と出た。`agent-messenger web --help` の表示は `v0.13.1`。この差の理由は調べていない。
+- 変更ファイル: この文書だけ。code は変更していない。
+- 後始末: 試験用の broker・`web` はプロセスグループごと止め、port 17931・17932 の listen は 0。試験用の token ファイルは削除した。node プロセス数は試行前と同じ 295。relay の pid（43718・43744）は変わらず、port 7910・7911 の `/health` は 200。
+- 残作業・阻害要因: `git()` に timeout を付けるかどうかの判断と編集は `mi04l763`（wt-web）の担当。Sam の返信待ちは変わらない。
+- 再開手順: (1) `check_messages` と PR #4・Issue #3 の新着を読む。(2) `git()` の修正が入ったら、同じ 2 条件（実 git・終わらない偽 git）で `web` の起動を再実測し、偽 git の条件でも `/health` が 200 になることを確かめる。(3) この節の commit はローカルのみで、push は `mi04l763` の担当。
