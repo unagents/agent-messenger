@@ -271,3 +271,40 @@
 2. 稼働中の隔離 relay の状態を確かめる（process 4 個、認証なし 401、peer 数 2、合成 peer の log に `channel confirmed, ready`）。合成 peer を元へ戻すときは控えの `testpeer.mjs.pre-c-20261224-013634` を戻して合成 peer だけ再起動する。
 3. Sam の指示があれば、これまでと同じ手順（入口の一時切替、匿名の窓 10 分、どちらも自動復旧）で窓を開け、Sam が改名した状態の送信 1 通に対して、合成 peer の log に `reply N (sender id)` が ERROR なしで出ることと、Sam 側で相関返信が読めることを同じ窓の中で確かめる。
 4. 結果は秘密値・接続先を伏せて #9 とこの文書へ追記し、PR #21 の本文の「未実証」を更新する。
+
+## 追記: 12/24 01:38〜01:45 JST（AM-A、push に伴う GitHub 側 branch の巻き戻りと復旧、子 PR）
+
+この節が最新の状態。直前の節（01:26〜01:40）の内容は有効で、この節はその後に起きたことを足す。秘密値・接続先は書かない。
+
+### 起きたこと（GitHub の activity で確認）
+- 01:38:01 JST、この worktree の remote `origin`（Gitea）へ `feat/messenger-resume-a-testpeer-reply` を push した。同じ秒に GitHub 側で次が記録された。
+  - 統合 branch `feature/web-http-events-resume` が force push で e2662df から 2f12789 へ戻った。
+  - `feat/messenger-resume-d` が force push で 9df2a05 から 61c3d3f へ戻った。
+  - merge 済みの子 branch 6 本（`feat/messenger-resume-a`、`-snap`、`-retry`、`-handoff`、`-handoff2`、`-handoff3`）が削除された。
+- push の前、Gitea 側の統合 branch は 2f12789、`feat/messenger-resume-d` は 61c3d3f だった（GitHub より古い）。
+- 推定（未確認）: Gitea への push をきっかけに、Gitea の状態が GitHub へ強制的に同期された。同期の設定そのものは見ていない。
+- この間、PR #21 の head は 2f12789 になっていた。commit e2662df は GitHub に残っていた。
+
+### 復旧（01:40:12〜01:40:23 JST）
+- どちらも fast-forward になることを確かめ、force なしで Gitea へ push した（統合 branch を e2662df、`feat/messenger-resume-d` を 9df2a05）。5 秒以内に GitHub 側も同じ commit になった（activity では 01:40:17 JST の push 2 件）。
+- 復旧後の確認: Gitea・GitHub とも統合 branch は e2662df、`feat/messenger-resume-d` は 9df2a05。PR #21 は open で head は e2662df。統合 branch とこの作業 branch の差分は 2 commit・4 file（この追記の commit の前）。
+- 削除された子 branch 6 本は復元していない。6 本とも PR は merge 済みで、ローカルの branch は残っている。
+
+### 子 PR
+- 子 PR #25（宛先は統合 branch、未 merge）。独立レビューと merge は未実施。
+
+### 注意（次に push する前に必ず確かめる）
+- この worktree の `origin` は Gitea で、Gitea への push の後に GitHub の branch が Gitea の状態へそろえられる動きを 2 回観測した（01:38 と 01:40）。GitHub だけで進んだ branch（GitHub 上の PR merge など）があると、次の Gitea への push で巻き戻る。
+- push の前に、Gitea と GitHub の branch 一覧（`git ls-remote --heads` の結果）が一致することを確かめる。一致しなければ、fast-forward になる branch を先に force なしで Gitea へ push してそろえる。
+- GitHub 上で子 PR を merge した後は、統合 branch の新しい head を Gitea へも force なしで push する（Gitea が古いままだと次の push で巻き戻る）。
+- 過去の activity にも同じ形の巻き戻り（12/23 22:56 JST、d56d41a から 2f12789）が 1 件ある。原因が同じかは未確認。
+
+### 未実施・未検証（完了として扱わない）
+- 同期の設定の確認と恒久対策（設定の変更は Sam の判断が要る）。
+- 削除された子 branch 6 本の復元の要否の確認。
+- 直前の節の「未実施・未検証」は全てそのまま残る。
+
+### 再開の手順（直前の節の手順の前に行う）
+1. Gitea と GitHub の branch 一覧を比べ、統合 branch が両方で同じ commit を指すことを確かめる（この追記の時点では e2662df。子 PR を merge していれば、その merge commit）。
+2. 子 PR の状態を確かめる。merge するときは独立レビューの後に merge commit で merge し、直後に統合 branch の head を Gitea へ force なしで push する。
+3. その後、直前の節の「再開の手順」へ進む。
