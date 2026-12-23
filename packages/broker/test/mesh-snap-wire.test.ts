@@ -69,12 +69,19 @@ describe("mesh: `snap` on the wire (issue #10)", () => {
 
     expect(() => b.h.meshSync(list([], snap))).not.toThrow();
     expect(b.state.peers.has(P.id)).toBe(false);
+
+    // The list without a valid snap did not replace the record (run-1, 5): a lower n of that run is still held back.
+    b.h.meshSync(list([P], { boot: "run-1", n: 3 }));
+    expect(b.state.peers.has(P.id)).toBe(false);
   });
 
   test("a list that was not applied does not move the record: the next higher n still applies", () => {
     const b = make("b");
     b.h.meshSync(list([], { boot: "run-1", n: 5 }));
     b.h.meshSync(list([P], { boot: "run-1", n: 2 })); // held back
+    expect(b.state.peers.has(P.id)).toBe(false);
+    // Had the held-back list moved the record to 2, this one (4 > 2) would be applied.
+    b.h.meshSync(list([P], { boot: "run-1", n: 4 }));
     expect(b.state.peers.has(P.id)).toBe(false);
     b.h.meshSync(list([P], { boot: "run-1", n: 6 }));
     expect(b.state.peers.get(P.id)?.origin).toBe("a");
