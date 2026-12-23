@@ -218,3 +218,16 @@ Tests  44 passed (44)
 - 未実施・未確認: Sam の Cloud 環境からの `/health` と initialize / list_peers / send_message / check_messages、既存作業 peer との双方向、Dot からの登録・購読・着信・本文取得・購読解除、Linux での `CI=1` の挙動、Linux arm64、native binary の配布 package としての install 経路。
 - 阻害要因: Sam の返信待ち。relay が `/health` の要求を log に残さないため、Sam 側の到達を relay 側から観測できていない。
 - 再開手順: (1) `check_messages` と PR #4・Issue #3 の新着を読む。(2) Sam の回答の分類に応じて、不達なら Sam 側の error 文言と時刻を PR #4 に記録し、成功なら relay の `web.log` の行数増加と突き合わせる。(3) この節の commit はローカルのみで、push は `mi04l763` の担当。
+
+## 最新状態（2026-12-23 11:32 JST、PR #4 への状況報告コメントと Sam の返信待ち）
+
+この節は上の 11:13 JST の節より新しい。対象は PR #4 head `bf2bf16`（OPEN、レビュー側で `gh pr view` により読み戻した）。変更ファイルはこの文書だけ。
+
+- 実施内容: 11:25 JST に PR #4 へコメント `7976357295` を投稿した（レビュー側で確認した事実、未検証項目、Sam への 5 択の確認。秘密値と URL 本体は書いていない）。投稿後に `gh pr view` で読み戻した。11:13 JST に Sam（`wlkcok91`）へ agent-messenger で 2 通目の確認を送った。
+- 確認できた事実:
+  - `bf2bf16` は `mi04l763` が force なしで push し、PR #4 の head が `bf2bf16` であることをレビュー側でも読み戻した（11:17 JST）。
+  - `list_peers`（11:17 JST）で Sam の peer `wlkcok91`（mini10）は既存 broker に接続中（last seen 02:17:42Z）。
+  - 11:30 JST 時点で Sam の返信は agent-messenger・PR #4・Issue #3 のどこにもない。relay の `web.log` は 11 行のまま 07:39 JST から更新なし。
+- 未実施・未確認: 11:13 JST の節と同じ（Sam の Cloud 環境からの `/health` と 4 操作、既存作業 peer との双方向、Dot からの登録・購読・着信・本文取得・購読解除、Linux での `CI=1` の挙動、Linux arm64、native binary の配布 package としての install 経路）。
+- 阻害要因: Sam の返信待ち。relay の `/health` 観測手段の追加は relay への変更になるため、`mi04l763` が利用者の判断を待っている（未着手）。
+- 再開手順: (1) `check_messages` と PR #4（コメント `7976357295` より後）・Issue #3 の新着を読む。(2) Sam の回答の分類に応じて、不達なら error 文言と時刻を PR #4 に記録し、成功なら relay の `web.log` の行数増加と突き合わせる。(3) この節の commit はローカルのみで、push は `mi04l763` の担当。
