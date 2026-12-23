@@ -342,3 +342,48 @@
 2. `logs/anon-close.log`、`logs/entry443.log`、最新の `logs/anon-shim-*.log`（request の件数）、隔離 relay の `logs/expire.log` と合成 peer の log（`reply N (sender id)`）を読み、復旧と失効、窓の間の到達を確かめる。
 3. #9 の最新コメントで Sam の検証結果と次の指示を読む。結果を #9 とこの文書へ追記し、PR #21 の本文の「未実証」を更新する。
 4. push の前に Gitea と GitHub の branch 一覧を照合する（直前の節の注意）。
+
+## 追記: 12/24 01:52〜01:59 JST（AN-A / AM-A、自動復旧の実測、#25 の統合、指定 cap への最小構成の準備と報告、中断）
+
+対象 branch: `feat/messenger-resume-a-testpeer-reply`（worktree `wt-resume-int`）、統合 branch `feature/web-http-events-resume`、候補 PR #21。この節が最新。これより前の節の「未実施」のうち、下の「確認できた事実」に書いたものだけが解消している。
+
+### 指示（#9）
+- Sam の実測コメント 8000973779: 隔離試験の往復・自動起床は合格（Sam の記述による。AM-A は見ていない）。
+- 次工程 8000988530: #25 の統合、常設 broker の指定 cap だけへの通信経路と、ChatGPT 登録に適合する最小のアクセス制御の準備。有料 API の追加、全 peer の匿名公開、任意の外部から実セッションへの送信は不可。実接続の公開前に構成と手順を報告。
+
+### 確認できた事実（script の出力・log）
+- 子 PR #25 は統合 branch へ fast-forward で統合した（01:53 JST、force なし。push の前後で Gitea と GitHub の branch 一覧は一致、94 本）。#25 は MERGED、統合 branch と PR #21 の head は 44e27b7。独立レビューは未実施。
+- 匿名の窓 3 回目の自動復旧: 01:56:10〜01:56:14 JST にタイマーで close（認証なし 401、認証つき 200、health 200）。入口は 01:56:45〜01:56:48 JST にタイマーで復旧し、切替前の控えと一致（8443 の 1 件、443 の listen は 0）。
+- 短期 token の失効: 01:57:24〜01:57:30 JST にタイマーで失効・入替え（broker・HTTP 側・合成 peer は up、health 200）。失効タイマーは残っていない。HTTP 側の pid file の値と listen している pid が一致していない（起動の経路の違いと見ているが未確認）。
+- 01:57 JST 時点で、close・入口復旧・失効のタイマー、入口の転送用 process、限定中継はどれも動いていない。
+- 常設 broker の peer 一覧を 1 回読んだ（33 件。名前が cap で終わる peer が複数ある）。対象の cap は Sam の指定待ち。peer 名・id はここに書かない。
+
+### 準備したもの（手元だけ、git 管理外 `wt-resume-a/.scratch/real/`。どれも実接続では未使用）
+- `gate-shim.mjs`: 入口の転送用 process の、秘密の path つきの版。`/mcp/<秘密>` だけを HTTP 側の `/mcp` へ token を付けて転送し、他の path は上流へ送らず 404。`/health` は token なしで転送。期限で自分で終了。
+- `gate-check.mjs`: 上の loopback 検査（ダミー上流、未使用 port 2 個）。01:56 JST に 9 PASS / 0 FAIL。検査後の listen の残りは 0、一時 dir は削除済み。
+- `mkbridge-cap.mjs`・`bridge-cap.mjs`: 現行の `scripts/web-relay/bridge.mjs` から生成した、指定 cap 用の限定中継（234 行）。構文の確認だけ。
+- `start-bridge-cap.sh`: 隔離側の HTTP peer 1 件と常設側の指定 cap 1 件（名前と id）で中継を起動し、既定 10 分（最大 30 分）で自動停止する。構文の確認だけで、起動していない。
+- `issue9-cap-plan.md`: #9 への報告の本文。
+
+### 報告
+- #9 へ最小構成と設定手順を 1 回報告した（コメント 8001238560）。入口は 2 案: 案 1 は既存の ChatGPT 登録のままの匿名 `/mcp`（窓の間、host を知る任意の外部から指定 cap 1 件へ送れる）、案 2 は秘密の path つき（登録 URL の変更が要る。推奨）。Sam の判断待ち: 対象 cap、入口の方式、token の再発行と窓の承認。
+
+### 変更ファイル
+- git 管理下: この追記だけ。製品コード、試験スクリプト、既定の認証、許可 host、常設 broker の設定は変えていない。
+- 手元だけ: 上の「準備したもの」。既存の file は上書きしていない。
+
+### 未実施・未検証（完了として扱わない）
+- 指定 cap との実際の往復、Events による自動起床。終了条件 3 は未完了。
+- `bridge-cap.mjs`・`start-bridge-cap.sh` の起動、常設 broker への接続。
+- 案 2 の窓を開ける script（`anon-window.sh` は `anon-shim.mjs` と `/mcp` の確認に固定されている。未作成）。秘密の path つき URL での外部経路・ChatGPT 登録の確認。
+- cap の側が、受信した送信元（中継用 peer）へ返信するかどうか。
+- 失効後の隔離 broker の peer 数、HTTP 側の pid の不一致の原因。
+- #25 の独立レビュー、bridge-verify、npm test。PR #21 の本文の「未実証」の更新。
+- 手元の保存 file の購読には触っていない。
+
+### 再開の手順
+1. #9 の最新コメントで、対象 cap・入口の方式・承認の有無を読む。承認が無ければ何も起動しない。
+2. `wt-resume-a/.scratch/real/` で `entry443.sh status` と `anon-window.sh status` を実行し、入口が控えと同じ、タイマー・転送用 process・中継が無いことを確かめる。
+3. 承認があれば: token の再発行（失効タイマーを先に設定）→ `CAP_NAME`・`CAP_ID` を指定して `start-bridge-cap.sh` → log で両側の ready → 入口の切替（復旧タイマーつき）→ 窓を開ける（close タイマーつき）→ 期限を #9 に 1 回報告。
+4. 案 2 の場合は、先に `anon-window.sh` を写した窓の script を作る（転送用 process を `gate-shim.mjs` に、`SHIM_GATE_FILE` を追加、開通後の確認の path を秘密の path に替える）。loopback で確かめてから使う。秘密の文字列は窓ごとに作り、非公開の経路で 1 通で渡す。
+5. push の前に Gitea と GitHub の branch 一覧を照合する（01:38〜01:45 JST の節の注意）。
