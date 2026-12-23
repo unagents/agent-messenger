@@ -15,6 +15,7 @@ import type {
   Message,
   MessageMeta,
   MeshMove,
+  MeshSnap,
   MeshSyncRequest,
   MeshSyncResponse,
   Peer,
@@ -112,10 +113,7 @@ export class BadRequestError extends Error {}
  * and a request can arrive long after it was built (a connect issued just before the other side listens may complete ~90ms late),
  * so the receiver must not let an older list replace a newer one. Optional on the wire: absent from older brokers.
  */
-export interface MeshSnap {
-  boot: string;
-  n: number;
-}
+export type { MeshSnap };
 /** The optional `snap` a `/mesh/sync` request or answer carries next to its `peers`. */
 export interface MeshSnapped {
   snap?: MeshSnap;
@@ -1237,7 +1235,7 @@ export class BrokerHandlers {
     // listed itself in the member list: answer with our id so the sender sees it is talking to itself
     if (body.from === this.opts.id) return { id: body.from, peers: [], accepted: [] };
     // a request built before a list we already applied (it was delayed on the way) carries stale peers: only its messages count
-    if (!this.meshStale(body.from, (body as MeshSyncRequest & MeshSnapped).snap)) {
+    if (!this.meshStale(body.from, body.snap)) {
       this.meshApplyPeers(body.from, body.peers ?? [], body.moved, body.taken_at);
       this.meshApplyProtocols(body.from, body.protocols ?? []);
     }
