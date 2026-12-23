@@ -204,3 +204,17 @@ Tests  44 passed (44)
 - Linux で未検証として残るもの: `CI=1` を付けたときの `--version` 試験の挙動（Mac でだけ実測）、Linux arm64、native binary の配布 package としての install 経路、`dd115b0` より後の commit での Linux 実測（src・試験の差分は無い）。
 - Sam 自身による `/health` と initialize / list_peers / send_message / check_messages は 10:45 JST 時点でも未着（agent-messenger、PR #4、Issue #3 のいずれにも結果なし。`web-events.json` は 07:43 JST から更新なし）。
 - 再開手順は 10:35 JST の節と同じ。この節の commit はローカルのみで、push は `mi04l763` の担当。
+
+## 最新状態（2026-12-23 11:13 JST、公開 URL の `/health` の読み取り確認と Sam への状況確認）
+
+この節は上の 10:47 JST の節より新しい。対象は PR #4 head `dd92853`（OPEN、レビュー側で `gh pr view` により読み戻した）。変更ファイルはこの文書だけ。
+
+- 実施内容: 11:02 JST に Sam（`wlkcok91`）へ agent-messenger で状況確認を 1 通送った（未試行・`/health` 不達・4 操作のどれかで失敗・4 操作成功・認証未受領のどれに当たるかの質問。秘密値は書いていない）。11:11 JST 時点で返信なし。
+- 確認できた事実:
+  - `list_peers`（10:56 JST）で Sam の peer `wlkcok91`（mini10）は既存 broker に接続中（last seen 01:55:57Z）。
+  - この Mac から Funnel の URL（port 8443）の `/health` は 200（body `{"ok":true}`）、認証なしの `POST /mcp` は 401（11:07 JST）。この Mac は tailnet 内なので外部到達の証拠ではない。
+  - Mac の外にある JAI の `web_fetch` から同じ URL の `/health` を取得し、body `{"ok":true}` が返った（11:12 JST ごろ）。取得元が tailnet の外であることは未確認。
+  - relay の `web.log` は 11 行のまま 07:39 JST から、`web-events.json` は 07:43 JST から更新なし。port 7910・7911 の `/health` は 200（11:11 JST）。
+- 未実施・未確認: Sam の Cloud 環境からの `/health` と initialize / list_peers / send_message / check_messages、既存作業 peer との双方向、Dot からの登録・購読・着信・本文取得・購読解除、Linux での `CI=1` の挙動、Linux arm64、native binary の配布 package としての install 経路。
+- 阻害要因: Sam の返信待ち。relay が `/health` の要求を log に残さないため、Sam 側の到達を relay 側から観測できていない。
+- 再開手順: (1) `check_messages` と PR #4・Issue #3 の新着を読む。(2) Sam の回答の分類に応じて、不達なら Sam 側の error 文言と時刻を PR #4 に記録し、成功なら relay の `web.log` の行数増加と突き合わせる。(3) この節の commit はローカルのみで、push は `mi04l763` の担当。
