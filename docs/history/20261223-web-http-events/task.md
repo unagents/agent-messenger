@@ -110,3 +110,33 @@ Tests  78 passed (78)
 Test Files  4 passed (4)
 Tests  44 passed (44)
 ```
+
+## 最新状態（2026-12-23 10:05 JST、ローカル `6c96a00` の Mac 回帰と PR への記録）
+
+この節が最新。これより上の記述は、それぞれの時点の状態である。
+
+- 対象: worktree `wt-web-int/`、branch `int/web-http-events-pr8-tests`（upstream の設定なし）、ローカルの head `6c96a00`。PR #4 の head は `6d86a3a` のままで、`6c96a00` は未 push。`6d86a3a` との差分はこの文書だけ。
+- 実施と結果（成功を確認したもの）:
+  - `npm ci` / `npm run build` / `npm run typecheck`: いずれも exit 0。
+  - `npm test`（2 回目、PATH の先頭に Xcode の git 2.50.1 を置いた状態）: exit 0。workspace ごとに 225 / 38 / 507 / 113 / 78 / 44 件すべて passed（Test Files 18 / 3 / 56 / 16 / 8 / 4）。log は `wt-web-int/.scratch/regress-6c96a00/test2.log`。
+  - 試験後の残プロセス 0。隔離 relay（127.0.0.1:7910・7911）の `/health` は 200。
+  - PR #4 へコメント 7974271838 として記録し、投稿後に読み戻した。
+- 1 回目の `npm test` が終わらなかった件:
+  - client の `reresolve`・`e2e`・`channel-push` 計 15 件が timeout になり、vitest が終了しなかった。job は取り消した。
+  - 観測: この Mac で 09:19 JST ごろから `/usr/local/bin` の x86_64 binary（Homebrew の git 2.36.1、gh 2.89.0、bomtool、brotli）が `--version` でも応答しない。試験の子プロセスの `git rev-parse` も止まっていた。10:00 の時点でも変わらない。Xcode の git（arm64）と `arch -x86_64 /bin/ls` は応答する。
+  - 原因は未特定。Rosetta 経由の起動が詰まっている疑いがある（`oahd` は 47 日稼働、data volume の使用率は 99%）。止まったままの git / gh が約 40 個残っているが、こちらが起動した job 以外は止めていない。
+  - Homebrew の git を使った状態での `npm test` の成功は確認していない。
+- 迂回に使ったもの（どちらも `wt-web-int/.scratch/bin/`、git の管理外）:
+  - `git`: Xcode の git（`/Applications/Xcode.app/Contents/Developer/usr/bin/git`）への symlink。
+  - `gh-arm64`: 公式 release の arm64 版 gh 2.89.0。公式の checksums と照合して一致を確認した。認証は既存の keyring をそのまま使う。
+- 変更ファイル: この文書だけ（src・試験・`docs/web.md` の変更なし）。
+- 未実施・未確認:
+  - `6c96a00` とこの追記の push。`mi04l763` へ事前連絡を送ったが、10:05 の時点で返事が無い。
+  - Sam の Cloud からの到達と 4 操作（initialize / list_peers / send_message / check_messages）。
+  - Dot の callback URL と events/subscribe。
+  - 終了条件 5。
+  - Linux native での回帰（上の結果は Mac のみ）。
+- 再開手順:
+  1. `export PATH=$PWD/.scratch/bin:$PATH` を `wt-web-int/` で実行してから git を使う。Homebrew の git / gh が復旧していれば不要（`/usr/local/bin/git --version` が数秒で返るかで判断する）。
+  2. `check_messages` で `mi04l763` の返事を確かめる。push 可の返事があり、remote の `feature/web-http-events` が `6d86a3a` のままなら、force なしで push する。動いていたら push せずに SHA を知らせる。
+  3. PR #4 の新しいコメント（Sam の指示）を `.scratch/bin/gh-arm64 pr view 4 -R unagents/agent-messenger --json comments` で確かめる。
