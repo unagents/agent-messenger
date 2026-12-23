@@ -571,3 +571,21 @@
 - この追記の commit の push で統合 branch と PR #21 の head が 1 つ進む（文書だけ）。code の最新は merge commit 9792302 のまま。PR 本文の head の行はこの commit に合わせて直す。
 - この後、Sam（sam-http）へ SHA と結果を agent-messenger で報告して作業を終える。送信の成否はこの文書には書けていない（commit の後に送るため）。
 - 残作業・未検証・再開の手順は前の節（07:47 JST）のとおり。
+
+## 追記 2026-12-24 07:50 JST: Sam の受領、AM-B の追加 fixture 待ちで待機
+
+対象は前の節と同じ（統合 branch `feature/web-http-events-resume`、候補 PR #21、worktree `wt-am-a-26` は detached HEAD）。この節が最新。code・試験・`docs/web.md` は変えていない。稼働中の 443 入口・外部中継・web・実 broker・公開範囲は変更も停止もしていない。
+
+### 確認できた事実
+- 前の節で「成否を書けていない」とした Sam（sam-http）への報告は、送信に成功した（agent-messenger の応答で確認。delivery は pull）。
+- Sam の返信（07:50 JST 受領）: 統合 ce228ff・code 9792302、web の試験 114 件合格、手順を確認した。現行通信の停止・切替・公開はしない。#28 は「作者以外の AM-A による差分読取の記録」として受領し、追加の反復レビューは不要。秘密 path・query token 経由の「切断 → 未読復帰」の fixture だけを AM-B に追加依頼する。AM-A は親の成果を保全し、resession を 1 回行い、AM-B の最終差分が届いた後に Sam の指示で再開する。
+- これにより、前の節までの「未実施・未検証」のうち「#28 の独立レビュー」は Sam の判断で追加不要になった（委譲レビューが成立していない事実と、abort の時点ごとの競合を動作で確かめていない事実は変わらない）。「秘密 path・query token 経由の切断 → 未読の回収の試験が無い」は AM-B の担当になった（この時点で未着）。
+
+### 残作業・阻害要因
+- AM-B の追加 fixture の到着待ち。到着と Sam の再開指示までは AM-A の作業は無い。
+- それ以外の未実施・未検証は 07:47 JST の節のまま（合流 commit での全体試験、稼働中の入口への適用、Host 許可の実値、実 client の Authorization、ChatGPT の登録が query を保つか、master への merge、正式配布）。
+
+### 再開の手順
+1. Sam の再開指示を agent-messenger で受ける。AM-B の差分の PR 番号・head を確かめる（`gh pr list --repo unagents/agent-messenger --state open`）。
+2. Gitea と GitHub の branch 一覧を照合し、統合 branch の head がこの追記の commit から動いているかを確かめる。
+3. AM-B の差分を読み（試験だけのはず。`packages/client/src` に変更があれば内容を確かめる）、隔離の `npx vitest run web`（packages/client）で確かめてから、merge commit で統合 branch へ合流し、force なしで push する。PR #21 の本文と、この文書を更新する。
