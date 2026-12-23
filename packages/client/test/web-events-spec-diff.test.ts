@@ -6,12 +6,12 @@
  * The webhook POST is replaced by a recorder; nothing leaves the process.
  */
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { EVENTS_EXTENSION, WEB_CAPABILITIES } from "../src/hosts/web.js";
-import { CALLBACK_ENDPOINT_ERROR, EVENT_MESSAGE_RECEIVED, RESOURCE_EXHAUSTED, createEventHub, eventIdOf, subscriptionId, type EventHub, type EventHubOptions } from "../src/web/events.js";
+import { CALLBACK_ENDPOINT_ERROR, EVENT_MESSAGE_RECEIVED, FORBIDDEN, RESOURCE_EXHAUSTED, createEventHub, eventIdOf, requirePrincipal, subscriptionId, type EventHub, type EventHubOptions } from "../src/web/events.js";
 import { verifyWebhook } from "../src/web/webhook.js";
 
 const P = "principal-a";
@@ -53,11 +53,11 @@ function recorder() {
 
 const sub = (url: string, secret: string) => ({ name: EVENT_MESSAGE_RECEIVED, delivery: { mode: "webhook", url, secret } });
 const ev = (key: string) => ({ key, timestamp: "2026-12-23T00:00:00.000Z", data: { text: key }, from: { id: "peer1", name: "alice" } });
-const failure = async (p: Promise<unknown>): Promise<{ code?: number; data?: unknown }> => {
+const failure = async (p: Promise<unknown>): Promise<{ code?: number; message?: string; data?: unknown }> => {
   try {
     await p;
   } catch (e) {
-    return e as { code?: number; data?: unknown };
+    return e as { code?: number; message?: string; data?: unknown };
   }
   throw new Error("did not fail");
 };
@@ -227,6 +227,123 @@ describe("web: events specification, the points brought in line and the differen
     const h3 = hub(rec3, { now: () => Date.now() + 120_000 });
     expect(await until(() => rec3.events().length === 1 && h3.stats().queued === 0)).toBe(true);
     expect(header(rec3.events()[0], "webhook-id")).toBe(stableId);
+  });
+
+  it("webhook-id: an id that could not be stored is never sent; the delivery waits without counting an attempt and, after a restart, goes out with one stored id", async () => {
+    const secret = newSecret();
+    writeLegacyState("evt_legacy2", secret);
+    // a directory at the path of save()'s temporary file: the write fails for every user, root included
+    const blocker = `${stateFile}.${process.pid}.tmp`;
+    mkdirSync(blocker);
+    const rec1 = recorder();
+    const logs: string[] = [];
+    try {
+      const h1 = hub(rec1, { log: (m) => logs.push(m) });
+      // it tries again by itself (at least twice here) and sends nothing while the id cannot be stored
+      expect(await until(() => logs.filter((l) => l.includes("its message id could not be stored")).length >= 2)).toBe(true);
+      expect(rec1.hits).toHaveLength(0);
+      expect(h1.stats()).toMatchObject({ subscriptions: 1, queued: 1, dropped: 0 });
+      await h1.stop();
+    } finally {
+      rmdirSync(blocker);
+    }
+    expect(rec1.hits).toHaveLength(0);
+    expect(stored().deliveries).toHaveLength(1);
+    expect(stored().deliveries[0].messageId).toBeUndefined();
+    expect(stored().deliveries[0].attempts).toBe(0);
+
+    // restart with a writable state file: the id is stored, then sent; the retry after another restart carries the same id
+    const rec2 = recorder();
+    rec2.answer = () => 500;
+    const h2 = hub(rec2, { retryMinMs: 60_000, retryMaxMs: 60_000 });
+    expect(await until(() => rec2.events().length === 1 && attemptsStored() === 1)).toBe(true);
+    await h2.stop();
+    const id = header(rec2.events()[0], "webhook-id");
+    expect(id).toMatch(MSG_ID);
+    expect(stored().deliveries[0].messageId).toBe(id);
+    const rec3 = recorder();
+    const h3 = hub(rec3, { now: () => Date.now() + 120_000 });
+    expect(await until(() => rec3.events().length === 1 && h3.stats().queued === 0)).toBe(true);
+    expect(header(rec3.events()[0], "webhook-id")).toBe(id);
+    expect(rec3.events()[0].parsed.eventId).toBe("evt_legacy2");
+  });
+
+  it("webhook-id: while the id cannot be stored the waits grow like those of failed attempts (retryMin doubling up to retryMax); nothing is sent, no attempt is counted, and it goes out once the state can be written", async () => {
+    const secret = newSecret();
+    writeLegacyState("evt_legacy3", secret);
+    const blocker = `${stateFile}.${process.pid}.tmp`;
+    mkdirSync(blocker);
+    const rec = recorder();
+    const logs: string[] = [];
+    const failures = () => logs.filter((l) => l.includes("its message id could not be stored")).length;
+    // the clock moves only when the test moves it, so the spacing is read from the hub's own arithmetic
+    let clock = Date.now();
+    let blocked = true;
+    try {
+      const h = hub(rec, { log: (m) => logs.push(m), now: () => clock, retryMinMs: 20, retryMaxMs: 80 });
+      expect(await until(() => failures() === 1)).toBe(true); // next try 20 later
+      clock += 19;
+      await sleep(150);
+      expect(failures()).toBe(1);
+      clock += 1;
+      expect(await until(() => failures() === 2)).toBe(true); // next try 40 later
+      clock += 39;
+      await sleep(150);
+      expect(failures()).toBe(2);
+      clock += 1;
+      expect(await until(() => failures() === 3)).toBe(true); // next try 80 later
+      clock += 79;
+      await sleep(150);
+      expect(failures()).toBe(3);
+      clock += 1;
+      expect(await until(() => failures() === 4)).toBe(true); // capped at retryMax: 80 again, not 160
+      clock += 79;
+      await sleep(150);
+      expect(failures()).toBe(4);
+      clock += 1;
+      expect(await until(() => failures() === 5)).toBe(true);
+      expect(rec.hits).toHaveLength(0);
+      expect(h.stats()).toMatchObject({ subscriptions: 1, queued: 1, dropped: 0 });
+
+      // the state file can be written again: the id is stored and the event is sent at the next try
+      rmdirSync(blocker);
+      blocked = false;
+      clock += 80;
+      expect(await until(() => rec.events().length === 1 && h.stats().queued === 0)).toBe(true);
+      expect(failures()).toBe(5);
+      expect(header(rec.events()[0], "webhook-id")).toMatch(MSG_ID);
+      expect(rec.events()[0].parsed.eventId).toBe("evt_legacy3");
+      expect(h.stats()).toMatchObject({ subscriptions: 1, queued: 0, dropped: 0 });
+    } finally {
+      if (blocked) rmdirSync(blocker);
+    }
+  });
+
+  it("no authenticated principal: events/subscribe and events/unsubscribe are refused with -32024 (Forbidden); nothing is verified, stored or removed", async () => {
+    const rec = recorder();
+    const h = hub(rec);
+    const secret = newSecret();
+    await h.subscribe(P, sub(URL_A, secret));
+    const hitsBefore = rec.hits.length;
+    expect(FORBIDDEN).toBe(-32024);
+    const e = await failure(h.subscribe("", sub(URL_B, newSecret())));
+    expect(e.code).toBe(-32024);
+    expect(e.message).toBe("Forbidden");
+    expect(e.data).toEqual({ reason: "events need an authenticated principal" });
+    // refused before the parameters are read
+    expect((await failure(h.subscribe("", {}))).code).toBe(-32024);
+    let thrown: unknown;
+    try {
+      h.unsubscribe("", sub(URL_A, secret));
+    } catch (x) {
+      thrown = x;
+    }
+    expect(thrown).toMatchObject({ code: -32024 });
+    expect(rec.hits).toHaveLength(hitsBefore);
+    expect(h.stats().subscriptions).toBe(1);
+    // what the web host calls with the principal of the request context
+    expect(() => requirePrincipal(undefined)).toThrowError(expect.objectContaining({ code: -32024 }));
+    expect(requirePrincipal(P)).toBe(P);
   });
 
   it("callback verification failure: answered with -32027 (CallbackEndpointError) and data.reason", async () => {

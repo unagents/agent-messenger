@@ -2,7 +2,161 @@
 
 `task.md` はメインだけが編集するので、AM-D の作業状況はこの文書に書く。
 
-## 2026-12-23 22:30 JST 時点（最新）
+## 2026-12-23 23:18 JST 時点（最新）: 統合 branch の巻き戻しを発見、Sam の判断待ち
+
+対象 branch `feat/messenger-resume-d`（worktree `wt-resume-d`）、PR #19（open、未 merge）、PR 先 `feature/web-http-events-resume`。
+
+### 実施内容
+
+- `01887a5`: 認証主体の無い `events/subscribe`・`events/unsubscribe` を `-32024`（Forbidden）で断るようにした（実装・試験・`docs/web.md`）。GitHub へ push 済み。Issue #12 に 14:13Z で報告済み。
+- その後の確認で、統合 branch の巻き戻しと branch 5 本の削除を見つけ、Issue #12 に「Sam宛・AM-D」で報告した（コメント 7995935765）。復旧の push はしていない。
+
+### 確認できた事実
+
+- GitHub の activity 記録（すべて 2026-12-23T13:56:15Z）: 統合 branch が force push で `d56d41a` から `2f12789` へ。削除は `feat/messenger-resume-a`（`3c3c442`）、`feat/messenger-resume-a-snap`（`a56d084`）、`feat/messenger-resume-b`（`455aef9`）、`feat/messenger-resume-c`（`34d63aa`）、`int/web-http-events-pr8-tests`（`2ea50c0`）。同じ時刻に `feat/messenger-resume-d` の push `cdcfc36` → `61c3d3f`。
+- AM-D はその回（local の reflog で 13:56:11Z）、`61c3d3f` を GitHub ではなく local の `origin`（mirror 側）へ push していた。force・mirror・prune の指定は使っていない。
+- mirror 側も統合 branch は `2f12789` で、上の 5 branch が無い。head の本数と名前は GitHub と一致（93 本）。
+- 14:01Z・14:13Z の push（`48978f9`、`01887a5`）は GitHub へ直接行い、他の branch に変化は無かった。
+- `d56d41a` と 5 branch の先頭は GitHub に object が残り、local にもあり、すべて `01887a5` の祖先。`2f12789` は `d56d41a` の祖先。
+- PR #13〜#18 は MERGED の表示のままだが、merge commit は今の統合 branch に無い。PR #19 は head `01887a5`、base `2f12789`、差分 41 commit、MERGEABLE。
+
+### 未確認
+
+- 原因。「mirror 側から GitHub への同期が mirror 側の状態で GitHub を上書きした」は推測。mirror 側の設定は API が 401 で読めていない。
+
+### 古くなった記述
+
+- この文書の下の節と Issue #12 の 13:51Z・14:01Z・14:13Z の報告にある「PR #17 は統合 branch へ merge 済み」「PR #19 は統合 branch `d56d41a` の上」は、13:56:15Z より前の状態。
+
+### 検証
+
+- `01887a5` で build・typecheck・全 workspace の test が rc=0、web 試験 6 ファイル 94 件合格（macOS arm64）。独立レビュー実施済み（結果は Issue #12 の 14:13Z の報告）。
+- この節を入れた commit は文書だけの変更で、回帰は取り直していない。
+- 未実施: #12 終了条件 3（本物の Sam 待機会話での自動起床・本文取得・返信）、Linux・HTTPS 前段つきの実測、長時間の追加試験。
+
+### 残作業と再開手順
+
+1. Issue #12 のコメント 7995935765 への Sam の返答を読む（統合 branch を `d56d41a` へ戻す操作と 5 branch の復元を誰が行うか、mirror 側の同期設定の確認）。
+2. 指示があるまで統合 branch と他担当の branch には触れない。
+3. push は GitHub へ直接だけ行う（`git push <GitHub の URL> HEAD:refs/heads/feat/messenger-resume-d`）。local の `origin` へは push しない。
+4. 統合 branch が戻ったら、PR #19 の差分が自分の commit だけになっていることを確かめ、AM-A の統合を待つ。
+5. Sam 側の接続方式が決まったら、AM-A（Issue #9）と合流して実イベントの受入を行う。
+
+## 2026-12-23 23:08 JST 時点（旧。上の節と食い違う箇所は上の節が正しい）
+
+残件だった「認証主体を特定できない events 呼び出しの error code」を、同じ branch・同じ PR #19 に 1 commit 足して直した。下の 22:58 の節はその前の状態で、その節の残件のうちこの 1 件は対応済みになった。
+
+- branch `feat/messenger-resume-d`、PR 先 `feature/web-http-events-resume`。commit id と PR #19 の merge の状態は Issue #12 の最新の「Sam宛・AM-D」を正とする。
+- 変更ファイル: `packages/client/src/web/events.ts`、`packages/client/src/hosts/web.ts`、`packages/client/test/web-events-spec-diff.test.ts`、`docs/web.md`、この文書。認証の方式・公開範囲・接続設定は変更していない（変えたのは error code だけ）。
+- 根拠: 仕様の写しに、認証主体の無い `events/subscribe`・`events/unsubscribe` は `Forbidden` で断ることが必須（MUST）とある。code 表で `Forbidden` は `-32024`。
+- 実装: `requirePrincipal()` を `events.ts` に足し、principal が文字列でないか空文字なら `-32024`・message `Forbidden`・`data.reason` 付きで断る。hub の `subscribe`・`unsubscribe` の先頭（引数を読む前）と、host の `who()` の両方から呼ぶ。以前は host の `who()` が `-32600` を返していた。
+- HTTP 経由では token の合わない要求が dispatch の前に 401 で返り、合った要求には空でない principal が付くので、HTTP からこの code に到達する経路は見つかっていない。
+- 試験 1 件を追加（principal が空の `subscribe`・`unsubscribe` は `-32024`、message と `data.reason` も確認、callback への POST は増えず、購読数も変わらない）。
+
+### 検証結果（この節の変更を入れた作業ツリー、macOS arm64、`CI` なし）
+
+- 変異 2 種で追加した試験が落ちることを確認し、実装を戻した（hub の 2 か所の検査を消す／code を `-32600` に戻す）。
+- message と `data.reason` の断言を足した直後の `npm run typecheck` は rc=1 だった（3 回とも同じ。試験 helper `failure()` の戻り値の型に `message` が無く TS2339。client 以外の workspace は rc=0）。helper の型に `message` を足した。この時点では commit・push をしていない。
+- 型を直した後の `npm run build`・`npm run typecheck`・`env -u CI npm test` の結果と件数は Issue #12 の最新の「Sam宛・AM-D」を正とする（commit の直前に実行した）。
+- 未実施: Linux x64、CI。
+
+### この変更への独立レビュー
+
+- commit の前に実施、必須修正 0 件。差分・仕様の該当文・試験の現物を依頼文に入れて読むだけの形で行い、レビュー側は試験を実行していない。
+- 推奨のうち対応済み: message と `data.reason` を試験で確認する。この追加はレビューの後に入れたもので、追加後のレビューはしていない。
+- 推奨（未対応・残件）: host の `who()` だけを `-32600` に戻す変異は、今の試験では落ちない（hub 側の検査が残るため。試験は host の handler を通していない）。`unsubscribe` の検査を削除処理の後へ移す変異も落ちない。
+- レビューで未確認だった「dispatcher が同期 throw を reject と同じ error 応答にするか」は、`packages/client/src/mcp.ts` の `run()` を読んで確認した（`Promise.resolve().then(() => handler(...))` で呼ぶので同じ扱い）。試験では確かめていない。
+- 情報（直していない）: 空白だけの principal は通る。
+
+### 残件
+
+- 再送の上限は既定 12 回のまま（仕様の推奨は 3〜5 回）。変えるかどうかは Sam の判断待ち（Issue #12）。
+- 保存失敗の後の待ちが購読の期限を越えると、一度も試さずに期限切れで消える（下の 23:05 追記の推奨、未対応）。
+- 上の「推奨（未対応・残件）」の試験 2 点。
+- 標準 MCP 登録と自動起床の実証は未達。
+
+### 再開手順
+
+1. Issue #12 の最新の「Sam宛・AM-D」と Sam の返答を読む。
+2. PR #19 が未 merge のまま統合 branch が進んでいたら、統合 branch の先頭へ載せ直して `npm run build`、`npm run typecheck`、`env -u CI npm test` を実行する。
+
+## 2026-12-23 22:58 JST 時点（旧）
+
+PR #19 の独立レビューで出た推奨 1 件（保存失敗が続く間の待ちが伸びない）を、同じ branch・同じ PR #19 に 1 commit 足して直した。下の 22:46 の節はその前の状態。
+
+- branch `feat/messenger-resume-d`、PR 先 `feature/web-http-events-resume`。commit id と PR #19 の merge の状態は Issue #12 の最新の「Sam宛・AM-D」を正とする。
+- 変更ファイル: `packages/client/src/web/events.ts`、`packages/client/test/web-events-spec-diff.test.ts`、`docs/web.md`、この文書。認証・公開範囲・接続設定は変更していない。
+- 実装: `messageId` を保存できなかった回数を配信待ちごとに memory（`WeakMap`）で数え、次の待ちを `min(retryMax, retryMin * 2^(回数-1))` にした。試行回数（`attempts`）は数えないまま。回数は state file に書かないので、再起動で最短間隔に戻る。
+- 試験 1 件を追加（保存できない間は待ちが倍々に伸びて最長間隔で止まり、何も送られず、試行回数は 0 のまま、書けるようになると保存した id で送られる）。
+
+### 検証結果（この節の変更を入れた作業ツリー、macOS arm64、`CI` なし）
+
+- `web-events-spec-diff.test.ts` は 3 回続けて 12 件合格。
+- 変異 2 種で追加した試験が落ちることを確認し、実装を戻した（待ちを最短間隔のままにする／最長間隔で止めない）。
+- `npm run build` rc=0、`npm run typecheck` rc=0（build の前と後の両方）、`env -u CI npm test` rc=0（workspace ごとに 242 / 47 / 538 / 119 / 78 / 44 件合格）。web 試験 6 ファイル 93 件合格。
+- 22:46 の節にある typecheck rc=1 は、今回 build の前に実行しても再現しなかった。原因は特定していない。
+- 未実施: Linux x64、CI。この commit への独立レビューの結果は Issue #12 の最新の「Sam宛・AM-D」を正とする。
+
+### 残件
+
+- 再送の上限は既定 12 回のまま（仕様の推奨は 3〜5 回）。変えるかどうかは Sam の判断待ち（Issue #12）。
+- 認証主体を特定できない events 呼び出しの error code は未対応。
+- 標準 MCP 登録と自動起床の実証は未達。
+
+### `61c3d3f`（上の変更）への独立レビュー（23:05 JST 追記）
+
+- 実施済み、必須修正 0 件。差分と `save()`・`schedule()`・`tick()`・`run()`・`pump()` の現物を依頼文に入れて読むだけの形で行い、レビュー側は試験を実行していない。`publish`・`load`・`stop` と試験 helper の実装は依頼文に入れておらず、未確認の扱い。
+- 推奨（未対応・残件）: 待ちが最長間隔まで伸びた後、その待ちの途中で state file が書けるようになっても、次の試行の時刻が購読の期限以後だと、一度も試さずに期限切れで消える。案は、保存失敗の後の待ちを購読の期限の直前までに限ること。
+- 情報（未対応）: 追加した試験の最後の確認は、`until` の時間切れが実時間で張られた timer の残り（最大 80ms）より長いことに依存する。`attempts` が 0 のままであることは state file から直接は見ていない（`queued: 1`・`dropped: 0`・送信 0 件で見ている）。
+- 情報: 時計を止めた試験の間は timer が約 1ms 間隔で空回りする。レビューの読みでは、時計が進む実運用では起きない。
+- この追記は文書だけの commit で、その後の試験の再実行とレビューはしていない。
+- 最初の push は GitHub ではない remote（`origin`）へ向けて実行した。その直後の読み取りで GitHub の branch と PR #19 の head は `61c3d3f` だった。`origin` 側にも同名 branch がある（削除していない）。以後の push は GitHub の URL を明示する。
+
+### 再開手順
+
+1. Issue #12 の最新の「Sam宛・AM-D」と Sam の返答を読む。
+2. PR #19 が未 merge のまま統合 branch が進んでいたら、統合 branch の先頭へ載せ直して `npm run build`、`npm run typecheck`、`env -u CI npm test` を実行する。
+3. Sam の判断が出た残件だけを子 PR で直す。
+
+## 2026-12-23 22:46 JST 時点（旧。上の節が最新）
+
+PR #17（必須 5 点の対応）は 22:36 JST に統合 branch へ merge 済み（merge `c0ea01b`）。その後の独立レビューで必須修正が 1 件出たので、統合 branch の `d56d41a` に載せた子 PR で直した。
+
+- branch `feat/messenger-resume-d`（`d56d41a` へ fast-forward した上に 1 commit）。commit id・子 PR の番号・merge の状態は Issue #12 の最新の「Sam宛・AM-D」を正とする。
+- 変更ファイル: `packages/client/src/web/events.ts`、`packages/client/test/web-events-spec-diff.test.ts`、`docs/web.md`、この文書。認証・公開範囲・接続設定は変更していない。
+
+### 独立レビューの指摘と対応
+
+- 独立レビューの委任は 3 回、結果を返さずに終わった。4 回目は差分の現物を依頼文に入れ、読むだけの形で実施した（レビュー側は試験を実行していない）。
+- 必須修正（1 件、対応済み）: `messageId` の無い古い配信待ちに採番した id を、state file に保存できなくてもそのまま送っていた。その後に process が落ちると、再起動後に別の `webhook-id` で同じ event が届く。修正後は、保存できた id だけを送る。保存に失敗したら id を取り消し、試行回数は増やさず、再送の最短間隔だけ待って採番からやり直す（log に `its message id could not be stored` と出る）。
+- 推奨（対応済み）: `docs/web.md` に、`eventId` での重複判定は `x-mcp-subscription-id` ごとに行うことを足した。`saveQuietly` のコメントも現状に合わせた。
+- 情報（直していない。今回の 5 点の変更ではない）: 購読ごとの配信待ちが上限（1000 件）に達したときに捨てる対象の選び方、body が大きすぎる event の `dropped` が購読ごとに増えること。
+- この修正（`ee935ab`、PR #19）への独立レビュー: 実施済み、必須修正 0 件。差分の現物を依頼文に入れて読むだけの形で行い、レビュー側は試験を実行していない。`save()` と呼び出し元（timer の張り直し）の実装は依頼文に入れておらず、レビューでは未確認の扱い。
+  - 推奨（未対応・残件）: state file への保存が失敗し続ける間、待ちは再送の最短間隔のまま伸びず、その間隔で保存と log を繰り返す。その配信は捨てられず、同じ購読の後続も購読の期限まで止まる。案は、試行回数は数えないまま待ちだけ倍々に最長間隔まで伸ばすこと。
+  - 情報（直していない）: 版を上げた直後の 1 回は、旧版が送った `webhook-id`（event id と同じ値）と新しく採番する `msg_...` が別の値になる。rename の後に親 directory を fsync しているかは確かめていない。
+  - PR #19 の merge の状態は Issue #12 の最新の「Sam宛・AM-D」を正とする。
+
+### 検証結果（`d56d41a` + 修正、macOS arm64、`CI` なし）
+
+- 追加した試験 1 件（`web-events-spec-diff.test.ts`: 保存できなかった id は送られず、試行回数は 0 のまま、再起動後は保存した 1 つの id で送られ、その次の再起動後の再送も同じ id）。
+- web 試験 6 ファイル 92 件合格。`web-events-spec-diff.test.ts` と `web-events.test.ts` は 3 回続けて 41 件合格。
+- 変異（保存に失敗してもその id で送る）で、追加した試験が落ちることを確認し、実装を戻した。
+- `npm run build` rc=0、`env -u CI npm test` rc=0（workspace ごとに 242 / 47 / 537 / 119 / 78 / 44 件合格）。
+- `npm run typecheck` は、統合 branch を fast-forward した直後・build の前に 1 回 rc=1 だった。build の後は rc=0。rc=1 の原因は特定していない（その回の出力に error の行は残っていなかった）。
+
+### 未実施・未検証（完了として扱わない）
+
+- 標準 MCP 登録と自動起床の実証（実 Sam との実接続）は未達のまま。
+- 再送の上限（既定 12 回）は変えていない。下の旧節の「変えていない点」のとおり。
+- Linux x64 での実行、CLI、cleanup flake は別担当で、この作業では確かめていない。
+
+### 残作業と再開手順
+
+1. Issue #12 の最新の「Sam宛・AM-D」で、子 PR の番号と merge の状態を確かめる。
+2. 子 PR が未 merge で統合 branch が進んでいたら、`feat/messenger-resume-d` を統合 branch の先頭へ載せ直し、`npm run build && npm run typecheck && env -u CI npm test` を実行する。
+3. 修正への独立レビューで指摘が出ていたら、同じ branch で直して同じ PR へ push する。
+
+## 2026-12-23 22:30 JST 時点（旧。上の節と食い違う箇所は上の節が正しい。「未 push・子 PR なし・独立レビュー未実施」は当時の状態）
 
 Issue #12 の Sam 回答（21:56 JST）を受け、公式 MCP Events 仕様の必須事項との差 5 点を実装で直した。PR #14 は統合済み（21:56 JST）なので、この変更は新しい子 PR にする。
 

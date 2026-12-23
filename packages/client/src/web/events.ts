@@ -22,12 +22,19 @@ export const EVENT_MESSAGE_RECEIVED = "message.received";
 export const INVALID_PARAMS = -32602;
 export const CALLBACK_ENDPOINT_ERROR = -32027;
 export const RESOURCE_EXHAUSTED = -32025;
+export const FORBIDDEN = -32024;
 export const DEFAULT_TTL_MS = 24 * 60 * 60_000;
 export const MIN_TTL_MS = 60_000;
 export const MAX_TTL_MS = 30 * 24 * 60 * 60_000;
 export const MAX_SUBSCRIPTIONS = 100;
 export const MAX_QUEUE_PER_SUBSCRIPTION = 1000;
 export const MAX_SEEN_KEYS = 5000;
+
+/** events/subscribe and events/unsubscribe need an authenticated principal: without one the call is refused with Forbidden. */
+export function requirePrincipal(principal: unknown): string {
+  if (typeof principal !== "string" || principal === "") throw new RpcError(FORBIDDEN, "Forbidden", { reason: "events need an authenticated principal" });
+  return principal;
+}
 
 /** An error whose `code` / `data` the dispatcher puts into the JSON-RPC error. */
 export class RpcError extends Error {
@@ -220,6 +227,8 @@ export function createEventHub(opts: EventHubOptions): EventHub {
   const seen = new Set<string>(state.seen);
   const verified = new Map<string, number>();
   const busy = new Set<string>();
+  /** how often in a row the message id of a delivery could not be stored (memory only; it spaces the retries) */
+  const unstored = new WeakMap<Delivery, number>();
   const inFlight = new Set<Promise<void>>();
   let timer: ReturnType<typeof setTimeout> | null = null;
   let started = false;
@@ -266,7 +275,8 @@ export function createEventHub(opts: EventHubOptions): EventHub {
     try {
       save();
     } catch (e) {
-      // memory is right; after a restart the worst case is a repeated delivery with the same eventId
+      // memory is right; after a restart the worst case is a repeated delivery with the same eventId and the same
+      // webhook-id (a webhook-id is stored before it is first sent)
       log(`web: could not write the events state after ${what}: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
@@ -389,9 +399,20 @@ export function createEventHub(opts: EventHubOptions): EventHub {
       const d = state.deliveries.find((x) => x.subscriptionId === id);
       if (!d || d.nextAt > now()) return;
       if (!d.messageId) {
-        // queued by a version that sent the event id as webhook-id: give it its own id once, stored for the retries
+        // queued by a version that sent the event id as webhook-id: give it its own id once. It is sent only after it
+        // is stored, so that a retry after a restart carries the same webhook-id; no attempt is counted for the wait.
         d.messageId = newMessageId();
-        saveQuietly("a message id");
+        try {
+          save();
+        } catch (e) {
+          d.messageId = undefined;
+          const failures = (unstored.get(d) ?? 0) + 1;
+          unstored.set(d, failures);
+          // the same spacing as a failed attempt, so a state file that stays unwritable is not hammered
+          d.nextAt = now() + Math.min(retryMax, retryMin * 2 ** Math.min(failures - 1, 20));
+          log(`web: event ${d.eventId} for ${id} not sent (its message id could not be stored: ${e instanceof Error ? e.message : String(e)}); will retry`);
+          return;
+        }
       }
       const messageId = d.messageId;
       const ts = Math.floor(now() / 1000);
@@ -430,6 +451,7 @@ export function createEventHub(opts: EventHubOptions): EventHub {
     list: () => ({ events: EVENT_DEFINITIONS }),
 
     async subscribe(principal, params) {
+      requirePrincipal(principal);
       const t = parseTarget(params);
       const secret = t.delivery.secret;
       if (typeof secret !== "string" || !decodeSecret(secret)) throw new RpcError(INVALID_PARAMS, "delivery.secret must be whsec_ followed by the base64 of 24 to 64 bytes");
@@ -474,6 +496,7 @@ export function createEventHub(opts: EventHubOptions): EventHub {
     },
 
     unsubscribe(principal, params) {
+      requirePrincipal(principal);
       const t = parseTarget(params);
       const id = subscriptionId(principal, t.url, t.name, t.args);
       if (state.subscriptions.some((s) => s.id === id)) {
