@@ -48,3 +48,41 @@
 2. Issue #9 の「Sam 宛・AM-A」の照会への返答を読む。短期 token の発行（既存の隔離 relay の web だけ再起動）と受け渡し経路、対象の実セッションの指定が決まってから実接続へ進む。
 3. 実接続の結果は秘密値・接続先を伏せて #9 とこの文書へ追記する。
 4. 使い終えた作業 dir（`.scratch/relay-a`、`.scratch/relay-a2`）は token が残るので削除する。
+
+## 2026-12-23 23:41 JST 追記: 再送の既定回数（#9、Sam の 23:01 JST の指示）
+
+この節は再送の既定回数の変更だけを記録する。上の「20:40 JST 時点」の節は古い状態で、その後の経緯（子 PR の合流、実接続の結果）は Issue #9・#7 のコメントが正本。
+
+### branch / commit
+
+- 作業 branch: `feat/messenger-resume-a-retry`（worktree `wt-resume-int`）。基点は統合 branch `feature/web-http-events-resume` の `4a57f7b`（PR #19 の merge commit。親は `d56d41a` と `9df2a05`）。
+- commit: `5d35bd5`（`fix(web): events の再送の既定を 5 回にする (#9)`）。
+
+### 実施内容と確認できた事実
+
+1. PR #19（AM-D）を独立レビュー（委譲、claude-sonnet-5-5。結論は可、要修正 0 件、試験の補強を勧める指摘 2 件）の後、統合 branch へ merge commit で merge した（force なし。merge 後の tree は PR head と同一）。
+2. `createEventHub` の `maxAttempts` の既定を 12 から 5 にした（最初の送信を含む試行回数）。待ちは 1・2・4・8 秒で、最後の試行までの待ちの合計は 1111 秒から 15 秒になる（応答待ちは別に各最長 10 秒）。
+3. 既存設定の互換: 回数を変えられるのは option `maxAttempts` だけ（env・CLI の設定は無い）。明示した `maxAttempts: 12` で 12 回送ることを確かめる試験を 1 件足した。
+4. `docs/web.md`: 回数・待ち・購読の期限との関係を書き、「公式仕様との差」の表の行を更新した。
+
+### 変更ファイル
+
+- `packages/client/src/web/events.ts`、`packages/client/test/web-events-spec-diff.test.ts`、`docs/web.md`、この文書。
+
+### 検証（macOS arm64、`CI` なし）
+
+- `npm run typecheck` rc=0、`npm run build` rc=0。
+- `vitest run test/web-events-spec-diff.test.ts` を 3 回: 毎回 rc=0、14 件合格。
+- `vitest run test/web`: rc=0、7 ファイル 101 件合格。
+
+### 未実施・未検証（完了として扱わない）
+
+- `npm test` 全体、`CI=1`、Linux での実行。
+- この変更の独立レビュー、実 callback への再送の実測（試験は差し替えた送信関数で行っている）。
+- PR #19 のレビューが勧めた試験の補強（`attempts` 0 の assertion が空振り、`-32024` の host 側だけの変異が落ちない）。
+- 保存失敗の後の待ちが購読の期限を越えると、一度も送らずに期限切れで消える現象（AM-D が挙げた未対応）。
+
+### 再開手順
+
+1. `feat/messenger-resume-a-retry` の子 PR（宛先は統合 branch）の状態を確かめる。未 merge なら独立レビューの後に merge commit で merge する。
+2. Issue #9・#7 の番号付き終了条件と Sam の最新コメントを読み、残件を進める。

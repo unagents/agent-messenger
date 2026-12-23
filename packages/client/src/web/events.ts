@@ -217,7 +217,7 @@ export function createEventHub(opts: EventHubOptions): EventHub {
   const maxTtl = opts.maxTtlMs ?? MAX_TTL_MS;
   const retryMin = opts.retryMinMs ?? 1000;
   const retryMax = opts.retryMaxMs ?? 5 * 60_000;
-  const maxAttempts = opts.maxAttempts ?? 12;
+  const maxAttempts = opts.maxAttempts ?? 5;
   const maxSeen = opts.maxSeenKeys ?? MAX_SEEN_KEYS;
   const verifyCacheMs = opts.verifyCacheMs ?? 10 * 60_000;
   const rotationMs = opts.rotationMs ?? 5 * 60_000;
