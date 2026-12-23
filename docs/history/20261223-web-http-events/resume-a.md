@@ -387,3 +387,43 @@
 3. 承認があれば: token の再発行（失効タイマーを先に設定）→ `CAP_NAME`・`CAP_ID` を指定して `start-bridge-cap.sh` → log で両側の ready → 入口の切替（復旧タイマーつき）→ 窓を開ける（close タイマーつき）→ 期限を #9 に 1 回報告。
 4. 案 2 の場合は、先に `anon-window.sh` を写した窓の script を作る（転送用 process を `gate-shim.mjs` に、`SHIM_GATE_FILE` を追加、開通後の確認の path を秘密の path に替える）。loopback で確かめてから使う。秘密の文字列は窓ごとに作り、非公開の経路で 1 通で渡す。
 5. push の前に Gitea と GitHub の branch 一覧を照合する（01:38〜01:45 JST の節の注意）。
+
+## 追記: 12/24 02:13〜02:19 JST（AN-A / AM-A、HTTP MCP を常設 broker へ直結し、専用 path の 443 入口で通常運用を開始）
+
+対象 branch: `feat/messenger-resume-a-testpeer-reply`（worktree `wt-resume-int`）、統合 branch `feature/web-http-events-resume`。この節が最新。直前の節の「指定 cap 1 件だけの限定中継」「10 分の窓」は、利用者の後の指示で取りやめた（限定中継は起動していない）。
+
+### 実施内容（利用者の 4 作業の指示による。製品コードの変更なし）
+- 常設 broker を既存設定と health で確認した（status ok、peer 数 33）。
+- 既存の build 済み web（統合 head 44e27b7 の時点で使っていた build）を、常設 broker へ直接つないで loopback で起動した。Bearer 認証は必須のまま。隔離 broker と限定中継は使っていない。
+- 準備済みの転送 process（`gate-shim.mjs`）から期限だけを外した写し（`perm/gate-perm.mjs`）を生成して起動した。専用 path だけを web の `/mcp` へ Bearer を付けて転送し、他の path は 404。
+- Tailscale Funnel の標準 HTTPS（443）を転送 process へ追加した。既存の 8443 の入口は変えていない。期限のタイマーは無い。
+
+### 確認できた事実（`perm/run.sh` の出力、各 1 回）
+- 起動 02:18:02 JST。入口は 443 が転送 process、8443 が従来どおり。web・転送 process・broker の health は 200。
+- 公開 DNS 経由: 正しい URL で initialize 200、initialized 202、list_peers 200（isError=false、33 件）。`/mcp` だけの path と誤った秘密の path は 404。web への認証なしの直接アクセスは 401。session の DELETE は 204。log に秘密の path・token は 0 件。
+- 登録 URL は、id と名前と host を一覧で照合した Sam の peer へ、この HTTP MCP 自身から 1 通で送った（send_message 200、isError=false）。値は出力・記録していない。
+- 指定の peer 名 `sam` は、稼働中の peer が保持していて broker に NAME_TAKEN で拒否された（1 回目の起動は失敗、入口は未変更だった）。名前を `sam-http` に変えて起動した。この逸脱は Sam への 1 通にも書いた。
+- web の log に、起動直後の reconnecting が 1 回ある（その後 connected）。原因は未確認。
+
+### 公開範囲の変化（重要）
+- 専用 URL を持つ相手には、常設 broker の全 peer が一覧と宛先に出る。「bantou-cap 1 件だけ」より広い。アクセス制御は URL の秘密の path（256 bit の乱数）だけ。
+- JAI Server 全 6 台の配備完了まで、cap へ開発作業を指示しない（利用者の指示）。
+
+### 変更ファイル
+- git 管理下: この追記だけ。
+- 手元だけ（git 管理外 `wt-resume-a/.scratch/real/perm/`）: `run.sh`、`gate-perm.mjs`、秘密の file（`gate`、`web-token`）、`serve-before-*.json`（入口の変更前の控え）、log、pid file、`delivered`。
+
+### 未実施・未検証（完了として扱わない）
+- Sam 側での受信、ChatGPT での登録と実際の利用。
+- この経路での送受信の往復（check_messages）と Events の配信。
+- 端末の再起動後の自動起動（仕組みは無い。`run.sh start` が要る）。process の異常終了時の自動復旧も無い。
+- `run.sh stop`・`run.sh rotate` の実行（書いただけで未実行）。`rotate` は秘密の path だけを替え、web の token は替えない。
+- 指定 cap だけへの限定、cap の追加を設定で許す仕組み。#9 への報告（今回は出していない）。
+- 独立レビュー、npm test、PR #21 の本文の更新。
+
+### 再開・復旧の手順
+1. 状態の確認: `wt-resume-a/.scratch/real/perm/run.sh status`。
+2. 止める（443 の入口を外し、転送 process と web を止める。8443 は触らない）: `run.sh stop`。入口の変更前の控えは `perm/serve-before-*.json`。
+3. URL の交換・失効: `run.sh rotate`（旧 path は 404 になる）→ `run.sh verify deliver` で確認と Sam への再送。
+4. 再起動後: `run.sh start` → `run.sh verify`。
+5. push の前に Gitea と GitHub の branch 一覧を照合する（01:38〜01:45 JST の節の注意）。
