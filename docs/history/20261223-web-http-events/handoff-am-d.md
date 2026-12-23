@@ -2,7 +2,45 @@
 
 `task.md` はメインだけが編集するので、AM-D の作業状況はこの文書に書く。
 
-## 2026-12-23 22:58 JST 時点（最新）
+## 2026-12-23 23:08 JST 時点（最新）
+
+残件だった「認証主体を特定できない events 呼び出しの error code」を、同じ branch・同じ PR #19 に 1 commit 足して直した。下の 22:58 の節はその前の状態で、その節の残件のうちこの 1 件は対応済みになった。
+
+- branch `feat/messenger-resume-d`、PR 先 `feature/web-http-events-resume`。commit id と PR #19 の merge の状態は Issue #12 の最新の「Sam宛・AM-D」を正とする。
+- 変更ファイル: `packages/client/src/web/events.ts`、`packages/client/src/hosts/web.ts`、`packages/client/test/web-events-spec-diff.test.ts`、`docs/web.md`、この文書。認証の方式・公開範囲・接続設定は変更していない（変えたのは error code だけ）。
+- 根拠: 仕様の写しに、認証主体の無い `events/subscribe`・`events/unsubscribe` は `Forbidden` で断ることが必須（MUST）とある。code 表で `Forbidden` は `-32024`。
+- 実装: `requirePrincipal()` を `events.ts` に足し、principal が文字列でないか空文字なら `-32024`・message `Forbidden`・`data.reason` 付きで断る。hub の `subscribe`・`unsubscribe` の先頭（引数を読む前）と、host の `who()` の両方から呼ぶ。以前は host の `who()` が `-32600` を返していた。
+- HTTP 経由では token の合わない要求が dispatch の前に 401 で返り、合った要求には空でない principal が付くので、HTTP からこの code に到達する経路は見つかっていない。
+- 試験 1 件を追加（principal が空の `subscribe`・`unsubscribe` は `-32024`、message と `data.reason` も確認、callback への POST は増えず、購読数も変わらない）。
+
+### 検証結果（この節の変更を入れた作業ツリー、macOS arm64、`CI` なし）
+
+- 変異 2 種で追加した試験が落ちることを確認し、実装を戻した（hub の 2 か所の検査を消す／code を `-32600` に戻す）。
+- message と `data.reason` の断言を足した直後の `npm run typecheck` は rc=1 だった（3 回とも同じ。試験 helper `failure()` の戻り値の型に `message` が無く TS2339。client 以外の workspace は rc=0）。helper の型に `message` を足した。この時点では commit・push をしていない。
+- 型を直した後の `npm run build`・`npm run typecheck`・`env -u CI npm test` の結果と件数は Issue #12 の最新の「Sam宛・AM-D」を正とする（commit の直前に実行した）。
+- 未実施: Linux x64、CI。
+
+### この変更への独立レビュー
+
+- commit の前に実施、必須修正 0 件。差分・仕様の該当文・試験の現物を依頼文に入れて読むだけの形で行い、レビュー側は試験を実行していない。
+- 推奨のうち対応済み: message と `data.reason` を試験で確認する。この追加はレビューの後に入れたもので、追加後のレビューはしていない。
+- 推奨（未対応・残件）: host の `who()` だけを `-32600` に戻す変異は、今の試験では落ちない（hub 側の検査が残るため。試験は host の handler を通していない）。`unsubscribe` の検査を削除処理の後へ移す変異も落ちない。
+- レビューで未確認だった「dispatcher が同期 throw を reject と同じ error 応答にするか」は、`packages/client/src/mcp.ts` の `run()` を読んで確認した（`Promise.resolve().then(() => handler(...))` で呼ぶので同じ扱い）。試験では確かめていない。
+- 情報（直していない）: 空白だけの principal は通る。
+
+### 残件
+
+- 再送の上限は既定 12 回のまま（仕様の推奨は 3〜5 回）。変えるかどうかは Sam の判断待ち（Issue #12）。
+- 保存失敗の後の待ちが購読の期限を越えると、一度も試さずに期限切れで消える（下の 23:05 追記の推奨、未対応）。
+- 上の「推奨（未対応・残件）」の試験 2 点。
+- 標準 MCP 登録と自動起床の実証は未達。
+
+### 再開手順
+
+1. Issue #12 の最新の「Sam宛・AM-D」と Sam の返答を読む。
+2. PR #19 が未 merge のまま統合 branch が進んでいたら、統合 branch の先頭へ載せ直して `npm run build`、`npm run typecheck`、`env -u CI npm test` を実行する。
+
+## 2026-12-23 22:58 JST 時点（旧）
 
 PR #19 の独立レビューで出た推奨 1 件（保存失敗が続く間の待ちが伸びない）を、同じ branch・同じ PR #19 に 1 commit 足して直した。下の 22:46 の節はその前の状態。
 

@@ -130,4 +130,6 @@ MCP Events の公式仕様文書（2026-12-23 に取得した写し）と比べ�
 
 次の 5 点は仕様に合わせた（対応済み）: capability は `capabilities.extensions["io.modelcontextprotocol/events"]` に `{}` で宣言する（top-level の `events` は無い）／`webhook-id` は配信ごとの `msg_...` で `eventId` から導出しない／callback 検証失敗は `-32027`／購読数の上限は `-32025`（`data` は `{"limit":"subscriptions","max":100}`）／callback の 410 はその配信だけを捨てる。
 
+認証主体の無い `events/subscribe`・`events/unsubscribe` は `-32024`（Forbidden）で断る。HTTP 経由では token の合わない要求が先に 401 で返るので、この code が返るのは dispatcher が principal を渡さなかった場合だけ。
+
 上の表の行と対応済みの 5 点は `packages/client/test/web-events-spec-diff.test.ts` が現在の動作として固定している。動作を変えるときは対応する試験も変える。

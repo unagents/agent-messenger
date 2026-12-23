@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { EVENTS_EXTENSION, WEB_CAPABILITIES } from "../src/hosts/web.js";
-import { CALLBACK_ENDPOINT_ERROR, EVENT_MESSAGE_RECEIVED, RESOURCE_EXHAUSTED, createEventHub, eventIdOf, subscriptionId, type EventHub, type EventHubOptions } from "../src/web/events.js";
+import { CALLBACK_ENDPOINT_ERROR, EVENT_MESSAGE_RECEIVED, FORBIDDEN, RESOURCE_EXHAUSTED, createEventHub, eventIdOf, requirePrincipal, subscriptionId, type EventHub, type EventHubOptions } from "../src/web/events.js";
 import { verifyWebhook } from "../src/web/webhook.js";
 
 const P = "principal-a";
@@ -53,11 +53,11 @@ function recorder() {
 
 const sub = (url: string, secret: string) => ({ name: EVENT_MESSAGE_RECEIVED, delivery: { mode: "webhook", url, secret } });
 const ev = (key: string) => ({ key, timestamp: "2026-12-23T00:00:00.000Z", data: { text: key }, from: { id: "peer1", name: "alice" } });
-const failure = async (p: Promise<unknown>): Promise<{ code?: number; data?: unknown }> => {
+const failure = async (p: Promise<unknown>): Promise<{ code?: number; message?: string; data?: unknown }> => {
   try {
     await p;
   } catch (e) {
-    return e as { code?: number; data?: unknown };
+    return e as { code?: number; message?: string; data?: unknown };
   }
   throw new Error("did not fail");
 };
@@ -317,6 +317,33 @@ describe("web: events specification, the points brought in line and the differen
     } finally {
       if (blocked) rmdirSync(blocker);
     }
+  });
+
+  it("no authenticated principal: events/subscribe and events/unsubscribe are refused with -32024 (Forbidden); nothing is verified, stored or removed", async () => {
+    const rec = recorder();
+    const h = hub(rec);
+    const secret = newSecret();
+    await h.subscribe(P, sub(URL_A, secret));
+    const hitsBefore = rec.hits.length;
+    expect(FORBIDDEN).toBe(-32024);
+    const e = await failure(h.subscribe("", sub(URL_B, newSecret())));
+    expect(e.code).toBe(-32024);
+    expect(e.message).toBe("Forbidden");
+    expect(e.data).toEqual({ reason: "events need an authenticated principal" });
+    // refused before the parameters are read
+    expect((await failure(h.subscribe("", {}))).code).toBe(-32024);
+    let thrown: unknown;
+    try {
+      h.unsubscribe("", sub(URL_A, secret));
+    } catch (x) {
+      thrown = x;
+    }
+    expect(thrown).toMatchObject({ code: -32024 });
+    expect(rec.hits).toHaveLength(hitsBefore);
+    expect(h.stats().subscriptions).toBe(1);
+    // what the web host calls with the principal of the request context
+    expect(() => requirePrincipal(undefined)).toThrowError(expect.objectContaining({ code: -32024 }));
+    expect(requirePrincipal(P)).toBe(P);
   });
 
   it("callback verification failure: answered with -32027 (CallbackEndpointError) and data.reason", async () => {

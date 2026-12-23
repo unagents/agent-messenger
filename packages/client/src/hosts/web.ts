@@ -20,7 +20,7 @@ import type { ToolResult } from "@unagents/messenger-core/tools";
 import { createMcpDispatcher } from "../mcp.js";
 import type { RequestContext } from "../mcp.js";
 import { VERSION } from "../version.js";
-import { EVENT_MESSAGE_RECEIVED, RpcError, createEventHub } from "../web/events.js";
+import { EVENT_MESSAGE_RECEIVED, createEventHub, requirePrincipal } from "../web/events.js";
 import type { EventHubOptions } from "../web/events.js";
 import { createMcpHttpServer, principalOf } from "../web/http.js";
 
@@ -161,10 +161,7 @@ export async function startWeb(options: StartWebOptions = {}): Promise<WebHandle
     const p = (params ?? {}) as { name?: string; arguments?: Record<string, unknown> };
     return registry.call(p.name ?? "", p.arguments ?? {});
   });
-  const who = (ctx?: RequestContext): string => {
-    if (!ctx?.principal) throw new RpcError(-32600, "events need an authenticated request");
-    return ctx.principal;
-  };
+  const who = (ctx?: RequestContext): string => requirePrincipal(ctx?.principal);
   dispatcher.setRequestHandler("events/list", () => hub.list());
   dispatcher.setRequestHandler("events/subscribe", (params, ctx) => hub.subscribe(who(ctx), params));
   dispatcher.setRequestHandler("events/unsubscribe", (params, ctx) => hub.unsubscribe(who(ctx), params));

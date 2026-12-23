@@ -22,12 +22,19 @@ export const EVENT_MESSAGE_RECEIVED = "message.received";
 export const INVALID_PARAMS = -32602;
 export const CALLBACK_ENDPOINT_ERROR = -32027;
 export const RESOURCE_EXHAUSTED = -32025;
+export const FORBIDDEN = -32024;
 export const DEFAULT_TTL_MS = 24 * 60 * 60_000;
 export const MIN_TTL_MS = 60_000;
 export const MAX_TTL_MS = 30 * 24 * 60 * 60_000;
 export const MAX_SUBSCRIPTIONS = 100;
 export const MAX_QUEUE_PER_SUBSCRIPTION = 1000;
 export const MAX_SEEN_KEYS = 5000;
+
+/** events/subscribe and events/unsubscribe need an authenticated principal: without one the call is refused with Forbidden. */
+export function requirePrincipal(principal: unknown): string {
+  if (typeof principal !== "string" || principal === "") throw new RpcError(FORBIDDEN, "Forbidden", { reason: "events need an authenticated principal" });
+  return principal;
+}
 
 /** An error whose `code` / `data` the dispatcher puts into the JSON-RPC error. */
 export class RpcError extends Error {
@@ -444,6 +451,7 @@ export function createEventHub(opts: EventHubOptions): EventHub {
     list: () => ({ events: EVENT_DEFINITIONS }),
 
     async subscribe(principal, params) {
+      requirePrincipal(principal);
       const t = parseTarget(params);
       const secret = t.delivery.secret;
       if (typeof secret !== "string" || !decodeSecret(secret)) throw new RpcError(INVALID_PARAMS, "delivery.secret must be whsec_ followed by the base64 of 24 to 64 bytes");
@@ -488,6 +496,7 @@ export function createEventHub(opts: EventHubOptions): EventHub {
     },
 
     unsubscribe(principal, params) {
+      requirePrincipal(principal);
       const t = parseTarget(params);
       const id = subscriptionId(principal, t.url, t.name, t.args);
       if (state.subscriptions.some((s) => s.id === id)) {
