@@ -67,7 +67,15 @@ citty 0.1.6 は `--version`・`--help`・usage を `consola.log` で出す。con
 
 ### 残作業と再開手順
 
-1. 独立レビューの指摘を反映する。
-2. GitHub へ branch `feat/messenger-resume-b` を push し、`feature/web-http-events-resume` 向けの子 PR を作る。
+1. 独立レビューは実施済み（下の「独立レビュー」節）。
+2. GitHub へ branch `feat/messenger-resume-b` を push し、`feature/web-http-events-resume` 向けの子 PR を作る（PR 番号は下の「提出」節に追記する）。
 3. Issue #11 に結果を「Sam宛・AM-B」で記録する。
 4. 再実測の手順: `npm run build && npm run typecheck`、`CI=1 npm test`、`env -u CI npm test`。旧版の再現は `git stash push -- packages/core/src/peer.ts packages/cli/src/main.ts` の後に build して `packages/core` の `npx vitest run test/git-root.test.ts`、`packages/client` の `npx vitest run test/web-git-hang.test.ts`、`packages/cli` の `CI=1 npx vitest run test/ci-stdout.test.ts test/cli.test.ts`。終わったら `git stash pop` と build。
+
+## 独立レビュー（2026-12-23、commit 802c565 が対象）
+
+- 別のサブエージェントが差分 7 ファイルを読み、試験を実行した。要修正は 0 件。
+- 修正を勧める 1 件: `web-git-hang.test.ts` の hang の検査が偽 git の起動しか見ていなかった。時間切れ後に偽 git のプロセスが残らないことの断言を足した（反映済み）。
+- 任意の指摘（変更していない）: 上限 3 秒は遅い disk で git root が null になり得る（送受信は続く。延ばすなら `HELPER_TIMEOUT_MS` だけ）。空の stdout は修正前の `""` から `null` に変わる。`--version` の判定は citty と同じ「引数が `--version` だけ」。TTY での usage の色は未実測。client の試験が core の `test/helpers` を相対 import している。`withPath` は process の PATH を差し替えるので threads プールでは競合し得る。tmp が git repo の中にある環境では「非 git」の検査が落ちる。
+- 反映後の再実測（macOS arm64）: `web-git-hang.test.ts` 6/6、`npm run typecheck` exit 0、`CI=1 npm test` と `env -u CI npm test` はどちらも exit 0（225 / 47 / 513 / 119 / 78 / 44、失敗 0）。偽 git の残プロセスと tmp の残骸は 0。
+- レビュー中の事故: レビュー担当が指定外の `-v` を 1 回実行し、既定の `mcp` が既存の broker に短時間登録された（プロセスは終了済み、設定の変更なし）。Issue #11 に報告する。

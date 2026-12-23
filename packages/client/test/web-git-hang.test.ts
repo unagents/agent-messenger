@@ -127,7 +127,12 @@ describe('web host with a broken git', () => {
   for (const kind of ['real', 'none', 'fail', 'empty', 'hang'] as const) {
     it(`serves /health and MCP initialize within 15 s (git: ${kind})`, async () => {
       const { fake } = await expectServes(kind);
-      if (kind === 'hang') expect(fake!.pids().length).toBeGreaterThan(0);
+      if (kind === 'hang') {
+        expect(fake!.pids().length).toBeGreaterThan(0);
+        // the timed-out git is killed, not left behind
+        for (let i = 0; i < 20 && fake!.pids().some(isAlive); i++) await sleep(100);
+        expect(fake!.pids().filter(isAlive)).toEqual([]);
+      }
     }, 40_000);
   }
 
