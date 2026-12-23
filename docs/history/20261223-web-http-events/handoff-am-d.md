@@ -7,7 +7,8 @@
 - 担当: AM-D。対象 Issue: #5、#12（親 #3）。
 - worktree: `wt-resume-d`、branch: `feat/messenger-resume-d`（固定候補 `2f12789e6687cd05399e2caadef7c2b17b911395` から分岐）。
 - PR 先: `feature/web-http-events-resume`（AM-A が作成。AM-D は変更しない）。
-- 状態: **中断**。#12 の終了条件 3（本物の Sam 待機会話での自動起床→取得→返信）は未実証。
+- 子 PR: #14（`feat/messenger-resume-d` → `feature/web-http-events-resume`、未 merge）。試験の追加は commit `2f9d3e5`、文書の追記は `11d689b` 以降。
+- 状態: **中断**。#12 の終了条件 3（本物の Sam 待機会話での自動起床→取得→返信）は未実証。Issue #5・#12 に「Sam宛・AM-D」の照会を記録した。
 
 ### 実施内容
 
