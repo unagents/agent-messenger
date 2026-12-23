@@ -301,3 +301,28 @@ Tests  44 passed (44)
 - 未実施・未確認: 13:05 JST の節と同じ。加えて、Mac での `npm test` 全体の `CI=1` の合否、`packages/client` の timeout の原因。
 - 阻害要因: Sam の返信待ち（13:29 JST 時点で agent-messenger に新着なし）。`[log] ` 前置を直すかどうかは `mi04l763` が利用者に確認中。
 - 再開手順: (1) `check_messages` と PR #4・Issue #3 の新着を読む。(2) Mac で `npm test` を再実測するなら、強制終了の上限を付けずに完走させるか、止めるときはプロセスグループごと止める。HOME の隔離が `packages/client` の timeout の原因かどうかは、09:05 JST ごろの Mac 実測の条件を `mi04l763` に確かめてから切り分ける。(3) `[log] ` 前置を直す commit が入ったら Linux x86_64 と Mac の両方で `CI=1 npm test` と `CI=1 --version` を再実測する。(4) この節の commit はローカルのみで、push は `mi04l763` の担当。
+
+## 最新状態（2026-12-23 13:55 JST、独立レビュー側 wt-web-int）: Mac arm64 の npm test 完走と timeout の原因
+
+この節は 13:32 JST の節のうち「Mac での npm test 全体の合否は無効」「packages/client の timeout の原因は未確認」を置き換える。それ以外の 13:32 JST の節の記載は変わらない。
+
+- 対象: worktree `wt-web-int`、branch `feature/web-http-events`、HEAD `6464b1e`（code は `cf1ae76` と同じ。`6464b1e` は文書 1 ファイルだけの commit）。
+- 実施内容:
+  - `packages/client` の timeout を切り分けた。試験用 peer（`packages/client/test/fixtures/push-peer.mjs`）を一時 broker に手動でつなぎ、子プロセスの起動を記録した。
+  - PATH の先頭を `/usr/bin` にして、`npm test` 全体を `CI` 未設定と `CI=1` で 1 回ずつ実行した（HOME は `.scratch/mac-ci10/home`、上限は各 900 秒）。
+- 確認できた事実:
+  - Mac（Darwin 24.6.0 arm64、node v24.16.0）、git は `/usr/bin/git`:
+    - `CI` 未設定: exit 0、87 秒。broker 225/225、cli 38/38、client 507/507、core 113/113、nuxt 78/78、protocol 44/44。
+    - `CI=1`: exit 1、87 秒。失敗は cli の 1 件だけ（37/38）。`test/cli.test.ts > help / version > --help lists the sub-commands, --version prints the package version`、`AssertionError: expected '[log] 0.13.1' to be '0.13.1'`。他の 5 workspace は `CI` 未設定と同じ件数で全件 passed。
+  - timeout の原因: この Mac の PATH 先頭の `/usr/local/bin/git`（Homebrew 2.36.1、x86_64 の binary）は `git rev-parse --show-toplevel` が 15 秒たっても終わらない。`/usr/bin/git` は同じコマンドを 1 秒で終える（exit 0）。PATH の先頭を `/usr/bin` にすると `test/channel-push.test.ts` は 5/5 passed（5 秒）。HOME の隔離は原因ではない。
+  - peer は log `Broker already running` の後で止まり、その時点の子プロセスの起動は `spawnSync git rev-parse --show-toplevel` の 1 件だけだった。
+  - `arch -x86_64 /usr/bin/true` は 1 秒で exit 0。
+  - 終わらない git プロセスは Mac 全体で 38 個あり（13:55 JST）、古いものは 4 時間半前の起動で、レビュー側の実行より前からある。
+- code の所見（未修正。レビュー側は code を編集しない）:
+  - `packages/core/src/peer.ts` 65 行目の `git()` は `spawnSync` に timeout を付けていない。呼び出し元は `packages/core/src/messenger.ts` 741 行目（`startSteps` の中の `detectGitRoot`）。git が終わらない環境では `connect` が同期的に止まる。同じ repo の `packages/cli/src/commands.ts` 67 行目の `spawnSync` は `timeout: 5000` を付けている。
+  - `web` の常駐プロセスが同じ箇所で止まるかどうかは実測していない。
+- 無効な結果: `.scratch/mac-ci8` と `.scratch/mac-ci9` の実行（各 2 回、1 秒で exit 127）。レビュー側のコマンドの誤り（空白を含む PATH を引用符なしで `env` に渡した）で、試験は走っていない。
+- 後始末: probe の一時 broker・peer・`sample` と git 1 個は消えたことを確認した。レビュー側の probe が起こした git 1 個（pid 5713、`git rev-parse --show-toplevel`）は SIGKILL を送っても残っている（stat=U、13:55 JST）。node プロセス数は 295 で試行前と同じ。relay の pid（port 7910 は 43718、port 7911 は 43744）は変わらず、`/health` は 200（13:55 JST）。log は `wt-web-int/.scratch/mac-ci4` から `mac-ci10`（git 管理外）にある。
+- 未実施・未確認: `/usr/local/bin/git` が終わらない理由。`web` サブコマンドが git の停止で止まるかどうか。`[log] ` 前置の修正後の再実測。13:05 JST の節の未実施項目は変わらない。
+- 阻害要因: Sam の返信待ち（13:55 JST 時点で agent-messenger に新着なし）。`[log] ` 前置を直すかどうかは `mi04l763` が利用者に確認中。
+- 再開手順: (1) `check_messages` と PR #4・Issue #3 の新着を読む。(2) この Mac で試験を走らせるときは PATH の先頭を `/usr/bin` にし、環境変数は subshell の `export` で渡す。止めるときはプロセスグループごと止める。(3) `git()` の timeout と `[log] ` 前置の修正が入ったら、Linux x86_64 と Mac の両方で `CI=1 npm test` を再実測する。(4) この節の commit はローカルのみで、push は `mi04l763` の担当。
