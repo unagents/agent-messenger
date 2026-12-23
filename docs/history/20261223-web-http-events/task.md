@@ -264,3 +264,21 @@ Tests  44 passed (44)
 - 未実施・未確認: Sam の Cloud 環境からの `/health` と initialize / list_peers / send_message / check_messages、既存作業 peer との双方向、Dot からの登録・購読・着信・本文取得・購読解除、Linux arm64、native binary の配布 package としての install 経路、Linux 上で `CI=1` を付けた試験一式の実行（今回は `--version` と `--help` の出力だけを見た）。
 - 阻害要因: Sam の返信待ち（12:51 JST 時点で agent-messenger・PR #4・Issue #3 に新着なし）。
 - 再開手順: (1) `check_messages` と PR #4・Issue #3 の新着を読む。(2) Sam の回答が不達なら error 文言と時刻を PR #4 に記録し、成功なら relay の `web.log` の行数増加（現在 11 行）と突き合わせる。(3) `[log] ` 前置を直すかどうかは `mi04l763` と Sam の判断。直す場合はレビュー側で Linux x86_64 と Mac の両方で同じ 4 通りを再実測する。(4) この節の commit はローカルのみで、push は `mi04l763` の担当。
+
+## 最新状態（2026-12-23 13:05 JST、Linux x86_64 での `CI=1 npm test` の実測）
+
+この節は上の 12:55 JST の節より新しい。対象は PR #4 head `ca0b4a9`（OPEN、レビュー側で `gh pr view` により読み戻した）。変更ファイルはこの文書だけ。
+
+- 実施内容:
+  - lenovo（Linux 6.8.0-139-generic x86_64、node v22.23.4）の `~/am-issue3-linux-native/src-dd115b0` で `CI=1 npm test` を 1 回実行した（04:02:04Z〜04:03:34Z）。環境変数は前回の `run-head-dd115b0.sh` と同じ（fakehome、TMPDIR、npm cache）。`npm ci` と build は再実行していない。
+  - lenovo 側への書き込みは新しい log ディレクトリ `~/am-issue3-linux-native/logs-dd115b0-ci1/`（`npm-test.log` と `npm-test.clean`）だけ。既存の `logs-dd115b0/` は上書きしていない。
+- 確認できた事実:
+  - `CI=1 npm test` は exit 1。workspace ごとの結果は 225 / 225、37 / 38（1 failed）、507 / 507、113 / 113、78 / 78、44 / 44。合計 1005 件中 1 件が failed。
+  - 失敗は `packages/cli` の `test/cli.test.ts > help / version > --help lists the sub-commands, --version prints the package version`。`AssertionError: expected '[log] 0.13.1' to be '0.13.1'`。
+  - `CI` 未設定の前回実測（`logs-dd115b0/npm-test.log`、log に `CI=` は 0 件）は 6 workspace とも passed（225・38・507・113・78・44）。
+  - 実行前後で lenovo 上の node プロセス数は 4 のまま。`AGENT_MESSENGER_` で始まる環境変数は無かった。
+  - 実測対象は `src-dd115b0`（git 管理外、SHA はディレクトリ名からの推定）。`dd115b0..11dfc5a` は `docs/` 以外の変更 0 件と 12:55 JST の節に記録済みで、`11dfc5a..ca0b4a9` は `mi04l763` の連絡ではこの文書だけの変更（レビュー側では未読み戻し）。
+- 訂正: 12:55 JST の節で未実施としていた「Linux 上で `CI=1` を付けた試験一式の実行」は、`npm test` については上のとおり実測済み。`CI=1` での e2e（`scripts/e2e-mcp.mjs`）と native build は実行していない。
+- 未実施・未確認: Sam の Cloud 環境からの `/health` と initialize / list_peers / send_message / check_messages、既存作業 peer との双方向、Dot からの登録・購読・着信・本文取得・購読解除、Linux arm64、native binary の配布 package としての install 経路、`[log] ` 前置の修正（未着手、直すかどうかは未決）。
+- 阻害要因: Sam の返信待ち（13:03 JST 時点で agent-messenger に新着なし）。`[log] ` 前置を直すかどうかは `mi04l763` が利用者に確認中。
+- 再開手順: (1) `check_messages` と PR #4・Issue #3 の新着を読む。(2) `[log] ` 前置を直す commit が入ったら、lenovo へその SHA の source を置く方法を `mi04l763` と決め、Linux x86_64 と Mac の両方で `CI=1 npm test` と `CI=1 --version` を再実測する。(3) Sam の回答が不達なら error 文言と時刻を PR #4 に記録し、成功なら relay の `web.log` の行数増加（現在 11 行）と突き合わせる。(4) この節の commit はローカルのみで、push は `mi04l763` の担当。
