@@ -33,6 +33,18 @@
 - PR #15 から引き継いだ「Linux ARM64 で基点でも落ちる `web-events` 1 件」: 「410 の削除を書けない」試験が `chmodSync(dir, 0o500)` で書き込みを止める前提で、root では権限検査が効かずに書けてしまうことが原因。試験だけを直した（実装は変更なし）。
 - `CI=1`: `packages/cli/test/cli.test.ts` の `--version` の試験 1 件が落ちる（出力が `[log] 0.13.1` になる。`CI` なしは `0.13.1`）。`packages/cli` は固定候補と同一で、AM-D の変更によるものではない。依存の logger（consola）が reporter を切り替える箇所までは見たが、原因の確定と修正はしていない。
 
+### 追記（2026-12-23 21:45 JST）: `a7ff0f7` での回帰
+
+この節は、上の「検証結果（21:00 以降）」と下の「未実施・未検証」のうち Linux に関する記述を置き換える。
+
+- macOS arm64（node v24.16.0、`CI` なし）、`a7ff0f7`: `npm run build` rc=0、`npm run typecheck` rc=0、`npm test` rc=1。client で 1 件失敗（526 件合格）、ほかの workspace は 225 / 38 / 113 / 78 / 44 件合格。
+  - 落ちたのは `packages/client/test/resolve.test.ts` の「config file brokers list is used when no env」。試験の後片付けの `rmSync(dir, { recursive: true, force: true })`（92 行目）が `ENOTEMPTY` で失敗した。assert の失敗ではない。
+  - 再実行: この試験ファイル単独 5 回は 4 件とも合格、client 全体 2 回は 58 ファイル 527 件合格。全 workspace の `npm test` は `a7ff0f7` で取り直していない（rc=0 の全体回帰は `09bb6dd` が最後）。
+  - この試験ファイルと `packages/client/src` は固定候補から差分が無い。直前の行は broker に SIGTERM を送るだけで終了を待たず、`AGENT_MESSENGER_STATE` は同じ dir の中を指している。これが原因かどうかは未確認。修正していない。
+- Linux arm64（Docker、`node:22-bookworm-slim`、node v22.24.0）、`a7ff0f7` の `git archive` の写し: `npm ci`・`npm run build`・`npm run typecheck` は rc=0。`npm test` は非 root（uid 1000）・root（uid 0）とも rc=0 で、全 workspace が 225 / 38 / 527 / 113 / 78 / 44 件合格。「`09bb6dd` 以降での Linux」「client 以外の workspace の Linux」は arm64 については実施済みになった。
+- Linux x64: 実行できなかった。`docker run --platform linux/amd64` が `exec format error`（rc=255）で、試験は 1 件も走っていない。この Mac の Docker では amd64 のコンテナが起動しない。Docker の設定は変えていない。local の image の tag は arm64 のまま。**未実施。**
+- この追記の 1 回目の書き込みは失敗した（shell の変数展開で本文が壊れ、挿入が中止された）。その状態で #5・#12 に投稿したコメントは、この追記の commit の後に同じコメントを書き換えて訂正した。
+
 ### レビュー
 
 - AM-D が委譲した読み取りレビュー（head `9f6c2f8`）の判定は「修正後に承認」。指摘は、この文書が古い（今回の更新で対応）、期限切れの試験が「送らない」を固定していない（`2c7b4c1` で対応）、`docs/web.md` の principal 切替の「捨てる」が永続化まで読める（今回の修正で対応）など。
