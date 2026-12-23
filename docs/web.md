@@ -107,3 +107,25 @@ callback への POST（1 要求に 1 event、body は 256 KiB まで）:
 ## 停止
 
 SIGINT・SIGTERM で、HTTP を閉じ、送信中の配信を待ち、peer を閉じて終了する。配信待ちは state file に残り、次の起動で続きから送る。peer が名前を失って登録し直せないときは exit 1。
+
+## 運用（失効・復旧）
+
+- token の発行と失効は同じ操作で、`AGENT_MESSENGER_WEB_TOKEN` を新しい値にして `web` を再起動する。token は 1 個で、期限や複数 token は無い。確認は、旧 token で 401、新 token で `initialize` が通ること。
+- token を替えると principal が変わる。前の token の購読と配信待ちは読み込み時に捨てる（log に `removed N subscription(s) of a principal that no longer has access`）。受け手は新 token で subscribe し直す。
+- 再起動で失われるのは HTTP session（旧 id は 404。`initialize` からやり直す）と verification cache（次の subscribe で challenge を送り直す）。購読・配信待ち・重複排除の記録は、token が同じなら state file から戻る。
+- 期限切れ・410・`events/unsubscribe` のあとに再開するには、新しく subscribe する。過去分は届かない。
+- state file が無ければ空の状態で起動する（購読は失われ、受け手が subscribe し直す）。壊れていれば起動しないので、退避するか直してから起動する。
+- `DELETE /mcp` の成功は 204。その session だけが終わり、peer と購読は変わらない。
+- `web` は送る側なので、`webhook-timestamp` の鮮度は受け手が検査する。
+
+### 公式仕様との差（未対応）
+
+MCP Events の公式仕様文書（2026-12-23 に取得した写し）と比べて、次の点が違う。
+
+| 項目 | 公式仕様 | `web` |
+|---|---|---|
+| capability の位置 | `capabilities.extensions["io.modelcontextprotocol/events"]` | `capabilities.events` |
+| `webhook-id` | `eventId` から導出しない | `eventId` と同じ値 |
+| callback 検証失敗の code | `-32027` | `-32015` |
+| callback の 410 | その配信だけ再送しない。購読には影響しない | 購読と配信待ちを消す |
+| 再送の上限 | 3〜5 回、10〜15 分以内を推奨 | 12 回、間隔は最長 5 分 |
