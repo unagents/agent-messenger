@@ -57,6 +57,17 @@ export const DEFAULT_MESH_PEER_TTL_MS = 300_000;
 /** Upper bound of the duplicate-guard memory for forwarded mesh messages. */
 const MESH_KEY_MEMORY = 2000;
 
+/** `from_id` of notices the broker queues itself (open request, unopened report, no destination). Never a peer id (those have 8 characters). */
+export const BROKER_FROM_ID = "broker";
+export const BROKER_FROM_NAME = "agent-messenger-broker";
+
+/** Read receipt: an unopened pull message is checked this often (default 1 min). */
+export const DEFAULT_RECEIPT_INTERVAL_MS = 60_000;
+/** Read receipt: open requests sent to the recipient before the sender is told (default 5). */
+export const DEFAULT_RECEIPT_MAX_REMINDERS = 5;
+
+const NOTICE_TAIL = "（broker の自動通知。返信不要）";
+
 export interface HandlerOptions {
   /** This broker's id (mesh: `origin` of the peers it hands out). */
   id?: string;
@@ -64,6 +75,10 @@ export interface HandlerOptions {
   meshPeerTtlMs?: number;
   /** Mesh: called after a message for a replicated peer was queued, to flush it early. */
   onRemoteMessage?: () => void;
+  /** Read receipt: time between two open requests for the same pull message. 0 or less turns the read receipt off. */
+  receiptIntervalMs?: number;
+  /** Read receipt: open requests sent before the sender is told that the message stayed unopened. */
+  receiptMaxReminders?: number;
 }
 
 /** Route handlers over a `BrokerState`. Logic is transcribed 1:1 from `legacy/src/broker.js`; fallback relay and mesh methods are additions. */
@@ -189,13 +204,126 @@ export class BrokerHandlers {
   }
 
   private removePeer(id: string): void {
+    const peer = this.state.peers.get(id);
     this.state.peers.delete(id);
-    // drop messages that can never be delivered
-    this.state.messages = this.state.messages.filter((m) => !(m.to_id === id && m.delivered === 0));
+    // drop messages that can never be delivered, and tell their senders
+    const dropped: Message[] = [];
+    this.state.messages = this.state.messages.filter((m) => {
+      if (m.to_id !== id) return true;
+      this.state.receipts.delete(m.id);
+      if (m.delivered !== 0) return true;
+      dropped.push(m);
+      return false;
+    });
+    this.notifyDropped(peer, id, dropped);
+  }
+
+  // --- broker notices (read receipt, no destination) ---
+
+  private static label(p: Peer | undefined, id: string): string {
+    return p ? `${p.name || p.id}${p.hostname ? `@${p.hostname}` : ""}` : id;
+  }
+
+  /** Queue a notice from the broker itself for `peerId` (mode push: shown directly, never tracked by the read receipt). */
+  private notify(peerId: string, text: string): void {
+    this.state.messages.push({
+      id: this.state.nextMsgId++,
+      from_id: BROKER_FROM_ID,
+      from_name: BROKER_FROM_NAME,
+      to_id: peerId,
+      text,
+      mode: "push",
+      sent_at: new Date().toISOString(),
+      delivered: 0,
+      acknowledged: 0,
+    });
+    this.state.scheduleSave();
+    if (this.state.peers.get(peerId)?.origin) this.opts.onRemoteMessage?.();
+  }
+
+  /** No destination: the recipient `id` went away, so its undelivered messages were dropped. One notice per sender that is still known. */
+  private notifyDropped(peer: Peer | undefined, id: string, dropped: Message[]): void {
+    const bySender = new Map<string, Message[]>();
+    for (const m of dropped) {
+      if (m.mode === "ping" || m.from_id === BROKER_FROM_ID || m.from_id === id) continue;
+      if (!this.state.peers.has(m.from_id)) continue;
+      bySender.set(m.from_id, [...(bySender.get(m.from_id) ?? []), m]);
+    }
+    for (const [from, list] of bySender) {
+      this.notify(
+        from,
+        `宛先なし: ${BrokerHandlers.label(peer, id)} (${id}) が broker から居なくなったため、未配信のメッセージ ${list.length} 件（message_id ${list.map((m) => m.id).join(", ")}）を破棄しました。${NOTICE_TAIL}`
+      );
+    }
+  }
+
+  /** No destination at send time: `to` matches no peer id or name. The send itself is still answered with `ok: false`. */
+  private notifyUnknownDestination(fromId: unknown, to: unknown): void {
+    if (typeof fromId !== "string" || !this.state.peers.has(fromId)) return;
+    this.notify(fromId, `宛先なし: "${String(to)}" 宛のメッセージは届けられませんでした（該当する peer がありません）。list_peers で宛先を確認してください。${NOTICE_TAIL}`);
+  }
+
+  /**
+   * Read receipt. A pull message counts as opened when its recipient acknowledged it (`check_messages`), which
+   * removes it from the store. For every pull message still held for a direct, alive peer: once per
+   * `receiptIntervalMs` the recipient gets an open request (one notice per recipient and round), at most
+   * `receiptMaxReminders` times; one interval after the last request the sender is told that it stayed unopened.
+   * Messages waiting to be forwarded to another broker are watched there, not here.
+   */
+  checkReceipts(now: number = Date.now()): void {
+    const interval = this.opts.receiptIntervalMs ?? DEFAULT_RECEIPT_INTERVAL_MS;
+    if (!(interval > 0)) return;
+    const max = this.opts.receiptMaxReminders ?? DEFAULT_RECEIPT_MAX_REMINDERS;
+    const cutoff = BrokerHandlers.cutoff();
+    const at = new Date(now).toISOString();
+    const held = new Set<number>();
+    const requests = new Map<string, { messages: Message[]; round: number }>();
+    const reports: { to: string; text: string }[] = [];
+    let changed = false;
+    for (const m of this.state.messages) {
+      held.add(m.id);
+      if ((m.mode ?? "pull") !== "pull" || m.from_id === BROKER_FROM_ID) continue;
+      const target = this.state.peers.get(m.to_id);
+      if (!target || target.origin || !this.isAlive(target, cutoff)) continue;
+      const track = this.state.receipts.get(m.id);
+      if (track?.reported) continue;
+      const last = Date.parse(track?.last_at ?? m.sent_at);
+      if (Number.isFinite(last) && now - last < interval) continue;
+      const reminders = track?.reminders ?? 0;
+      changed = true;
+      if (reminders < max) {
+        this.state.receipts.set(m.id, { id: m.id, reminders: reminders + 1, last_at: at });
+        const r = requests.get(m.to_id) ?? { messages: [], round: 0 };
+        r.messages.push(m);
+        r.round = Math.max(r.round, reminders + 1);
+        requests.set(m.to_id, r);
+        continue;
+      }
+      this.state.receipts.set(m.id, { id: m.id, reminders, last_at: at, reported: true });
+      if (!this.state.peers.has(m.from_id)) continue; // "cli" or a sender that is gone: nobody to tell
+      const head = m.text.length > 40 ? `${m.text.slice(0, 40)}…` : m.text;
+      reports.push({
+        to: m.from_id,
+        text: `未開封: ${BrokerHandlers.label(target, m.to_id)} 宛のメッセージ（message_id ${m.id}、送信 ${m.sent_at}、「${head}」）は、開封依頼を ${max} 回送っても開封されませんでした。${NOTICE_TAIL}`,
+      });
+    }
+    for (const id of [...this.state.receipts.keys()]) {
+      if (!held.has(id)) {
+        this.state.receipts.delete(id);
+        changed = true;
+      }
+    }
+    for (const [to, r] of requests) {
+      const senders = [...new Set(r.messages.map((m) => m.from_name || m.from_id))].join(", ");
+      this.notify(to, `開封依頼（${r.round}/${max} 回目）: 未開封のメッセージが ${r.messages.length} 件あります（from ${senders}）。check_messages で開封してください。${NOTICE_TAIL}`);
+    }
+    for (const r of reports) this.notify(r.to, r.text);
+    if (requests.size || reports.length) log.info(`Read receipt: ${requests.size} open request(s), ${reports.length} unopened report(s)`);
+    if (changed) this.state.scheduleSave();
   }
 
   /** Resolve a peer by id or unique name. */
-  private resolvePeer(to: string): { peer: Peer; error?: undefined } | { peer?: undefined; error: string } {
+  private resolvePeer(to: string): { peer: Peer; error?: undefined } | { peer?: undefined; error: string; notFound?: true } {
     const byId = this.state.peers.get(to);
     if (byId) return { peer: byId };
     const byName = [...this.state.peers.values()].filter((p) => p.name && p.name === to);
@@ -205,7 +333,7 @@ export class BrokerHandlers {
         error: `Name "${to}" is ambiguous: ${byName.map((p) => `${p.id}@${p.hostname}`).join(", ")}`,
       };
     }
-    return { error: `Peer "${to}" not found (no id or name matches)` };
+    return { error: `Peer "${to}" not found (no id or name matches)`, notFound: true };
   }
 
   private static generateId(): string {
@@ -306,7 +434,10 @@ export class BrokerHandlers {
     if (rawText !== undefined && typeof rawText !== "string") throw new BadRequestError("invalid text: expected a string");
     if (body.mode !== "ping" && (rawText === undefined || rawText === "")) throw new BadRequestError("invalid text: expected a non-empty string");
     const resolved = this.resolvePeer(body.to);
-    if (resolved.error !== undefined) return { ok: false, error: resolved.error };
+    if (resolved.error !== undefined) {
+      if (resolved.notFound && body.mode !== "ping") this.notifyUnknownDestination(body.from_id, body.to);
+      return { ok: false, error: resolved.error };
+    }
     const { peer } = resolved;
     const mode = body.mode ?? "pull";
     if (mode !== "pull" && mode !== "push" && mode !== "ping") return { ok: false, error: `invalid mode: ${String(mode)}` };
@@ -345,7 +476,11 @@ export class BrokerHandlers {
     const ids = new Set(body.message_ids ?? []);
     // acknowledged messages are dropped from the store
     const before = this.state.messages.length;
-    this.state.messages = this.state.messages.filter((m) => !(m.to_id === body.id && ids.has(m.id)));
+    this.state.messages = this.state.messages.filter((m) => {
+      const hit = m.to_id === body.id && ids.has(m.id);
+      if (hit) this.state.receipts.delete(m.id);
+      return !hit;
+    });
     if (this.state.messages.length !== before) this.state.scheduleSave();
     return { ok: true };
   }

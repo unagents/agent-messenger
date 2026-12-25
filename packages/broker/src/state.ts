@@ -15,6 +15,20 @@ export interface BrokerStateFile {
   pending?: PendingRelay[];
   /** Protocol definitions (absent in files written before the protocol registry, or when none is held). */
   protocols?: StoredProtocol[];
+  /** Read receipt bookkeeping of unopened pull messages (absent when none is tracked, and in files written before the read receipt). */
+  receipts?: ReceiptTrack[];
+}
+
+/** Read receipt: how often the recipient of pull message `id` was asked to open it. Broker-private. */
+export interface ReceiptTrack {
+  /** `Message.id` */
+  id: number;
+  /** Open requests sent to the recipient so far. */
+  reminders: number;
+  /** ISO 8601; when the last open request (or the final report) was sent. */
+  last_at: string;
+  /** The sender was told that the message stayed unopened; nothing more is sent for it. */
+  reported?: true;
 }
 
 /** A message relayed from a fallback broker whose recipient has not registered here yet. */
@@ -39,6 +53,8 @@ export class BrokerState {
   readonly protocols = new Map<string, StoredProtocol>();
   /** Mesh: when each origin broker last synced with us (ms epoch, memory only). Replicated peers live as long as this is fresh. */
   readonly originSeen = new Map<string, number>();
+  /** Read receipt bookkeeping by message id (see `BrokerHandlers.checkReceipts`). */
+  readonly receipts = new Map<number, ReceiptTrack>();
 
   private saveTimer: NodeJS.Timeout | null = null;
 
@@ -56,6 +72,9 @@ export class BrokerState {
       this.messages = raw.messages ?? [];
       this.nextMsgId = raw.nextMsgId ?? 1;
       this.pending = raw.pending ?? [];
+      for (const r of raw.receipts ?? []) {
+        if (r && typeof r.id === "number" && typeof r.reminders === "number") this.receipts.set(r.id, r);
+      }
       for (const sp of raw.protocols ?? []) {
         if (sp && typeof sp.name === "string" && typeof sp.version === "string") this.protocols.set(`${sp.name}@${sp.version}`, sp);
       }
@@ -91,6 +110,7 @@ export class BrokerState {
         nextMsgId: this.nextMsgId,
         ...(this.pending.length ? { pending: this.pending } : {}),
         ...(this.protocols.size ? { protocols: [...this.protocols.values()] } : {}),
+        ...(this.receipts.size ? { receipts: [...this.receipts.values()] } : {}),
       };
       writeFileSync(tmp, JSON.stringify(snapshot, null, 1));
       renameSync(tmp, this.file);
