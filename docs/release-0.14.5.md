@@ -1,6 +1,6 @@
 # リリース 0.14.5（protocol・broker・core・nuxt）
 
-broker の開封確認（read receipt）と宛先なしの通知の追加。出す物: protocol・broker・core・nuxt の 0.14.5。client（stdio）・native 2 種・cli は出さない（0.13 以降の stdio の client は公開しない決定）。client 系の 0.12.5 の線（release/0.12.5）は触らない。publish はまだしていない。
+broker の開封確認（read receipt）と宛先なしの通知の追加。出す物: protocol・broker・core・nuxt の 0.14.5。client（stdio）・native 2 種・cli は出さない（0.13 以降の stdio の client は公開しない決定）。client 系の 0.12.5 の線（release/0.12.5）は触らない。publish は済んだ（下の「公開の結果」）。master への取り込みはこの記録の commit の後。
 
 ## 公開の承認
 
@@ -43,7 +43,7 @@ broker の開封確認（read receipt）と宛先なしの通知の追加。出�
 - `node scripts/nuxt-release-check.mjs`: 30 passed, 0 failed（node v24.16.0・bun 1.5.0）。
 - していない: 常設 broker への配備、実 client（Claude Code）での通知の表示、mesh 構成（複製 peer 宛て、送り手が別 broker の時）、linux での試験。
 
-## 出し方（未実施）
+## 出し方（実施済み）
 
 - 出す順は protocol → core → broker → nuxt。`npm publish <tarball>` を 1 つずつ。tag（dist-tag）は付けない。
 - 出した後に `npm view <名> dist-tags`・`npm view <名>@0.14.5 dist.shasum` で確かめる。
@@ -51,3 +51,10 @@ broker の開封確認（read receipt）と宛先なしの通知の追加。出�
 ## 戻し方
 
 - `npm dist-tag add <名>@0.14.4 latest`（4 つとも）。unpublish は原則使わず `npm deprecate` で知らせる。
+
+## 公開の結果
+
+- 2026-12-25 17:31Z（publish の log の時刻）に利用者の Mac から user tamamushi で publish した。17:35Z に 4 つとも registry に現れた（17:34:25Z の照会ではまだ無かった）。Mac の npm は 11.13.0。OTP は求められなかった。
+- protocol・core・broker・nuxt（@unagents/messenger-）の 4 つとも exit 0。registry の dist.shasum が記録の sha1 と一致した。tarball の URL は 4 つとも HTTP 200。
+- tag なしで出したので、4 つとも latest が 0.14.5 になった。protocol と broker の release-0.12 は 0.12.4 のまま。
+- していない: 常設 broker の更新、実 client での通知の表示の確かめ。
