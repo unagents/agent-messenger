@@ -79,7 +79,7 @@ function setup() {
     AGENT_MESSENGER_BROKER_CMD: `${process.execPath} ${wrapper}`,
     AGENT_MESSENGER_NAME: "reresolve-client",
   };
-  cleanups.push(() => {
+  cleanups.push(async () => {
     let pids: string[] = [];
     try {
       pids = readFileSync(pidFile, "utf8").split("\n").filter(Boolean);
@@ -93,7 +93,17 @@ function setup() {
         // already gone
       }
     }
-    rmSync(dir, { recursive: true, force: true });
+    // a fallback broker writes its state file while it shuts down: wait until it is gone before the directory is removed
+    const running = (pid: string) => {
+      try {
+        process.kill(Number(pid), 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    await until(() => !pids.some(running), 5000);
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
   return { originalEnv, clientEnv };
 }
@@ -126,7 +136,8 @@ describe("client re-resolve", () => {
     expect(await until(() => /Broker started/.test(c.stderrText()), 15000)).toBe(true);
     const fellBackAfter = Date.now() - t0;
     expect(fellBackAfter).toBeGreaterThanOrEqual(GRACE_MS);
-    expect(c.stderrText()).toMatch(new RegExp(`broker=http://127\\.0\\.0\\.1:${LOCAL} \\(local, via local fallback\\)`));
+    // the resolution line follows "Broker started" a moment later
+    expect(await until(() => new RegExp(`broker=http://127\\.0\\.0\\.1:${LOCAL} \\(local, via local fallback\\)`).test(c.stderrText()), 5000)).toBe(true);
     expect(await alive(LOCAL)).toMatchObject({ fallback: true });
 
     // a message for a peer that is registered on the fallback but has not polled yet (it will move later)
