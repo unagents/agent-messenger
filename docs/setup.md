@@ -103,6 +103,8 @@ claude --dangerously-load-development-channels plugin:messenger@agent-messenger
 | `AGENT_MESSENGER_HELD_MAX_PER_NAME` | `200` | 残す message の名前ごとの件数の上限 |
 | `AGENT_MESSENGER_HELD_MAX_BYTES_PER_NAME` | `1048576` | 残す message の名前ごとの本文の合計 byte の上限 |
 | `AGENT_MESSENGER_HELD_MAX_TOTAL` | `1000` | 残す message の全体の件数の上限 |
+| `AGENT_MESSENGER_RECEIPT_INTERVAL_MS` | `60000` | 未開封の pull の message を確かめ、宛先へ開封依頼を送る間隔。`0` で開封確認を止める |
+| `AGENT_MESSENGER_RECEIPT_MAX` | `5` | 送り手へ未開封を知らせるまでに送る開封依頼の回数 |
 
 ### CLI（loader）
 

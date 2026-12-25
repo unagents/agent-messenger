@@ -8,6 +8,8 @@ import { log } from "./log.js";
  * `legacy/src/broker.js`). Not part of the protocol package — broker-private.
  */
 export interface BrokerStateFile {
+  /** Read receipt bookkeeping of unopened pull messages (absent when none is tracked, and in files written before the read receipt). */
+  receipts?: ReceiptTrack[];
   peers: Peer[];
   messages: Message[];
   nextMsgId: number;
@@ -69,6 +71,8 @@ export class BrokerState {
   moves: MeshMove[] = [];
   /** Design 形88・形97: when a takeover gave a direct peer its current process (id -> ISO time). */
   readonly takenAt = new Map<string, string>();
+  /** Read receipt bookkeeping by message id (see `BrokerHandlers.checkReceipts`). */
+  readonly receipts = new Map<number, ReceiptTrack>();
 
   private saveTimer: NodeJS.Timeout | null = null;
 
@@ -86,6 +90,9 @@ export class BrokerState {
       this.messages = raw.messages ?? [];
       this.nextMsgId = raw.nextMsgId ?? 1;
       this.pending = raw.pending ?? [];
+      for (const r of Array.isArray(raw.receipts) ? raw.receipts : []) {
+        if (r && typeof r.id === "number" && typeof r.reminders === "number") this.receipts.set(r.id, r);
+      }
       this.held = (Array.isArray(raw.held) ? raw.held : []).filter(
         (h) => h && typeof h.name === "string" && typeof h.held_at === "string" && h.message && typeof h.message.id === "number"
       );
@@ -143,6 +150,7 @@ export class BrokerState {
         ...(this.watches.length ? { watches: this.watches } : {}),
         ...(this.moves.length ? { moves: this.moves } : {}),
         ...(this.takenAt.size ? { taken_at: Object.fromEntries(this.takenAt) } : {}),
+        ...(this.receipts.size ? { receipts: [...this.receipts.values()] } : {}),
       };
       writeFileSync(tmp, JSON.stringify(snapshot, null, 1));
       renameSync(tmp, this.file);
@@ -155,4 +163,16 @@ export class BrokerState {
   get savePending(): boolean {
     return this.saveTimer !== null;
   }
+}
+
+/** Read receipt: how often the recipient of pull message `id` was asked to open it. Broker-private. */
+export interface ReceiptTrack {
+  /** `Message.id` */
+  id: number;
+  /** Open requests sent to the recipient so far. */
+  reminders: number;
+  /** ISO 8601; when the last open request (or the final report) was sent. */
+  last_at: string;
+  /** The sender was told that the message stayed unopened; nothing more is sent for it. */
+  reported?: true;
 }

@@ -64,6 +64,13 @@ export interface BrokerOptions {
   heldMaxBytesPerName?: number;
   /** Max held messages in total (`AGENT_MESSENGER_HELD_MAX_TOTAL`, default 1000). */
   heldMaxTotal?: number;
+  /**
+   * Read receipt: an unopened pull message makes the broker ask its recipient to open it once per this many ms
+   * (`AGENT_MESSENGER_RECEIPT_INTERVAL_MS`, default 60000). `0` turns the read receipt off.
+   */
+  receiptIntervalMs?: number;
+  /** Read receipt: open requests sent before the sender is told that the message stayed unopened (`AGENT_MESSENGER_RECEIPT_MAX`, default 5). */
+  receiptMaxReminders?: number;
 }
 
 export type BrokerConfig = Required<Omit<BrokerOptions, "onSupersede">> & Pick<BrokerOptions, "onSupersede">;
@@ -94,6 +101,18 @@ export const HELD_ENV = {
   MAX_TOTAL: "AGENT_MESSENGER_HELD_MAX_TOTAL",
 } as const;
 
+/** Read receipt environment variables. Broker-private. */
+export const RECEIPT_ENV = {
+  INTERVAL_MS: "AGENT_MESSENGER_RECEIPT_INTERVAL_MS",
+  MAX: "AGENT_MESSENGER_RECEIPT_MAX",
+} as const;
+
+/** Integer from the environment; `fallback` when unset or not a number. */
+function intEnv(value: string | undefined, fallback: number): number {
+  const n = parseInt(value ?? "", 10);
+  return Number.isFinite(n) ? n : fallback;
+}
+
 /** Read the broker-side environment exactly like `legacy/src/config.js`. */
 export function configFromEnv(env: NodeJS.ProcessEnv = process.env): BrokerConfig {
   return {
@@ -120,6 +139,8 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): BrokerConfi
     heldMaxPerName: parseInt(env[HELD_ENV.MAX_PER_NAME] ?? "200", 10),
     heldMaxBytesPerName: parseInt(env[HELD_ENV.MAX_BYTES_PER_NAME] ?? "1048576", 10),
     heldMaxTotal: parseInt(env[HELD_ENV.MAX_TOTAL] ?? "1000", 10),
+    receiptIntervalMs: intEnv(env[RECEIPT_ENV.INTERVAL_MS], 60_000),
+    receiptMaxReminders: Math.max(0, intEnv(env[RECEIPT_ENV.MAX], 5)),
   };
 }
 
