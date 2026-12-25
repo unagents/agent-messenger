@@ -203,6 +203,11 @@ describe("createMessengerClient", () => {
     expect(polled.messages.map((m) => [m.text, m.mode])).toEqual([["hello", "pull"]]);
     await expect(a.send("fake-b", "x", "loud" as never)).rejects.toThrow("Invalid delivery: loud");
     await expect(a.send("nobody-here", "x")).rejects.toThrow(/^Failed to send:/);
+    // no destination: the broker also tells the sender with a notice of its own (read here so later tests start empty)
+    const notices = await a.checkMessages();
+    expect(notices.map((m) => [m.from_id, m.mode])).toEqual([["broker", "push"]]);
+    expect(notices[0].text).toContain('宛先なし: "nobody-here"');
+    expect(await a.checkMessages()).toEqual([]);
   });
 
   it("send(): a push over 50 characters is refused with PUSH_BODY_TOO_LONG and nothing is queued (0.13.1)", async () => {

@@ -46,3 +46,12 @@
 - 外れた名前宛ての `/send-message` は今まで通り `Peer not found`。改名は救わない（旧名で登録し直すと届く）。mesh では未配信（delivered=0）の物だけ別 broker の複製に渡す。別 broker への relay はしない。
 - 期限は 12 時間（`AGENT_MESSENGER_HELD_TTL_MS`）。期限切れは 30 秒ごとの sweep で消す。上限は名前ごと 200 件・1 MiB、全体 1000 件で、超えたら id の小さい順に捨てる。値は環境変数 `AGENT_MESSENGER_HELD_MAX_PER_NAME`・`AGENT_MESSENGER_HELD_MAX_BYTES_PER_NAME`・`AGENT_MESSENGER_HELD_MAX_TOTAL`。
 - state の file に残るので broker の再起動をまたぐ（期限は外れた時刻から数え、停止中も進む）。`held` の無い古い file も読める。
+
+## 開封確認と宛先なしの通知（0.14.5）
+
+- broker 自身が出す通知は `from_id` が `broker`、`from_name` が `agent-messenger-broker` の push の message（返信不要。開封確認の対象にしない。push の 50 字の上限は掛からない）。
+- 開封確認: pull の message は、宛先が `check_messages` で受け取った（`/acknowledge-messages`）時点で開封と見る。broker は未開封の pull を `AGENT_MESSENGER_RECEIPT_INTERVAL_MS`（既定 1 分）ごとに確かめ、宛先へ「開封依頼（n/5 回目）」を送る（同じ宛先の分は 1 通にまとめる）。`AGENT_MESSENGER_RECEIPT_MAX`（既定 5）回送り、さらに 1 間隔たっても未開封なら、送り手へ「未開封」を 1 回知らせる。間隔 `0` で止まる。
+- 対象は、この broker に直接登録して生きている peer 宛ての pull だけ。push・ping・peer_down・broker 自身の通知・別 broker の複製宛て（転送待ち）は追わない。送り手が broker に居ない（CLI、離脱済み）時は未開封を知らせない。
+- 確かめる周期は間隔の 1/4（最長 15 秒）なので、依頼はその分まで遅れる。追跡は state の file の `receipts` に残り、再起動をまたぐ。`receipts` の無い古い file も読める。
+- 宛先なし（送る時）: `/send-message` の宛先（peer id・名前）に当たる peer が無い時、今まで通りの `ok: false` に加えて、送り手へ「宛先なし」を知らせる。名前が複数に当たる時（ambiguous）と ping は対象外。
+- 宛先なし（送った後）: 宛先が外れて未確認の message を捨てた時、送り手ごとに 1 通知らせる。名前の在る peer の pull・push は held に残る（上の節）ので、知らせるのは名前の無い peer 宛ての分。
