@@ -172,6 +172,8 @@ npx -y @unagents/messenger send master-cap "作業完了"
 | `AGENT_MESSENGER_MESH_INTERVAL_MS` | `5000` | メッシュ同期の間隔 |
 | `AGENT_MESSENGER_MESH_ANNOUNCE_MS` | `10000` | メッシュ broker が自分を UDP で告知する間隔（相手の失効は間隔の 3 倍 + 5 秒） |
 | `AGENT_MESSENGER_MESH_PEER_TTL_MS` | `300000` | 他 broker から複製した peer が、その broker の同期途絶後に残る時間 |
+| `AGENT_MESSENGER_RECEIPT_INTERVAL_MS` | `60000` | broker 用。未開封の pull メッセージを確認し、宛先へ開封依頼を送る間隔。`0` で開封確認を無効化 |
+| `AGENT_MESSENGER_RECEIPT_MAX` | `5` | broker 用。送信元へ未開封を通知するまでに送る開封依頼の回数 |
 
 ## fallback broker の後処理と client の再解決（0.7.0）
 
@@ -206,6 +208,16 @@ npx -y @unagents/messenger send master-cap "作業完了"
 - `set_broker()`（url 省略）は固定を外して再解決する。`persist: true` を付けると保存した接続先（`client.json`）を書き換える（url 省略時は削除）。
 - エラー: `INVALID_BROKER_URL` / `BROKER_UNREACHABLE`（変更なし）/ `BROKER_SWITCH_FAILED`（旧 broker に復帰）/ `BROKER_SWITCH_BUSY` / `SAVE_FAILED`（切替自体は成功）。
 - ライブラリ: `MessengerClient.getBroker()` / `setBroker(url?, { persist? })`。Nuxt の `useMessenger()` からも同じ。
+
+## 開封確認と宛先なしの通知（broker）
+
+broker 自身が出す通知は `from_id` が `broker`、`from_name` が `agent-messenger-broker` の push メッセージで届く（返信不要。開封確認の対象にもならない）。
+
+- 開封確認: pull で送られたメッセージは、宛先が `check_messages` で受信（ack）した時点で開封とみなす。broker は未開封の pull メッセージを `AGENT_MESSENGER_RECEIPT_INTERVAL_MS`（既定 1 分）ごとに確認し、未開封なら宛先へ「開封依頼（n/5 回目）」を送る（同じ宛先の分は 1 通にまとめる）。`AGENT_MESSENGER_RECEIPT_MAX`（既定 5）回送り、さらに 1 間隔たっても開封されなければ、送信元へ「未開封」を 1 回通知する。以後そのメッセージについては何も送らない。
+- 対象外: push と ping、broker 自身の通知、他 broker へ転送待ちのメッセージ（mesh の複製 peer 宛。宛先を直接登録している broker が確認する）。送信元が broker に居ない場合（CLI からの送信、送信元が離脱済み）は未開封の通知を送らない。
+- 宛先なし（送信時）: `send_message` の宛先（peer id または名前）に該当する peer が居ない場合、従来どおり送信は失敗（`Failed to send: Peer "…" not found`）し、加えて送信元へ「宛先なし」を通知する。ping と、名前が複数 peer に一致する場合（ambiguous）は通知しない。
+- 宛先なし（送信後）: 宛先の peer が broker から居なくなり（unregister、heartbeat 途絶、同じセッションの再登録）、未配信のメッセージが破棄された場合、送信元ごとに 1 通「宛先なし」を通知する（破棄した message_id を載せる）。
+- 追跡状況は state file の `receipts` に保存され、broker の再起動をまたいで回数を引き継ぐ。
 
 ## 配信の仕組み
 

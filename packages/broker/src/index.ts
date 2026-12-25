@@ -14,7 +14,7 @@ import { log } from "./log.js";
 import pkg from "../package.json" with { type: "json" };
 
 export type { BrokerOptions, BrokerConfig } from "./config.js";
-export { configFromEnv, MESH_ENV, resolveConfig, DEFAULT_STATE_FILE, STATE_DIR, FALLBACK_ENV, FALLBACK_INTERVAL_ENV } from "./config.js";
+export { configFromEnv, MESH_ENV, RECEIPT_ENV, resolveConfig, DEFAULT_STATE_FILE, STATE_DIR, FALLBACK_ENV, FALLBACK_INTERVAL_ENV } from "./config.js";
 export type { BrokerStateFile } from "./state.js";
 
 /** Package version, reported by `/health` and discovery replies (inlined at build time). */
@@ -22,6 +22,9 @@ export const VERSION: string = pkg.version;
 
 /** Interval of the stale-peer sweep (`legacy/src/broker.js`: `setInterval(cleanStalePeers, 30_000)`). */
 const CLEAN_INTERVAL_MS = 30_000;
+
+/** Longest time between two read receipt sweeps. */
+const RECEIPT_SWEEP_MAX_MS = 15_000;
 
 export interface BrokerHandle {
   /** Stop HTTP + UDP, flush a pending state save. Idempotent. */
@@ -51,10 +54,18 @@ export async function startBroker(options: BrokerOptions = {}): Promise<BrokerHa
     id: cfg.id,
     meshPeerTtlMs: cfg.meshPeerTtlMs,
     onRemoteMessage: () => mesh?.kick(),
+    receiptIntervalMs: cfg.receiptIntervalMs,
+    receiptMaxReminders: cfg.receiptMaxReminders,
   });
   handlers.cleanStalePeers();
   const cleaner = setInterval(() => handlers.cleanStalePeers(), CLEAN_INTERVAL_MS);
   cleaner.unref();
+  // Read receipt: the sweep runs more often than the interval so a request is at most a quarter interval late.
+  const receiptTimer =
+    cfg.receiptIntervalMs > 0
+      ? setInterval(() => handlers.checkReceipts(), Math.max(10, Math.min(Math.floor(cfg.receiptIntervalMs / 4), RECEIPT_SWEEP_MAX_MS)))
+      : null;
+  receiptTimer?.unref();
 
   let port = cfg.port;
   const app = createBrokerApp({
@@ -80,6 +91,7 @@ export async function startBroker(options: BrokerOptions = {}): Promise<BrokerHa
     });
   } catch (e) {
     clearInterval(cleaner);
+    if (receiptTimer) clearInterval(receiptTimer);
     throw e;
   }
   port = listener.address.port;
@@ -158,6 +170,7 @@ export async function startBroker(options: BrokerOptions = {}): Promise<BrokerHa
     if (closed) return;
     closed = true;
     clearInterval(cleaner);
+    if (receiptTimer) clearInterval(receiptTimer);
     if (fallbackTimer) clearInterval(fallbackTimer);
     if (announceTimer) clearInterval(announceTimer);
     mesh?.stop();
