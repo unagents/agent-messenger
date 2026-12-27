@@ -32,6 +32,13 @@
 - #30-4: 統合 branch 上の該当試験は上のとおり合格です。master（27c509cd）そのものでの回帰は実行していません。native 版、macOS 以外、別の物理 host をまたぐ構成は確認していません。
 - #30-5: 移行・戻し方は `docs/broker-operations.md`「指定した broker の方針の設定・移行・戻し方（Issue #30）」にあります。
 
+### 送信記録（後から追記。この記録は d0209c1d の次の、docs/handoff.md だけの commit に入っている）
+
+- d0209c1d の push 後、origin（Gitea）と GitHub の `int/broker-recovery-30`、PR #49 の head がいずれも d0209c1d であることを読み取りで確認しました。push 直後の PR #49 の head は一時 cb46090b のままで、約 20 秒後の読み直しで d0209c1d になりました。
+- 2026-12-28 JST に、最終報告（最終候補 f1121828 / branch 先頭 d0209c1d、判断 (a)(b) への対応、検証結果、残る条件）を sam（agent-messenger、wlkcok91）へ pull で 1 回送信しました。結果は `Message sent to sam (wlkcok91)`。再送しない。
+- 送信後の読み取りで PR #49 は OPEN、head d0209c1d、MERGEABLE / CLEAN。この記録を書いた時点で sam の返信は届いていません。
+- 報告で伝えた branch の先頭は d0209c1d です。この記録の commit で先頭は 1 つ進みますが、差分は `docs/handoff.md` だけです。
+
 ### 残作業・阻害要因
 
 - PR #49 と Issue #30 の本文は 4febd3e6 の記述のままです（f1121828 の節は足していません）。
