@@ -23,7 +23,7 @@ afterEach(async () => {
 const dir = mkdtempSync(join(tmpdir(), "am-send-unconfirmed-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-type Mode = "drop" | "garbage" | { status: number; body: string };
+type Mode = "drop" | "garbage" | { status: number; body: string } | { raw: string };
 
 /** A TCP server that reads one request and then: closes without answering, answers a 2xx that is not JSON, or answers `status` + `body`. */
 async function server(mode: Mode): Promise<{ url: string; requests: () => number }> {
@@ -36,6 +36,11 @@ async function server(mode: Mode): Promise<{ url: string; requests: () => number
       requests++;
       if (mode === "drop") {
         s.destroy();
+        return;
+      }
+      if (typeof mode === "object" && "raw" in mode) {
+        // the whole answer as given (e.g. one with no Content-Length, read until the close)
+        s.end(mode.raw);
         return;
       }
       const status = mode === "garbage" ? 200 : mode.status;
@@ -131,12 +136,26 @@ describe("broker client: was the request sent (#36)", () => {
     expect((e as { requestSent?: unknown }).requestSent).toBe(true);
   });
 
-  it("a non-2xx answer is an answer: not marked as sent-without-answer", async () => {
-    const s = await server({ status: 500, body: "boom" });
+  it.each([500, 502, 503])("a %i answer: what the broker did with the request is unknown, requestSent is true", async (status) => {
+    const s = await server({ status, body: "boom" });
     const b = createBrokerClient("");
     b.setUrl(s.url);
     const e = await caught(b.post("/send-message" as never, {} as never));
-    expect((e as Error).message).toContain("Broker error (/send-message): 500");
+    expect((e as Error).message).toContain(`Broker error (/send-message): ${status}`);
+    expect((e as { status?: unknown }).status).toBe(status);
+    expect((e as { requestSent?: unknown }).requestSent).toBe(true);
+    expect(sendUnconfirmedText(e)).toMatch(/^SEND_UNCONFIRMED: /);
+    expect(s.requests()).toBe(1);
+  });
+
+  it.each([400, 401, 404])("a %i answer is a refusal: not marked as sent-without-answer", async (status) => {
+    const s = await server({ status, body: "no" });
+    const b = createBrokerClient("");
+    b.setUrl(s.url);
+    const e = await caught(b.post("/send-message" as never, {} as never));
+    expect((e as Error).message).toContain(`Broker error (/send-message): ${status}`);
+    expect((e as { status?: unknown }).status).toBe(status);
+    expect((e as { requestSent?: unknown }).requestSent).toBeUndefined();
     expect(sendUnconfirmedText(e)).toBeUndefined();
   });
 });
@@ -179,6 +198,68 @@ describe("MCP tools send_message / send_ping (#36)", () => {
     const registry = registryOn(s.url);
     const r = await registry.call("send_message", { to: "b", message: "m" });
     expect(r).toEqual({ content: [{ type: "text", text: "Message sent to b (b-id) (delivery: pull)." }] });
+  });
+
+  it("a 5xx answer: SEND_UNCONFIRMED for send_message and send_ping, not resent", async () => {
+    const s = await server({ status: 500, body: JSON.stringify({ error: "boom" }) });
+    const registry = registryOn(s.url);
+    for (const name of ["send_message", "send_ping"]) {
+      const r = await registry.call(name, { to: "b", message: "m" });
+      expect(r.isError).toBe(true);
+      expect(textOf(r as never)).toMatch(/^Failed to send: SEND_UNCONFIRMED: /);
+      expect(textOf(r as never)).toContain("Broker error (/send-message): 500");
+    }
+    await new Promise((r) => setTimeout(r, 300));
+    expect(s.requests()).toBe(2);
+  });
+
+  it.each([400, 401, 404])("a %i answer is a refusal: an error, not SEND_UNCONFIRMED", async (status) => {
+    const s = await server({ status, body: JSON.stringify({ error: "no" }) });
+    const registry = registryOn(s.url);
+    for (const name of ["send_message", "send_ping"]) {
+      const r = await registry.call(name, { to: "b", message: "m" });
+      expect(r.isError).toBe(true);
+      expect(textOf(r as never)).toContain(`Broker error (/send-message): ${status}`);
+      expect(textOf(r as never)).not.toContain(SEND_UNCONFIRMED);
+    }
+    expect(s.requests()).toBe(2);
+  });
+
+  it.each([
+    ["an empty object", "{}"],
+    ["ok without to_id and message_id", '{"ok":true}'],
+    ["ok without message_id", '{"ok":true,"to_id":"b-id"}'],
+    ["a refusal without its text", '{"ok":false}'],
+    ["an array", "[]"],
+    ["null", "null"],
+  ])("a 2xx that is not an answer of the protocol (%s): SEND_UNCONFIRMED, not a success, not resent", async (_name, body) => {
+    const s = await server({ status: 200, body });
+    const registry = registryOn(s.url);
+    for (const name of ["send_message", "send_ping"]) {
+      const r = await registry.call(name, { to: "b", message: "m" });
+      expect(r.isError).toBe(true);
+      expect(textOf(r as never)).toMatch(/^Failed to send: SEND_UNCONFIRMED: /);
+    }
+    await new Promise((r) => setTimeout(r, 300));
+    expect(s.requests()).toBe(2);
+  });
+
+  const NO_LENGTH = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n";
+
+  it("an answer with no length, read until the close: the whole expected answer is a success", async () => {
+    const s = await server({ raw: NO_LENGTH + JSON.stringify({ ok: true, to_id: "b-id", to_name: "b", message_id: 1 }) });
+    const r = await registryOn(s.url).call("send_message", { to: "b", message: "m" });
+    expect(r).toEqual({ content: [{ type: "text", text: "Message sent to b (b-id) (delivery: pull)." }] });
+    expect(s.requests()).toBe(1);
+  });
+
+  it("an answer with no length, read until the close: JSON that is not the expected answer is SEND_UNCONFIRMED", async () => {
+    const s = await server({ raw: NO_LENGTH + '{"ok":true}' });
+    const r = await registryOn(s.url).call("send_message", { to: "b", message: "m" });
+    expect(r.isError).toBe(true);
+    expect(textOf(r as never)).toMatch(/^Failed to send: SEND_UNCONFIRMED: /);
+    await new Promise((x) => setTimeout(x, 300));
+    expect(s.requests()).toBe(1);
   });
 });
 
@@ -254,6 +335,17 @@ describe("SDK send_message / send_ping (#36)", () => {
     const { m } = await connected(() => ({ ok: false, error: "Peer b not found" }));
     const e = await caught(m.send_message({ to: "b", message: "m" }));
     expect((e as CodedError).code).toBe("REQUEST_FAILED");
+  });
+
+  it("a 2xx that is not an answer of the protocol: code SEND_UNCONFIRMED, not resent", async () => {
+    const { m, sends } = await connected(() => ({ ok: true }));
+    const e = await caught(m.send_message({ to: "b", message: "m" }));
+    expect(e).toBeInstanceOf(CodedError);
+    expect((e as CodedError).code).toBe(SEND_UNCONFIRMED);
+    const p = await caught(m.send_ping({ to: "b" }));
+    expect((p as CodedError).code).toBe(SEND_UNCONFIRMED);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(sends()).toBe(2);
   });
 });
 

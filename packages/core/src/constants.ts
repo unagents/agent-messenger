@@ -138,6 +138,19 @@ export const REQUEST_FAILED = "REQUEST_FAILED";
  * broker refused keep their own errors (Issue #36).
  */
 export const SEND_UNCONFIRMED = "SEND_UNCONFIRMED";
+/**
+ * A 2xx answer to `/send-message` that is neither of the two shapes of the protocol (accepted: `ok: true` with `to_id` and
+ * `message_id`; refused: `ok: false` with `error`): what the broker did is unknown, so the error carries `requestSent: true`.
+ * `undefined` for an answer of the protocol (Issue #36).
+ */
+export function sendAnswerError(r: unknown): Error | undefined {
+  const a = r as { ok?: unknown; to_id?: unknown; message_id?: unknown; error?: unknown } | null;
+  if (a !== null && typeof a === "object") {
+    if (a.ok === true && typeof a.to_id === "string" && typeof a.message_id === "number") return undefined;
+    if (a.ok === false && typeof a.error === "string") return undefined;
+  }
+  return Object.assign(new Error("the answer to /send-message is not an answer of the protocol"), { requestSent: true });
+}
 /** The SEND_UNCONFIRMED text for a failed POST whose request had left (`requestSent`), `undefined` for any other failure. */
 export function sendUnconfirmedText(e: unknown): string | undefined {
   if ((e as { requestSent?: unknown } | null)?.requestSent !== true) return undefined;

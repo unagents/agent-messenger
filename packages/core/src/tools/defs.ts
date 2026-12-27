@@ -5,7 +5,7 @@ import { errorMessage, protocolErrorCode } from "../protocol-error.js";
 import { getProtocol, listPeers, parseMeta, planOutgoing, setProtocol, unsetProtocol } from "../protocols.js";
 import { isMissingRoute, isPeerDown, peerDownNotice, postUnwatch, postWatch, unsupportedMessage, UNWATCH_ROUTE, WATCH_ROUTE } from "../peer-watch.js";
 import { normalizeVersion } from "../semver.js";
-import { pushBodyError, sendUnconfirmedText } from "../constants.js";
+import { pushBodyError, sendAnswerError, sendUnconfirmedText } from "../constants.js";
 import { VERSION } from "../version.js";
 import type { ToolDef, ToolResult } from "./types.js";
 import { CALL_CANCELLED_TEXT } from "./toolset.js";
@@ -205,6 +205,9 @@ export const TOOL_DEFS: readonly ToolDef[] = [
             mode: delivery,
             ...(plan.meta === undefined ? {} : { meta: plan.meta }),
           });
+          // a 2xx that is not an answer of the protocol is not a success (Issue #36)
+          const bad = sendAnswerError(r);
+          if (bad !== undefined) throw bad;
         } catch (e) {
           return sendFailure(e);
         }
@@ -245,6 +248,8 @@ export const TOOL_DEFS: readonly ToolDef[] = [
           text: args.subject === undefined ? "" : String(args.subject),
           mode: "ping",
         });
+        const bad = sendAnswerError(r);
+        if (bad !== undefined) throw bad;
       } catch (e) {
         return sendFailure(e);
       }

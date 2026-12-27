@@ -209,7 +209,10 @@ export function createBrokerClient(token: string): BrokerClient {
       if (token) headers["Authorization"] = `Bearer ${token}`;
       const res = await httpRequest("POST", `${brokerUrl}${path}`, headers, JSON.stringify(body ?? {}), opts.timeoutMs ?? 5000);
       if (!res.ok) {
-        throw new Error(`Broker error (${path}): ${res.status} ${res.body}`);
+        const err = Object.assign(new Error(`Broker error (${path}): ${res.status} ${res.body}`), { status: res.status });
+        // a 5xx comes after the broker took the request: what it did with it is unknown. A 4xx is a refusal and carries
+        // no requestSent (absent does not mean "not sent") (Issue #36)
+        throw res.status >= 500 ? Object.assign(err, { requestSent: true }) : err;
       }
       try {
         return JSON.parse(res.body) as never;

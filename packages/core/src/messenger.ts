@@ -4,7 +4,7 @@ import { createBrokerClient } from "./broker.js";
 import { isBroker, startLocalBroker } from "./broker-start.js";
 import type { BrokerInfo } from "./broker-info.js";
 import type { BrokerClient } from "./broker.js";
-import { DEFAULT_HTTP_PORT, INVALID_ARGUMENT, KEEPALIVE_TIMEOUT_MS, NOT_CONNECTED, PUSH_BODY_TOO_LONG, pushBodyError, REQUEST_FAILED, RESOLVE_RETRY_MS, SEND_UNCONFIRMED, sendUnconfirmedText, STREAM_TOUCH_MS } from "./constants.js";
+import { DEFAULT_HTTP_PORT, INVALID_ARGUMENT, KEEPALIVE_TIMEOUT_MS, NOT_CONNECTED, PUSH_BODY_TOO_LONG, pushBodyError, REQUEST_FAILED, RESOLVE_RETRY_MS, SEND_UNCONFIRMED, sendAnswerError, sendUnconfirmedText, STREAM_TOUCH_MS } from "./constants.js";
 import { isLocalHost, loadConfig } from "./config.js";
 import type { ClientConfig, Env } from "./config.js";
 import { createEventStream } from "./event-stream.js";
@@ -883,6 +883,12 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
         text: plan.text,
         mode,
         ...(plan.meta === undefined ? {} : { meta: plan.meta }),
+      })
+      .then((a) => {
+        // a 2xx that is not an answer of the protocol is not a success (Issue #36)
+        const bad = sendAnswerError(a);
+        if (bad !== undefined) throw bad;
+        return a;
       })
       .catch((e: unknown) => {
         // the request left and no answer came back: accepted or not is unknown. Said as such, and never resent here (Issue #36).
