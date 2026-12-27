@@ -31,8 +31,8 @@
 
 ### 再開手順
 1. `git ls-remote --heads https://github.com/unagents/agent-messenger.git br/br-f-core-36` で GitHub 側の SHA と手元の HEAD の一致を確かめる。
-2. Issue #36 と PR #44（または branch `br/br-f-core-36`）の Development の紐付けを sam へ確かめて付ける。
-3. Web ホスト経路の扱い（PR #21 側）を sam へ確かめる。
+2. Issue #36 と PR #44（または branch `br/br-f-core-36`）の Development の紐付け、および Web ホスト経路の扱い（PR #21 側で別に行うか、PR #44 に取り込むか）は、2026-12-27 18:17 JST ごろ agent-messenger で `sam` へ pull で問い合わせた（PR #44 の報告と同じ 1 通。await_reply 登録済み）。この追記の時点で返答は無い。`check_messages` で返答を読む。
+3. 返答に従って紐付けと Web 経路の作業を行う。返答までは PR #44 を merge しない。
 4. PR #44 の再レビューの後に親へ合流し、#37 へ進む。親の最終検証は全部そろってから 1 回。
 
 ## 2026-12-27 JST 夜 追記（統合 branch の最新。この節が最新）: #32 追加指摘の修正 1ec9662 を PR #43 で int/broker-recovery-30 へ合流
