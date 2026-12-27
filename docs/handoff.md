@@ -1,6 +1,43 @@
 # handoff
 
-## 2026-12-27 JST 夜 追記その 3（#36 子 branch の最新。この節が最新）: sam の判断 3 点への対応 6359c5c（br/br-f-core-36）
+## 2026-12-27 JST 夜 追記その 4（#36 子 branch の最新。この節が最新）: 再レビュー 2 件への対応（br/br-f-core-36）
+
+対象: worktree `wt-br-f-core-36`、branch `br/br-f-core-36`。子 PR #44（base `int/broker-recovery-30`）。この追記は、下の実施内容と同じ commit に入っている（e61d039 の次の commit）。
+
+### 受け取ったレビュー
+- dc86d1e の再レビュー（run 9073）: 「必ず直す」3 件。(1) status line を `Number()` で読むので `2e2` が 200 になる。(2) `Transfer-Encoding` が `chunked` 以外（`gzip, chunked` など）・重複・折り返しのとき、長さを確かめられない本文を成功として読む。(3) chunk size を ascii で読むので、`0xb0` などの byte が `0` に化けて終端 chunk と読まれる。
+- 6359c5c の再レビュー（run 9374）: 「必ず直す」は該当なし。`/send-message` を post する経路が MCP の道具と SDK のほかにあれば検査が漏れる、という指摘があり、grep で CLI の `runSend`（`packages/cli/src/commands.ts`）が該当した。
+
+### 実施内容
+- `packages/core/src/broker.ts` の `parseResponse`: status line は `HTTP/x.y` + 空白 1 個 + 3 桁でなければ malformed。空白か HTAB で始まる header 行（折り返し）は malformed。`Transfer-Encoding` の 2 本目は malformed。`Transfer-Encoding` の値が `chunked`（大文字小文字は問わない）以外は malformed。
+- 同 `dechunk`: size 行を latin1 で読み、前後の空白は SP と HTAB だけを許す。
+- `packages/cli/src/commands.ts`: `sendAnswerState` と `sendFailureText` を足し、`runSend` は post の失敗を `Failed: ...`（`requestSent === true` なら `SEND_UNCONFIRMED`）で exit 1、protocol の形でない 2xx も `SEND_UNCONFIRMED` で exit 1 にした。判定は core の `sendAnswerError` と同じ規則を CLI 側に持つ（client package は実行時に読み込むため）。
+- 試験の追加: `packages/core/test/response-framing.test.ts`（21 件）、`packages/cli/test/send-answer.test.ts`（19 件、純関数のみ）。
+- `:` の無い header 行を無視する挙動は変えていない。
+
+### 確認できた事実
+- `broker.ts` だけを e61d039 の内容に戻すと `response-framing.test.ts` は 14 件失敗・7 件合格。修正後は framing 関連 5 ファイル（response-framing・chunked-answer・content-length・send-unconfirmed・request-sent-boundary）で 85 件 exit 0。
+- `send-answer.test.ts` は 19 件 exit 0。
+- commit 前の作業ツリー（内容はこの commit と同じ）で `npm run build` exit 0、`npm run typecheck` exit 0、ルート `npm test` exit 0。vitest 集計は 20 ファイル 249 件、4 ファイル 55 件、54 ファイル 453 件、28 ファイル 277 件、10 ファイル 81 件、4 ファイル 44 件。
+- e61d039（6359c5c + 文書）は GitHub の `br/br-f-core-36` に push 済みで、その checkout で build・typecheck・ルート `npm test` が exit 0 だった。そのとき PR #44 は OPEN、head e61d039、MERGEABLE / CLEAN、closing は #36。
+- 親の SHA の件は食い違いではなかった。c46a287（PR #43 の merge commit）は 34f89b0 の祖先で、34f89b0 はその後の文書 commit。GitHub の `int/broker-recovery-30` は 34f89b0。
+
+### 未実施・未確認
+- この commit の push、push 後の checkout での build・試験のやり直し、Nuxt の tsc エラーの基点との差（e61d039 の前の 6359c5c では新規 0 件）。結果は再開手順 1 で確かめる。
+- この commit の独立した再レビュー。
+- CLI の `runSend` を、5xx や形の違う 2xx を返す偽 broker に対して process ごと動かす試験（今あるのは純関数の試験と、実 broker での拒否の試験）。
+- 共用の `post`（register・poll・heartbeat・health）で、以前は読めた不正な応答が失敗に変わることの各呼び出し側への影響。実 `net.Socket` で `write()` が同期 throw する条件。
+- run 9073 と run 9374 の「直した方がよい」「判断を要する」の各項目（3xx・408・429 の扱い、`no answer from the broker` の文面、`message_id` が小数や `to_id` が空文字の応答など）は未対応。
+- 既存 branch `br/br-f-core-36` 自体の Development リンク（紐付けは PR #44 経由のものだけ）。
+- Web ホスト経路の検証（#21 側）、親への合流、#37、親の最終検証。
+
+### 再開手順
+1. `git ls-remote --heads https://github.com/unagents/agent-messenger.git br/br-f-core-36 int/broker-recovery-30` で GitHub 側の SHA を読み、手元の HEAD と比べる。
+2. この commit の再レビュー結果を読む。「必ず直す」があれば直し、build・typecheck・`npm test` をやり直す。
+3. PR #44 を親 `int/broker-recovery-30` へ合流する。#36 は close しない。
+4. `check_messages` で sam の返答を読み、Web / #37 を続ける。
+
+## 2026-12-27 JST 夜 追記その 3（当時の記録。上の節が最新）: sam の判断 3 点への対応 6359c5c（br/br-f-core-36）
 
 対象: worktree `wt-br-f-core-36`、branch `br/br-f-core-36`。子 PR #44（base `int/broker-recovery-30`）。下の「追記その 2」は当時の記録。
 

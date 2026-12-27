@@ -138,10 +138,14 @@ function parseResponse(raw: Buffer): HttpResponse {
   if (sep === -1) throw new Error("malformed HTTP response (no header terminator)");
   const head = raw.subarray(0, sep).toString("utf8");
   const headLines = head.split("\r\n");
-  const status = Number(headLines[0].split(" ")[1]);
-  if (!Number.isFinite(status)) throw new Error(`malformed HTTP status line: ${headLines[0]}`);
+  // status-line = HTTP-version SP 3DIGIT [SP reason]: Number() alone would read "2e2" as 200 (Issue #36)
+  const sl = /^HTTP\/\d\.\d (\d{3})(?: .*)?$/.exec(headLines[0]);
+  if (sl === null) throw new Error(`malformed HTTP status line: ${headLines[0]}`);
+  const status = Number(sl[1]);
   const h: Record<string, string> = {};
   for (let i = 1; i < headLines.length; i++) {
+    // a folded line continues the header before it; this client does not join them, so the framing headers cannot be trusted (Issue #36)
+    if (/^[ \t]/.test(headLines[i])) throw new Error("malformed HTTP response (folded header line)");
     const c = headLines[i].indexOf(":");
     if (c === -1) continue;
     const name = headLines[i].slice(0, c).trim().toLowerCase();
@@ -150,10 +154,17 @@ function parseResponse(raw: Buffer): HttpResponse {
     if (name === "content-length" && h[name] !== undefined && h[name] !== value) {
       throw new Error(`malformed HTTP response (Content-Length: ${h[name]} and ${value})`);
     }
+    // a second Transfer-Encoding line: the last one would win and hide the first (Issue #36)
+    if (name === "transfer-encoding" && h[name] !== undefined) {
+      throw new Error(`malformed HTTP response (Transfer-Encoding: ${h[name]} and ${value})`);
+    }
     h[name] = value;
   }
   let bodyBuf = raw.subarray(sep + 4);
-  if ((h["transfer-encoding"] ?? "").toLowerCase() === "chunked") {
+  const te = h["transfer-encoding"];
+  // only "chunked" is read here: any other coding leaves a body this client cannot delimit (Issue #36)
+  if (te !== undefined && te.toLowerCase() !== "chunked") throw new Error(`malformed HTTP response (Transfer-Encoding: ${te})`);
+  if (te !== undefined) {
     bodyBuf = dechunk(bodyBuf);
   } else if (h["content-length"] !== undefined) {
     // Content-Length is 1*DIGIT: anything else is not a length this client can check the body against (Issue #36)
@@ -174,8 +185,11 @@ function dechunk(buf: Buffer): Buffer {
     // a chunked body that stops before its last chunk is not an answer that can be read (Issue #36)
     const eol = buf.indexOf("\r\n", pos);
     if (eol === -1) throw new Error("truncated HTTP response (chunked body ends before the last chunk)");
-    const sizeText = buf.subarray(pos, eol).toString("ascii").split(";")[0].trim();
-    if (!/^[0-9a-fA-F]+$/.test(sizeText)) throw new Error(`malformed HTTP response (chunk size: ${sizeText})`);
+    // latin1 keeps every byte apart ("ascii" drops the high bit: 0xb0 would read as "0"); blanks are SP / HTAB only (Issue #36)
+    const sizeLine = buf.subarray(pos, eol).toString("latin1");
+    const sm = /^[ \t]*([0-9a-fA-F]+)[ \t]*(?:;.*)?$/.exec(sizeLine);
+    if (sm === null) throw new Error(`malformed HTTP response (chunk size: ${sizeLine.slice(0, 40)})`);
+    const sizeText = sm[1];
     const size = parseInt(sizeText, 16);
     if (!Number.isSafeInteger(size)) throw new Error(`malformed HTTP response (chunk size: ${sizeText})`);
     if (size === 0) {

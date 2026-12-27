@@ -106,6 +106,26 @@ export async function runPeers(cfg: LoaderConfig): Promise<void> {
   printPeers(await listPeers(s.broker));
 }
 
+/**
+ * What a 2xx answer to `/send-message` says: accepted, refused, or neither (not an answer of the protocol).
+ * Same rule as the core's `sendAnswerError`; kept here because the client package is loaded at runtime and may be older (Issue #36).
+ */
+export function sendAnswerState(r: unknown): "sent" | "refused" | "unknown" {
+  const a = r as { ok?: unknown; to_id?: unknown; message_id?: unknown; error?: unknown } | null;
+  if (a !== null && typeof a === "object") {
+    if (a.ok === true && typeof a.to_id === "string" && typeof a.message_id === "number") return "sent";
+    if (a.ok === false && typeof a.error === "string") return "refused";
+  }
+  return "unknown";
+}
+
+/** The text of a failed send. A failure after the request left (`requestSent`) is SEND_UNCONFIRMED: accepted or not is unknown (Issue #36). */
+export function sendFailureText(e: unknown): string {
+  const why = e instanceof Error ? e.message : String(e);
+  if ((e as { requestSent?: unknown } | null)?.requestSent !== true) return why;
+  return `SEND_UNCONFIRMED: no answer from the broker after the request was sent (${why}). The message may or may not have been accepted; it was not resent.`;
+}
+
 export async function runSend(cfg: LoaderConfig, rawArgs: string[]): Promise<void> {
   const [to, ...words] = rawArgs;
   const message = words.join(" ");
@@ -115,7 +135,15 @@ export async function runSend(cfg: LoaderConfig, rawArgs: string[]): Promise<voi
   }
   const s = await session(cfg);
   await s.mod.resolveBroker(s.cfg, s.broker, log);
-  const r = await s.broker.post("/send-message", { from_id: "cli", from_name: "cli", to, text: message });
+  const r = await s.broker.post("/send-message", { from_id: "cli", from_name: "cli", to, text: message }).catch((e: unknown) => {
+    console.error(`Failed: ${sendFailureText(e)}`);
+    process.exit(1);
+  });
+  // a 2xx that is not an answer of the protocol is not a success (Issue #36)
+  if (sendAnswerState(r) === "unknown") {
+    console.error(`Failed: ${sendFailureText(Object.assign(new Error("the answer to /send-message is not an answer of the protocol"), { requestSent: true }))}`);
+    process.exit(1);
+  }
   if (!r.ok) {
     console.error(`Failed: ${r.error}`);
     process.exit(1);
