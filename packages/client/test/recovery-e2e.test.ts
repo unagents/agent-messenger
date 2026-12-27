@@ -112,6 +112,9 @@ const pidGone = (pid: string) => {
   }
 };
 
+/** #32-1: set once on the standing broker; every later broker's list must still show it. */
+const SUMMARY_A = "rec-a summary kept across brokers";
+
 async function setup() {
   const dir = mkdtempSync(join(tmpdir(), "am-recovery-e2e-"));
   const config = join(dir, "config.json");
@@ -339,7 +342,9 @@ describe("broker outage story, two stdio hosts, no host restart (#37)", () => {
         // address and port both: the test's own questions go to exactly this address
         expect(hostPort, `${step}: ${who} is on the broker the test asks (127.0.0.1:${livePort}): ${line0}`).toBe(`127.0.0.1:${livePort}`);
       }
-      const listed = (await ask(livePort, "/list-peers", { scope: "all", cwd: "/", hostname: "rec-test" })) as { id: string; name: string }[];
+      const listed = (await ask(livePort, "/list-peers", { scope: "all", cwd: "/", hostname: "rec-test" })) as { id: string; name: string; summary?: string }[];
+      // #32-1: the summary set once in step 0 is what the broker of this step lists for rec-a
+      expect(listed.filter((p) => p.name === "rec-a").map((p) => p.summary), `${step}: rec-a's summary at the broker on ${livePort}`).toEqual([SUMMARY_A]);
       const regB = listed.filter((p) => p.name === "rec-b");
       expect(regB.length, `${step}: one registration named rec-b at the broker on ${livePort}`).toBe(1);
       const idB = regB[0]!.id;
@@ -399,6 +404,7 @@ describe("broker outage story, two stdio hosts, no host restart (#37)", () => {
       expect(b.stderrText()).toMatch(onBroker(ORIGINAL));
       const set = await a.callTool("set_protocol", { repo: s.proto });
       expect(textOf(set)).toMatch(/^Protocol set: rec-proto@1\.0\.0 /);
+      await a.callTool("set_summary", { summary: SUMMARY_A });
       await round("s0-up");
 
       // --- step 1: a flap shorter than the grace period: same broker, no re-resolution, no local broker
