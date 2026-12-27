@@ -24,7 +24,7 @@
 
 ### 次に再開する手順
 1. `git ls-remote https://github.com/unagents/agent-messenger.git refs/heads/br/br-g-e2e-37` と `git rev-parse HEAD` を比べ、この追記の commit が GitHub に在ることを確かめる。無ければ force なしで push する。
-2. sam へ結果（push 済みの head、PR #47 の状態、npm test の 2 回の結果と未確定の失敗 1 件）を返したかを agent-messenger の記録で確かめ、未送信なら送る。
+2. sam への結果報告は送信済み（2026-12-28 0 時台 JST、agent-messenger の pull、宛先 sam (wlkcok91)。内容は push 済みの head 31dfb1a、PR #47 の状態、npm test の 2 回の結果と未確定の失敗 1 件、`resolve.test.ts` を別 Issue にするかの相談）。再送しない。この行を書いた時点で sam からの返信は無い。`check_messages` で返信を確かめ、指示があれば従う。送信の後に読んだ PR #47 は OPEN、head=31dfb1a、MERGEABLE / CLEAN。merge はしていない。この行の書き換えだけの commit が 31dfb1a の上に載る。
 3. `resolve.test.ts` の失敗を扱う場合は、port を `freePort()` で取る形に変えるかを別 Issue として sam に相談する（#37 の差分の外）。
 4. 余力があれば、6fd2b01 の独立レビューと、追記 13 の低の未対応分を扱う。
 
