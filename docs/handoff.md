@@ -1,6 +1,44 @@
 # handoff
 
-## 2026-12-27 JST 夜 追記（統合 branch の最新。この節が最新）: #36 を PR #44 で int/broker-recovery-30 へ合流
+## 2026-12-27 JST 夜 追記（#45 子 branch の最新。統合 branch の最新は下の節）: Issue #45 既読メッセージの再表示の修正 0414a2d・レビュー対応 0920cfb（子 PR #46）
+
+対象: worktree `wt-br-d-dedupe-45`、branch `br/br-d-dedupe-45`、PR #46（base `int/broker-recovery-30`）。この追記は 0920cfb の次の文書 commit に入っている。統合 branch へは未合流。
+
+### 実施内容
+- 0414a2d: `packages/core/src/inbox.ts`。carried から利用側（check_messages または handler）へ渡したメッセージの署名 [取得元 broker URL, id, from_id, sent_at, mode, text] を `handedOut`（上限 1000 件、process 内のみ）に覚え、同じ署名が現 broker から届いたら現登録で ack して表示しない。broker と公開 protocol は変更していない。試験 `packages/core/test/inbox-redelivered.test.ts` を 5 件追加。
+- 独立レビュー（run 10645。依頼文に埋め込んだ抜粋だけを読むレビュー）が「必ず直す」を 4 件返した。実コードと照合した結果は下の「確認できた事実」。その前の run 10513 は道具呼び出しだけを返し、指摘は 0 件だった。
+- 0920cfb（0414a2d との差分は 2 ファイル、86 行追加 3 行削除）:
+  - handler が切替をまたいで KEEP_UNREAD を返したとき、その間に現 broker が再配布した同じメッセージを `kept` に入れる。handler へは再度渡さず、check_messages が 1 回だけ返す。
+  - `restore`（取り消された check_messages の戻し）で、戻すメッセージの署名を `handedOut` から外す。
+  - 試験を 3 件追加（restore 後の再配布、handler 実行中の再配布の通常と KEEP_UNREAD）。計 8 件。
+
+### 確認できた事実
+- レビュー #1（restore 後に未読が再配布で ack されて消える）: `check_messages` は取り消し時に `ctx.inbox.restore(list)` を呼ぶ（defs.ts）。ただし追加した restore の試験は、`inbox.ts` を 0414a2d に戻しても合格した。この順序では喪失は再現せず、`restore` の修正の効果は試験で示せていない。
+- レビュー #2（同じ URL で id が再利用され、新規の未読を既読扱いにする）: 直していない。メッセージ id は `this.state.nextMsgId++`、`sent_at` は `new Date().toISOString()`、peer id は `generateId` の乱数 8 文字。今回読んだ範囲では成立条件が見当たらなかった。
+- レビュー #3（`getUrl` の無い broker での衝突）: 直していない。`BrokerClient` の `getUrl(): string` は必須で、`createInbox` の呼び出しは messenger.ts の 1 か所。`options.brokerClient` で `getUrl` の無い実装を渡す利用者がいるかは未確認。
+- レビュー #4（handler 実行中の a→b→a で handler へ 2 度渡る）: handler 実行中の再配布（通常）の試験は 0414a2d の `inbox.ts` でも合格した。KEEP_UNREAD の試験だけが 0414a2d で失敗し、0920cfb で合格する。
+- GitHub の `br/br-d-dedupe-45` は 0414a2d から 0920cfb へ進んだ（force なしの push）。PR #46 は OPEN、MERGEABLE / CLEAN、head 0920cfb。CI の check は報告されていない。
+- この worktree の `origin` は Gitea の mirror で、`br/br-d-dedupe-45` は無い。push 先は `https://github.com/unagents/agent-messenger.git`。
+
+### テスト・検証
+- 0414a2d の checkout（dirty 0）: `npm run build`・`npm run typecheck`・ルート `npm test` が exit 0。vitest 集計は 249・55・453・286・81・44 件。
+- 0920cfb の内容（commit 直前の作業ツリー）: `npm run build`・`npm run typecheck`・ルート `npm test` が exit 0。vitest 集計は 20 ファイル 249 件、4 ファイル 55 件、54 ファイル 453 件、29 ファイル 289 件、10 ファイル 81 件、4 ファイル 44 件。
+- `inbox-redelivered.test.ts` 単独: 0920cfb の内容で 8 件合格。`inbox.ts` だけを 0414a2d に戻すと 7 件合格・1 件失敗（KEEP_UNREAD の試験）。
+
+### 未実施・未確認
+- 0920cfb の独立した再レビュー。
+- 統合 branch `int/broker-recovery-30` への合流（PR #46 は未 merge）。
+- run 10645 の「直した方がよい」は未対応で、実コードとの照合もしていない: ack 失敗の後に切替が起きると `localBuffer` 由来の既読が `handedOut` に残らない。`carryOverOnce` が carried の上限 200 件であふれた分も旧 broker へ ack する。`stashOld` で入った旧登録の id を現登録で ack する。`redelivered` が ack できなくても true を返す。`handedOut` の上限 1000 件と process 内のみの保持。
+- run 10645 が挙げた試験案のうち未追加のもの（state 作り直し、`getUrl` 無し、ack 失敗と切替、`carryOverOnce` の上限、`handedOut` の上限、`stashOld` の ack 先、`redelivered` の ack 失敗）。
+- 実 broker での再現確認（同名で再登録して held から再配布される経路）。試験は偽の broker で peer id を書き換えている。
+- Perry native build、Node 配布物での実行。master・release・本番への反映（指示により行わない）。
+
+### 再開手順
+1. `git ls-remote --heads https://github.com/unagents/agent-messenger.git br/br-d-dedupe-45` で GitHub 側の SHA を読み、ローカル `wt-br-d-dedupe-45` の HEAD と比べる。
+2. `gh pr view 46 -R unagents/agent-messenger --json state,mergeable,mergeStateStatus,headRefOid` で PR の状態を読む。
+3. sam-http の指示に従う。再レビューを行う場合は、上の「未実施・未確認」の「直した方がよい」を実コードと照合するところから始める。合流後は統合 branch で build・typecheck・`npm test` を実行する。
+
+## 2026-12-27 JST 夜 追記（統合 branch の最新。#45 子 branch の最新は上の節）: #36 を PR #44 で int/broker-recovery-30 へ合流
 
 対象: worktree `wt-br-int`、branch `int/broker-recovery-30`。この追記は merge commit a273c32 の次の文書 commit に入っている。
 
