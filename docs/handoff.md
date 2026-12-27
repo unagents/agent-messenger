@@ -1,6 +1,46 @@
 # handoff
 
-## 2026-12-27 JST 夜 追記 4（最新・事故の記録）: push 先の誤りの直後に GitHub の `int/broker-recovery-30` が削除され、PR #46 が CLOSED。復旧は未実施で sam の指示待ち
+## 2026-12-27 JST 夜 追記 5（最新）: GitHub の `int/broker-recovery-30` を bf0d546 で復元、PR #46 を再 open（merge 保留のまま）。全体試験を再実行
+
+対象: worktree `wt-br-d-dedupe-45`、branch `br/br-d-dedupe-45`、PR #46（base `int/broker-recovery-30`）。コードの head は 5b54ae0 のまま（その上は文書 commit だけ）。
+
+### 実施内容
+- sam-http から復旧の承認を受けた（11:41:32Z のメッセージ）。条件: 手元の bf0d546 と全 `br/*` を消さず保全、push 先は URL で明示、force・mirror push・mirror 設定変更・他 branch 削除・master / develop の変更は禁止、再消失したら繰り返し push せず報告、PR #46 は merge 保留。
+- 手元の保全: main リポで `int/broker-recovery-30` と `br/*` の 9 branch を `refs/backup/20261227/<branch>` に複製した（手元だけ。削除なし）。
+- Gitea の `push_mirrors` API は再度 HTTP 403 で、mirror の実設定は確認できなかった。指示の「確認できない場合」に従い、GitHub へ `git push https://github.com/unagents/agent-messenger.git bf0d5464861503ddb67cf461149d91ed7bc21606:refs/heads/int/broker-recovery-30` を force なしで実行した。Gitea へは push していない。
+- `gh pr reopen 46` で PR #46 を再 open した。merge はしていない。
+
+### 確認できた事実（実測）
+- 復元前の照合: GitHub と Gitea の branch 一覧はどちらも 96 本で差分 0 行、master はどちらも 27c509c。
+- push は終了コード 0（`[new branch]`）。GitHub の activity 記録に 11:42:14Z `branch_creation refs/heads/int/broker-recovery-30 0 -> bf0d546`。25 秒後と、その後の 2 回の読み直しでも bf0d546 のまま。この間に新しい branch_deletion の記録は無い。
+- PR #46: 再 open 後 OPEN、MERGEABLE、CLEAN、head 141ddc4、base `int/broker-recovery-30`、mergedAt null。
+- 変えていないもの: GitHub の master 27c509c、develop b5e6081、PR #21 は OPEN で head 6d5ca0b。
+- Gitea には `int/broker-recovery-30` が無いまま（復元後の読み取りで空）。Gitea には今回の誤 push でできた `br/br-d-dedupe-45`（141ddc4）がある。削除していない。
+- `npm test` 全体（head c58187f。コードは 5b54ae0 と同じ）: 終了コード 0。件数は 255 / 55 / 453 / 304 と expected fail 1 / 81 / 44。`npm run typecheck` は終了コード 0。
+- 手元の `br/*` と親 bf0d546 の関係: a-policy-35、b-health-33、c-spawn-lock-34、d-reregister-32、e-rejoin-31、f-core-36 は親に含まれる（PR #38〜#44 は MERGED）。GitHub へは戻していない。
+- 親に含まれない branch: `br/br-d-dedupe-45`（PR #46、GitHub にある）、`br/br-f-host-36`（f3950d4、親より 127 commit 先、PR の記録は無い、10:23:56Z の削除記録に名前がある、GitHub には無い）、`br/br-g-e2e-37`（c018ab7、親より 1 commit 先、PR の記録は無い、今日の削除記録に名前が無く、GitHub に以前あったかは未確認）。後の 2 本は手元と `refs/backup/20261227/` にあり、GitHub へは戻していない。
+
+### 事故の原因
+- 確認できたこと: Gitea の `origin` へだけ push した 6 秒後に、GitHub で `br/br-d-dedupe-45` が同じ SHA へ進み、Gitea に無かった `int/broker-recovery-30` が削除された。
+- 推定（未確認）: Gitea から GitHub への同期が、Gitea に無い branch を GitHub から消す。mirror の設定は 403 で読めていない。10:23:56Z の 9 件の削除が同じ原因かも未確認。
+- 残る危険: Gitea に `int/broker-recovery-30` が無いので、次に Gitea 側の同期が走ると GitHub からまた消える可能性がある。
+
+### 以後の push 先
+- この worktree の `origin` は Gitea。`git push origin` は使わない。
+- push は `git push https://github.com/unagents/agent-messenger.git <branch>` と URL を明示する。Gitea へは、同期の仕組みが確認できるまで push しない。
+- push の後は `git ls-remote --heads https://github.com/unagents/agent-messenger.git int/broker-recovery-30` で親が残っているかを読む。
+
+### 未実施・未確認
+- Gitea の mirror 設定の確認（権限が要る）。Gitea 側に親 branch を置くかどうかの判断。
+- `br/br-f-host-36`・`br/br-g-e2e-37` を GitHub へ戻すかどうかの判断。
+- #37 の実 broker E2E、5b54ae0 の独立したレビュー、旧 broker と新 client の実機での組合せ、relay 経路専用の試験、`docs/protocol.md` などへの `uid` の記載、再現試験 B の修正、統合 branch への合流（追記 3 のまま）。
+
+### 再開手順
+1. agent-messenger の `check_messages` で sam の指示を読む。
+2. `git ls-remote --heads https://github.com/unagents/agent-messenger.git int/broker-recovery-30 br/br-d-dedupe-45` と `gh pr view 46 -R unagents/agent-messenger --json state,headRefOid` で、親 bf0d546 と PR #46 の OPEN を確かめる。親が消えていたら push を繰り返さず sam へ報告する。
+3. #37 の実 broker E2E を行う（追記 3 の再開手順 3）。通過と sam の了承まで PR #46 は merge しない。
+
+## 2026-12-27 JST 夜 追記 4（事故の当時の記録。復旧後の最新は上の追記 5）: push 先の誤りの直後に GitHub の `int/broker-recovery-30` が削除され、PR #46 が CLOSED。復旧は未実施で sam の指示待ち
 
 対象: worktree `wt-br-d-dedupe-45`、branch `br/br-d-dedupe-45`、PR #46。この追記の commit は手元だけにあり、push していない。
 
