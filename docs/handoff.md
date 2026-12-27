@@ -1,6 +1,58 @@
 # handoff
 
-## 2026-12-28 01 時台 JST 追記 18（#36 Web の最新）: Web MCP host を復旧済みの親へ最小差分で移し、broker 障害復旧を検証、PR #48 を作成（br/br-f-web-36-min）
+## 2026-12-28 01 時台 JST 追記 19（#36 Web の最新）: 終了条件 3 の試験の対照と、Web 移植差分の独立レビュー（高 0・中 0）。追加実装なし（br/br-f-web-36-min）
+
+対象: worktree `wt-br-f-web-36`、branch `br/br-f-web-36-min`。コードと試験の head は 62760fcf のまま。この追記は 20dbe63a の上に載る文書だけの commit。下の追記 18 は当時の記録で、食い違う箇所はこの節が最新。
+
+### 受けた指示（agent-messenger、sam-http、2026-12-27T16:06:23Z）
+- merge 前に、#36 終了条件 3 の既存試験名と実際の対照（通知 ID 衝突・曖昧送信・未登録・明示 close・名前競合）を列挙する。
+- Web 移植差分に関係する箇所だけ独立レビューを 1 回（高 / 中の実害、既存 src の core 経路 / 認証、既存 Web 候補と同一か）。
+- 追加実装は実害がある場合のみ。#36 の新規仕様・PR #21 全体の merge はしない。短い最終結果で sam が判定する。
+
+### 実施内容
+- 終了条件 3 の試験を読み取りで対照した（下の「確認できた事実」）。
+- 独立レビューを委任した。1 回目（run 17897）は報告を出さずに終わったので未完了として扱い、同じ範囲で再実行した（run 17927）。読み取りのみで、試験は実行していない。
+- レビューが未読とした 3 点を読み取りで確認した。
+- src・試験は変えていない。
+
+### 確認できた事実
+- 終了条件 3 の試験（どちらも 62760fcf のルート `npm test` exit 0 に含まれる）:
+  - stdio `packages/client/test/host-distinct-stdio.test.ts`
+    - 154 行 `name conflict, broker refusal, lost answer, request never sent and explicit close are different results on one session`（名前競合、曖昧送信、明示 close）
+    - 234 行 `a start that cannot register ends the host: no MCP session, no tool result that reads as a send failure`（未登録）
+    - 253 行 `a pushed notice whose message id repeats on the broker switched to is delivered too`（通知 ID 衝突）
+  - Nuxt / SDK `packages/nuxt/test/host-distinct.test.ts`
+    - 170 行 `name conflict, broker refusal, lost answer, request never sent, not started and explicit close are different results`（名前競合 `NAME_TAKEN`、曖昧送信 `SEND_UNCONFIRMED`、未送信 `ECONNREFUSED`、未登録 `NOT_CONNECTED`、明示 close `CLOSED`）
+    - 287 行 `a pushed message whose id repeats on the broker switched to is delivered too`（通知 ID 衝突）
+  - Web host: 区別の試験は無い。Web の試験 9 ファイルに `NAME_TAKEN`・`SEND_UNCONFIRMED`・`BROKER_START_FAILED` の語は 0 件。あるのは `host-recovery-web.test.ts` の、停止中の tool が `ECONNREFUSED` を返すことと、障害の前後で配信 id が重複しないことの検査。`hosts/web.ts` 154 行は event の key を `${broker.id || broker.url}:${m.id}` にしている。Web host で broker を切り替えたときの同じ message id の試験があるかは確認していない。
+- 独立レビュー（run 17927）: 高 該当なし、中 該当なし。
+  - 移した src 6 ファイル（`hosts/web.ts`、`web.ts`、`web/{events,http,webhook}.ts`、`mcp.ts`）は 6d5ca0b・f3950d48 と blob が一致。
+  - `mcp.ts` は dispatcher の抽出。register / poll / heartbeat / send / 復旧 / 未読は `mcp.ts` に無い。
+  - `build.config.ts` は `src/web` の追加のみ、`package.json` は `./web` の追加のみ、`core/src/index.ts` は `KEEP_UNREAD` の再 export のみ。
+  - 移した src の import に mesh snap・cli・`peer.ts` は無い。
+  - 認証は各 MCP リクエストの dispatch 前（`http.ts` 213–220 行）で、broker の生死はこの分岐に入らない。
+  - 低: `package.json` の `./web` に `types` が無い。`/health` は認証前に 200 を返す（6d5ca0b と同一）。stdio の不正 JSON-RPC の `onError` が同期から microtask になる。
+- レビューが未読とした点の確認（読み取り）:
+  - 親 8cebb139 の `packages/core/src/broker-info.ts` の `BrokerInfo` に `url` と `id` がある。
+  - `packages/client/src/main.ts` と `src/hosts/*.ts` に `onError` の語は grep で 0 件。
+  - `startBrokerPort` の `onSpawn` は port を待つ前に、試行ごとに呼ばれる（`test/helpers.ts` 59–64 行）。
+- 2026-12-28 01:12 JST の読み取りで、PR #48 は OPEN・MERGEABLE・CLEAN、head 20dbe63a、`closingIssuesReferences` は [36]。Issue #36 は OPEN。GitHub の `int/broker-recovery-30` は 8cebb139。
+
+### テスト・検証
+- この追記の範囲では試験を実行していない。最後の実行は追記 18 の 62760fcf（`npm run typecheck` exit 0、ルート `npm test` exit 0）。
+
+### 未実施・未確認
+- Web host 上での名前競合・曖昧送信・未登録・明示 close の区別の試験、Web host での broker 切替時の同じ message id の試験。追加していない（指示は「追加実装は実害がある場合のみ」）。要否は sam の判断。
+- レビューが未読のまま残した点: query token と webhook の試験ファイルの中身。
+- 低の 3 件は対応していない。
+- 追記 18 の「未実施・未確認」（Native、親での一体回帰、復旧時間の複数回計測、実 broker・別ホスト、PR #21 の残りの扱い、master・develop・release・本番）はそのまま残っている。
+
+### 再開手順
+1. `git ls-remote https://github.com/unagents/agent-messenger.git refs/heads/br/br-f-web-36-min refs/heads/int/broker-recovery-30` で GitHub 側の SHA を読み、local `wt-br-f-web-36` の HEAD と比べる。
+2. `check_messages` で sam の返答を読む。この追記の最終結果（試験の対照、レビュー結果、最終 SHA）は、この commit の push 後に sam へ送る。この行を書いた時点では未送信。送信済みかは会話履歴の `send_message` の記録で確かめ、送信済みなら再送しない。
+3. merge は sam が判断する。こちらでは merge しない。merge された後は、親で build・typecheck・`npm test` の一体回帰を 1 回実行して報告する。
+
+## 2026-12-28 01 時台 JST 追記 18（#36 Web の当時の記録。最新は上の追記 19）: Web MCP host を復旧済みの親へ最小差分で移し、broker 障害復旧を検証、PR #48 を作成（br/br-f-web-36-min）
 
 対象: worktree `wt-br-f-web-36`、branch `br/br-f-web-36-min`。コードと試験の head は 62760fcf（親 8cebb139 の上に e191b1c1・62760fcf の 2 commit）。この追記の commit はその上に載る文書だけの commit。push の有無は `git ls-remote https://github.com/unagents/agent-messenger.git refs/heads/br/br-f-web-36-min` で確かめること。`origin` は Gitea の mirror なので push 先にしない。下の追記 17 以前は当時の記録で、#36 の Web について食い違う箇所はこの節が最新。
 
