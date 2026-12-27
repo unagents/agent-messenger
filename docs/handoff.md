@@ -1,6 +1,36 @@
 # handoff
 
-## 2026-12-27 JST 夜 追記 2（#45 子 branch の最新。統合 branch の最新は下の「#36 を PR #44 で」の節）: PR #46 は merge 不可、設計提案を Issue #45 に提出
+## 2026-12-27 JST 夜 追記 3（#45 子 branch の最新。統合 branch の最新は下の「#36 を PR #44 で」の節）: 案 A（broker が作る `Message.uid`）を実装 5b54ae0、署名方式は除去。PR #46 は merge 保留のまま
+
+対象: worktree `wt-br-d-dedupe-45`、branch `br/br-d-dedupe-45`、PR #46（base `int/broker-recovery-30`）。コードの head は 5b54ae0（その上はこの文書 commit）。
+
+### 実施内容
+- sam-http の指示を受けた: 案 A を採用、署名方式は除去、`uid` の無いもの・形式の違うものは抑止しない、一般の send API から `uid` を指定させない、#37 の実 broker E2E 通過まで PR #46 は merge 保留。
+- protocol（`packages/protocol/src/http.ts`）: `Message.uid?: string` を追加（optional）。
+- broker（`packages/broker/src/state.ts`、`handlers.ts`）: `newMessageUid()`（`randomBytes(16)` の hex 32 桁）と `isMessageUid()` を追加。`queue()` で `m.uid = newMessageUid()` を必ず上書きする（メッセージと一緒に来た値は引き継がない）。`load()` は `messages` と `held` のうち `uid` が無い・形式の違うものに 1 回だけ発番し、発番したら `saveNow()` する。
+- core（`packages/core/src/inbox.ts`）: 署名（`signature`・`carriedFrom`）を除去し、`uidOf()`（ping 以外で `/^[0-9a-f]{32}$/` に合う `uid` だけを採る）の一致で `handedOut`・carried の重複・`liveCopy` を判定する。`uid` が採れないメッセージは常に表示する。
+- 試験: `packages/broker/test/uid.test.ts`（新規 6 件）、`packages/core/test/inbox-uid.test.ts`（新規 11 件）、`packages/core/test/inbox-redelivered-repro.test.ts`（新規。A・C・D1・D2 は `it`、B は `it.fails`）、`packages/core/test/inbox-redelivered.test.ts`（helper の `uid` を hex 32 桁に変更）。
+
+### 確認できた事実
+- 5b54ae0 の commit 直前の実行: core の 3 ファイル（redelivered・repro・uid）は 23 件通過と expected fail 1 件、broker の `uid.test.ts` は 6 件通過、`npm run typecheck` は終了コード 0。
+- その前（試験ファイル冒頭のコメント 1 行を直す前、他は同じ内容）の `npm test` 全体は終了コード 0。出力の件数は 255 / 55 / 453 / 304 と expected fail 1 / 81 / 44。コメント修正後に全体は再実行していない。
+- broker の `uid.test.ts` で通過した項目: 保存した各メッセージに別の uid が付き `/poll-messages` が返す、`/send-message` に付けた uid は採らない、名前で held して次の登録へ渡しても uid は同じ、再起動後も queued と held の uid は同じ、uid の無い旧 state file は load で 1 回発番して保存する、mesh で引き取ったメッセージはこの broker の uid になる。
+- 既知の未修正（uid の変更とは別）: 再現試験 B。`carried` は上限 200 件（`MAX_BUFFER`）で、150 + 100 件を 2 回持ち越すと古い 50 件が落ちる。`it.fails` で記録してあり、直したら `it` に戻す。
+
+### 未実施・未確認
+- #37 の実 broker E2E（未実施）。通過まで PR #46 は merge しない。
+- 5b54ae0 の独立したレビュー（未実施）。
+- 旧 broker（`uid` を返さない）と新 client の実機での組合せ（単体試験だけ）。relay（fallback）経路で引き取ったメッセージの uid は、`queue()` を通る前提で読んだだけで、relay 専用の試験は書いていない。
+- `docs/protocol.md` など handoff 以外の文書への `uid` の記載（`docs` に `uid` の記述は無い。追記は未実施）。
+- 再現試験 B の修正。統合 branch への合流。
+
+### 再開手順
+1. `cd wt-br-d-dedupe-45 && git status && git log --oneline -3` で head を確かめる。agent-messenger の `check_messages` で sam-http の指示を読む。
+2. `npm test && npm run typecheck` を全体で再実行して件数を記録する。
+3. #37 の実 broker E2E を行う: 実 broker で、既読のメッセージが held から再登録へ渡されたとき表示されず ack されること、`uid` の無い broker では抑止されないことを対照つきで確かめる。
+4. 通過と sam-http の了承の後に PR #46 を merge する。それまでは merge しない。
+
+## 2026-12-27 JST 夜 追記 2（#45 子 branch の当時の記録。最新は上の追記 3。統合 branch の最新は下の「#36 を PR #44 で」の節）: PR #46 は merge 不可、設計提案を Issue #45 に提出
 
 対象: worktree `wt-br-d-dedupe-45`、branch `br/br-d-dedupe-45`、PR #46（base `int/broker-recovery-30`）。コードの head は 0920cfb のまま（その上は文書 commit だけ）。
 
