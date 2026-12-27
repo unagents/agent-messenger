@@ -1,12 +1,10 @@
-import { spawn } from "node:child_process";
-import { mkdirSync, openSync } from "node:fs";
 import { NAME_TAKEN } from "@unagents/messenger-protocol";
 import type { MessageMeta, PeerScope, StreamError, StreamHandlers, StreamState, UnwatchResponse, WatchResponse } from "@unagents/messenger-protocol";
 import { createBrokerClient } from "./broker.js";
-import { startLocalBroker } from "./broker-start.js";
+import { isBroker, startLocalBroker } from "./broker-start.js";
 import type { BrokerInfo } from "./broker-info.js";
 import type { BrokerClient } from "./broker.js";
-import { DEFAULT_HTTP_PORT, FALLBACK_ENV, INVALID_ARGUMENT, KEEPALIVE_TIMEOUT_MS, NOT_CONNECTED, PUSH_BODY_TOO_LONG, pushBodyError, REQUEST_FAILED, RESOLVE_RETRY_MS, STREAM_TOUCH_MS } from "./constants.js";
+import { DEFAULT_HTTP_PORT, INVALID_ARGUMENT, KEEPALIVE_TIMEOUT_MS, NOT_CONNECTED, PUSH_BODY_TOO_LONG, pushBodyError, REQUEST_FAILED, RESOLVE_RETRY_MS, STREAM_TOUCH_MS } from "./constants.js";
 import { isLocalHost, loadConfig } from "./config.js";
 import type { ClientConfig, Env } from "./config.js";
 import { createEventStream } from "./event-stream.js";
@@ -213,7 +211,8 @@ async function ensureBroker(
   signal?: AbortSignal,
   named = false
 ) {
-  if (await broker.health()) {
+  // only a broker health counts; a JSON 200 from another program is not "already running" (Issue #34)
+  if (isBroker(await broker.health())) {
     log("Broker already running");
     return;
   }
