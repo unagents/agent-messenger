@@ -117,7 +117,11 @@ Errors are `CodedError` (exported from `@unagents/messenger-core`, with the abor
 and `message` starts with `<CODE>: …`. Tell them apart with `instanceof CodedError` and `code`, not by the text.
 All errors the public methods throw are `CodedError`; a wrong argument is `INVALID_ARGUMENT` (it was a `TypeError` in
 0.14.0, so an importer that tests `instanceof TypeError` must test `code` instead), and a request the broker refused
-or that failed is `REQUEST_FAILED`. A second `connect()` while the first is still starting returns the same Promise;
+or that failed is `REQUEST_FAILED`. A send (`send_message`, `send_ping`) whose request left and got no answer (the
+connection closed, the timeout passed, or the answer could not be read) is `SEND_UNCONFIRMED`: the broker may or may
+not have accepted it, and it is not resent. The MCP tools answer `Failed to send: SEND_UNCONFIRMED: …` in that case. A
+send that never left (for example `ECONNREFUSED`) and a broker refusal keep their own errors.
+A second `connect()` while the first is still starting returns the same Promise;
 `close()` while `connect()` is running ends `connect()` with `ABORTED`.
 
 ```ts
