@@ -32,6 +32,8 @@ interface Hold {
   route: string;
   skip: number;
   beforeResult?: () => void;
+  /** the held call fails (broker unreachable) when it is released */
+  fail?: boolean;
   call?: Call;
   entered: Promise<void>;
   markEntered: () => void;
@@ -109,6 +111,7 @@ function makeWorld(opts: { handler: boolean }) {
         hold.call = call;
         hold.markEntered();
         await hold.gate;
+        if (hold.fail) throw new Error("broker unreachable");
       }
       if (call.failed) throw new Error("ack failed");
       return result;
@@ -130,12 +133,12 @@ function makeWorld(opts: { handler: boolean }) {
       failAcks = n;
     },
     /** hold the answer of the (skip+1)-th next call of `route`; `beforeResult` runs when that call arrives */
-    hold: (route: string, o: { skip?: number; beforeResult?: () => void } = {}): Hold => {
+    hold: (route: string, o: { skip?: number; beforeResult?: () => void; fail?: boolean } = {}): Hold => {
       let markEntered: () => void = () => {};
       let release: () => void = () => {};
       const entered = new Promise<void>((r) => (markEntered = r));
       const gate = new Promise<void>((r) => (release = r));
-      const h: Hold = { route, skip: o.skip ?? 0, beforeResult: o.beforeResult, entered, markEntered, gate, release };
+      const h: Hold = { route, skip: o.skip ?? 0, beforeResult: o.beforeResult, fail: o.fail, entered, markEntered, gate, release };
       holds.push(h);
       return h;
     },
@@ -275,4 +278,83 @@ describe("inbox: checkMessagesOnce, /get-buffered-messages in flight across a re
       w.inbox.stop();
     });
   }
+});
+
+describe("inbox: carryOver, the final acknowledge of the buffered ids across a re-register / broker switch (#32 review 3)", () => {
+  it("control: without a change the buffered ids are acknowledged on the registration that fetched them", async () => {
+    const w = makeWorld({ handler: false });
+    w.queuePoll(OLD, msg(1, "old body"));
+    await w.inbox.poll(false);
+    expect(w.acks()).toEqual([]);
+    await w.inbox.carryOver();
+    expect(w.acks()).toEqual([{ url: OLD.url, id: OLD.id, ids: [1], failed: false }]);
+    expect((await w.inbox.checkMessages()).map((m) => m.text)).toEqual(["old body"]);
+    expect(w.acks().length).toBe(1);
+    w.inbox.stop();
+  });
+
+  for (const change of CHANGES) {
+    it(`${change.name} changes while the fetch of carryOver is in flight and that fetch fails: the old buffered ids are not acknowledged on the new registration`, async () => {
+      const w = makeWorld({ handler: false });
+      w.queuePoll(OLD, msg(1, "old body"));
+      await w.inbox.poll(false);
+      expect(w.acks()).toEqual([]);
+
+      const hold = w.hold("/poll-messages", { fail: true });
+      const carry = w.inbox.carryOver();
+      await w.entered(hold);
+      change.apply(w);
+      w.deliver(change.next, msg(1, "new body"));
+      hold.release();
+      await carry;
+      // the buffered id 1 is the old registration's: on the new one it names another message
+      expect(w.acks()).toEqual([]);
+
+      const out = (await w.inbox.checkMessages()).map((m) => m.text);
+      expect(out.sort()).toEqual(["new body", "old body"]);
+      expect(await w.inbox.checkMessages()).toEqual([]);
+      expect(w.acks()).toEqual([{ url: change.next.url, id: change.next.id, ids: [1], failed: false }]);
+      w.inbox.stop();
+    });
+  }
+
+  it("the registration changes in every round of the fetch of carryOver (round limit): the last stashed answer is not acknowledged on the newest registration", async () => {
+    const w = makeWorld({ handler: false });
+    const steps: Ident[] = [
+      { url: URL_A, id: "n1" },
+      { url: URL_B, id: "n1" },
+      { url: URL_B, id: "n3" },
+    ];
+    const go = (i: Ident) => {
+      w.peer.id = i.id;
+      w.state.url = i.url;
+    };
+    w.queuePoll(OLD, msg(1, "old body"));
+    const h1 = w.hold("/poll-messages");
+    const h2 = w.hold("/poll-messages");
+    const h3 = w.hold("/poll-messages");
+    const carry = w.inbox.carryOver();
+
+    await w.entered(h1);
+    go(steps[0] as Ident);
+    w.queuePoll(steps[0] as Ident, msg(1, "n1 body"));
+    h1.release();
+    await w.entered(h2);
+    go(steps[1] as Ident);
+    w.queuePoll(steps[1] as Ident, msg(1, "n2 body"));
+    h2.release();
+    await w.entered(h3);
+    go(steps[2] as Ident);
+    w.deliver(steps[2] as Ident, msg(1, "n3 body"));
+    h3.release();
+    await carry;
+    expect(w.acks()).toEqual([]);
+
+    const out = (await w.inbox.checkMessages()).map((m) => m.text);
+    expect(out.sort()).toEqual(["n1 body", "n2 body", "n3 body", "old body"]);
+    expect(await w.inbox.checkMessages()).toEqual([]);
+    const last = steps[2] as Ident;
+    expect(w.acks()).toEqual([{ url: last.url, id: last.id, ids: [1], failed: false }]);
+    w.inbox.stop();
+  });
 });

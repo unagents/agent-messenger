@@ -603,7 +603,13 @@ export function createInbox(opts: {
     doneIds.clear(); // message ids are per broker
     ackPending.length = 0;
     if (carried.length > MAX_BUFFER) carried.splice(0, carried.length - MAX_BUFFER);
-    if (ids.length > 0 && peer.id) await broker.post("/acknowledge-messages", { id: peer.id, message_ids: ids }).catch(() => {});
+    // the buffered ids belong to the registration the last fetch used. When the fetch above failed or gave up after a
+    // re-register / broker switch, the live (url, peer id) is another one: there the same ids may name other messages,
+    // so they are not acknowledged (the messages stay readable from `carried`) (#32)
+    const owner = peer.id;
+    if (ids.length > 0 && owner && !registrationChanged()) {
+      await broker.post("/acknowledge-messages", { id: owner, message_ids: ids }).catch(() => {});
+    }
   }
 
   function onMessage(handler: MessageHandler): () => void {
