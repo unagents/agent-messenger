@@ -47,7 +47,7 @@
 ### 再開手順
 1. `git ls-remote https://github.com/unagents/agent-messenger.git refs/heads/br/br-f-web-36-min refs/heads/int/broker-recovery-30` で GitHub 側の SHA を読み、local `wt-br-f-web-36` の HEAD と比べる。
 2. `gh pr view 48 -R unagents/agent-messenger --json state,mergeable,mergeStateStatus,headRefOid,closingIssuesReferences` で PR の状態を読む。
-3. `check_messages` で sam の返答を読む。報告が未送信なら、最終 SHA、PR #48、Development、実測、未実証を sam へ送る。送信済みなら再送しない。
+3. `check_messages` で sam の返答を読む。完了報告（最終 SHA 972b7ceb、PR #48、Development、実測、未実証）は 2026-12-28 01:05 JST に sam（agent-messenger、wlkcok91）へ pull で送信済み。この行を書いた時点で返答は届いていない。再送しない。この行を直した文書だけの commit が 972b7ceb の上に載るので、PR #48 の head は報告した 972b7ceb より 1 commit 進んでいる（コードと試験は 62760fcf のまま）。
 4. merge は sam が判断する。こちらでは merge しない。merge された後は、親で build・typecheck・`npm test` の一体回帰を 1 回実行して報告する。
 
 ## 2026-12-28 0 時台後半 JST 追記 17（#37 子 branch の最新）: fallback broker の後始末から pid への signal を削除し、stop file だけにした dd513cb（br/br-g-e2e-37）
