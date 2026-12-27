@@ -1,7 +1,7 @@
 import type { Message, RelayedMessage, RelayItemStatus, RelayMessagesResponse, SendMessageResponse } from "@unagents/messenger-protocol";
 import { RELAY_ROUTE } from "@unagents/messenger-protocol";
 import { log } from "./log.js";
-import type { BrokerState } from "./state.js";
+import { newRelayId, type BrokerState, type PendingRelay } from "./state.js";
 
 const TIMEOUT_MS = 5000;
 
@@ -11,6 +11,8 @@ interface Track {
   id: number;
   kind: TrackKind;
   item: RelayedMessage;
+  /** Original pending row. Confirmed drops use this id or reference, never the text. */
+  pending?: PendingRelay;
 }
 
 async function post(url: string, path: string, token: string, body: unknown): Promise<Response> {
@@ -72,6 +74,17 @@ function toItem(m: Message, toName: string, toHostname: string | undefined, brok
  * another broker and are dropped locally (same as before). Messages accepted while the POST is in
  * flight are not in this snapshot and are left in place.
  */
+/** Assign a stable pending id once, and persist it before a handover can retry. */
+function ensurePendingIds(state: BrokerState): void {
+  let minted = false;
+  for (const p of state.pending) {
+    if (typeof p.relay_id === "string" && p.relay_id.length > 0) continue;
+    p.relay_id = newRelayId();
+    minted = true;
+  }
+  if (minted) state.saveNow();
+}
+
 function collect(state: BrokerState, brokerId: string): { tracks: Track[]; localDropped: number } {
   const tracks: Track[] = [];
   const nameless: number[] = [];
@@ -89,10 +102,13 @@ function collect(state: BrokerState, brokerId: string): { tracks: Track[]; local
     state.messages = state.messages.filter((m) => !gone.has(m.id));
   }
   // Held is intentionally not in the snapshot (tasks 2.6 / held.test.ts). A handover does not move it.
+  ensurePendingIds(state);
   for (const p of state.pending) {
     if (!p.to_name) continue;
-    const mesh_key = p.mesh_key || (brokerId ? `${brokerId}:p:${p.sent_at}:${p.text}` : undefined);
-    tracks.push({ id: -1, kind: "pending", item: { ...p, ...(mesh_key ? { mesh_key } : {}) } });
+    // Identity is the persisted row id, never the text. Same text to another recipient stays a different row.
+    const mesh_key = p.mesh_key || (brokerId && p.relay_id ? `${brokerId}:p:${p.relay_id}` : undefined);
+    const { relay_id: _relayId, ...wire } = p;
+    tracks.push({ id: -1, kind: "pending", pending: p, item: { ...wire, ...(mesh_key ? { mesh_key } : {}) } });
   }
   return { tracks, localDropped: nameless.length };
 }
@@ -100,17 +116,24 @@ function collect(state: BrokerState, brokerId: string): { tracks: Track[]; local
 function dropConfirmed(state: BrokerState, tracks: Track[], ok: (index: number) => boolean): number {
   const msg = new Set<number>();
   const held = new Set<number>();
-  const pending = new Set<RelayedMessage>();
+  const pendingIds = new Set<string>();
+  const pendingRefs = new Set<PendingRelay>();
   tracks.forEach((t, i) => {
     if (!ok(i)) return;
     if (t.kind === "msg") msg.add(t.id);
     else if (t.kind === "held") held.add(t.id);
-    else pending.add(t.item);
+    else if (t.pending) {
+      if (t.pending.relay_id) pendingIds.add(t.pending.relay_id);
+      pendingRefs.add(t.pending);
+    }
   });
   if (msg.size) state.messages = state.messages.filter((m) => !msg.has(m.id));
   if (held.size) state.held = state.held.filter((h) => !held.has(h.message.id));
-  if (pending.size) state.pending = state.pending.filter((p) => ![...pending].some((q) => q.mesh_key && q.mesh_key === p.mesh_key || q === p || (q.to_name === p.to_name && q.text === p.text && q.sent_at === p.sent_at && q.from_id === p.from_id)));
-  return msg.size + held.size + pending.size;
+  const pendingBefore = state.pending.length;
+  if (pendingIds.size || pendingRefs.size) {
+    state.pending = state.pending.filter((p) => !pendingRefs.has(p) && !(p.relay_id && pendingIds.has(p.relay_id)));
+  }
+  return msg.size + held.size + (pendingBefore - state.pending.length);
 }
 
 function confirmedStatus(s: RelayItemStatus | undefined): boolean {
@@ -151,10 +174,10 @@ export async function relayUndelivered(
     if (perItem) {
       dropConfirmed(state, tracks, (i) => confirmedStatus(perItem[i]));
     } else if ((r.dropped ?? 0) === 0 && (r.delivered ?? 0) + (r.queued ?? 0) === tracks.length) {
-      // older broker: counts say the whole snapshot was accepted. Do not touch messages that arrived later.
+      // older broker, full acceptance only. A partial (dropped > 0, or counts that do not cover the snapshot) is not this branch.
       dropConfirmed(state, tracks, () => true);
     } else {
-      // partial or unreadable: keep the snapshot. Retry may duplicate on a broker without mesh_key.
+      // partial or unreadable: keep the snapshot. Do not treat it as success. Retry may duplicate on a broker without mesh_key.
       log.warn(`relay to ${url}: incomplete without per-item results (delivered=${r.delivered} queued=${r.queued} dropped=${r.dropped}); keeping snapshot`);
     }
   } else if (res.status === 404) {
