@@ -14,6 +14,8 @@
 - 試験の実測（`WEB_SWITCH_EVENTS`）: 2 つの broker が返した message id は 1 と 1。受信した event は 2 件、どちらも署名付きで path は `/all`、`webhook-id` は互いに異なる。`from_id` は各 broker で登録した送信者の id と一致した。
 - 同じ試験で、initialize 1 回、subscribe 1 回、verification の challenge 1 回、購読数 1、session 数は切替前と同じ、`onFatal` の呼び出し 0 回だった。
 - push 前の GitHub の branch は b717b94a、push 後は bc5eefd8。直後の PR #48 は OPEN、head bc5eefd8、mergeable / mergeStateStatus は UNKNOWN（push 直後の値）。
+- （後から追記）文書 commit e8795154 の push 後に読み直した PR #48 は OPEN、head e8795154、MERGEABLE / CLEAN、CI の check 0 件、closingIssuesReferences に #36。Issue #36 は OPEN、GitHub の `int/broker-recovery-30` は 8cebb139 のまま。
+- （後から追記）上の結果を agent-messenger で sam（wlkcok91）へ pull で送信した（送信の応答は `Message sent to sam (wlkcok91)`）。送信文で伝えた head は e8795154。この行を含む文書 commit はその後のもので、sam の返答は未着。
 
 ### テスト・検証
 - bc5eefd8 の checkout で `npm run typecheck` exit 0、ルート `npm test` exit 0。vitest 集計は 21 ファイル 257 件、4 ファイル 55 件、66 ファイル 579 件、35 ファイル 320 件、10 ファイル 81 件、4 ファイル 44 件。
