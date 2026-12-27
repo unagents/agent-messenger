@@ -1,6 +1,45 @@
 # handoff
 
-## 2026-12-27 JST 夜 追記 6（最新）: #37 の `recovery-e2e.test.ts` を uid 実装で実行して通過、uid なしの対照は失敗。PR #46 は merge 保留のまま
+## 2026-12-27 JST 夜 追記 7（最新）: 独立レビューの指摘 2 件を修正 d3a992f、全体試験と #37 の E2E 3 回が通過。PR #46 は merge 保留のまま
+
+対象: worktree `wt-br-d-dedupe-45`、branch `br/br-d-dedupe-45`、PR #46（base `int/broker-recovery-30`）。コードの head は d3a992f（その上はこの文書 commit）。push 先の規則と復旧の記録は下の追記 5。
+
+### 実施内容
+- 追記 6 の後の commit（古い順）: fc5b50d（core: acknowledge の前に uid を覚える、同じ object で取り除く、carried の上限を超えた未読を acknowledge しない）、c35e175（broker: relay 経路の uid の試験、`docs/protocol-and-library.md` に uid を記載）、d3a992f（下記）。
+- c35e175 を対象に独立レビューを委任した。指摘は中 3 件・低 1 件。`packages/core/src/inbox.ts` と突き合わせた結果:
+  - (a) 登録が変わる最中の取得（`stashOld`）で、既読の uid のメッセージが再表示される: 再現した。修正した。
+  - (b) `restore` で戻したメッセージが `carried` の上限 200 件（`MAX_BUFFER`）で切り捨てられる: 再現した。修正した。
+  - (c) `kept` の誤解除: 再現する経路を見つけられなかった（読解だけ。試験は書いていない）。コードは変えていない。
+  - (d) 低: 1000 件での追い出し: 上限どおりの動作と判断し、変えていない。
+- d3a992f の変更: `inbox.ts`（9 行: `stashOld` で `handedOut` にある uid を保持しない。`restore` と切替の 2 か所にあった `carried` の 200 件での切り捨てを除いた）、`packages/core/test/inbox-switch-race.test.ts`（新規 5 件）。
+- GitHub の URL を明示した通常 push で `br/br-d-dedupe-45` を fc5b50d から d3a992f へ進めた（fast-forward、force なし）。
+
+### 確認できた事実（実測）
+- `inbox-switch-race.test.ts`: 修正前は 4 件失敗・1 件通過（`expected [ 'x' ] to deeply equal []` が 1 件、`expected 200 to be 250` が 3 件。通過した 1 件は uid なしの対照）。修正後は 5 件通過。
+- d3a992f で `npm test` 全体は終了コード 0。出力の件数は 257 / 55 / 453 / 315 / 81 / 44（すべて通過、失敗の行なし）。`npm run typecheck` は終了コード 0。
+- `packages/*/test` の `it.fails` は 0 件（追記 3 の再現試験 B の expected fail は残っていない）。
+- #37 の `recovery-e2e.test.ts`（`br/br-g-e2e-37` c018ab7 のものを未追跡ファイルとして一時的に置いた）を d3a992f で 3 回実行: build 終了コード 0、3 回とも 1 件通過・終了コード 0、42.04 秒 / 41.79 秒 / 41.92 秒。実行後にそのファイルを消し、`git status --short` は空。
+- 試験の前後で `pgrep` に一致したプロセスは PID 43718 の 1 つだけ（追記 6 と同じ、試験の前から動いていたもの。止めていない）。
+- push の後の読み取り: GitHub の `br/br-d-dedupe-45` は d3a992f、`int/broker-recovery-30` は bf0d546。PR #46 は OPEN、MERGEABLE / CLEAN、head d3a992f、未 merge。
+- `docs/protocol.md` はこの repo に無い。uid の記載は `docs/protocol-and-library.md` にある（`uid` を含む行は 2 行）。
+
+### 未実施・未確認
+- d3a992f の独立したレビュー（レビューの対象は c35e175 まで）。
+- (c) の再現試験。
+- d3a992f での uid なしの対照の E2E（対照の実行は追記 6 の c018ab7 の 1 回だけ）。
+- 旧 broker（`uid` を返さない）と新 client の実機での組合せ（単体試験の対照だけ）。
+- #37 の終了条件の合格判定（#37 の担当と親が行う）。`recovery-e2e.test.ts` をこの branch・統合 branch へ入れるかの判断。
+- PR #46 の merge、統合 branch への合流（sam の了承待ち）。
+- Gitea の mirror 設定の確認（sam の指示で触らない）。
+
+### 再開手順
+1. agent-messenger の `check_messages` で sam の指示を読む。
+2. `git ls-remote --heads https://github.com/unagents/agent-messenger.git int/broker-recovery-30 br/br-d-dedupe-45` で親 bf0d546 と head を確かめる。親が消えていたら push を繰り返さず sam へ報告する。push は GitHub の URL を明示する（`git push origin` は使わない）。
+3. `cd wt-br-d-dedupe-45 && npm test && npm run typecheck` で件数を確かめる。
+4. E2E を再実行するとき: `git show br/br-g-e2e-37:packages/client/test/recovery-e2e.test.ts > packages/client/test/recovery-e2e.test.ts && npm run build && (cd packages/client && npx vitest run test/recovery-e2e.test.ts)`。終わったらそのファイルを消す。
+5. PR #46 の merge は sam の了承の後。それまでは merge しない。
+
+## 2026-12-27 JST 夜 追記 6（当時の記録。最新は上の追記 7）: #37 の `recovery-e2e.test.ts` を uid 実装で実行して通過、uid なしの対照は失敗。PR #46 は merge 保留のまま
 
 対象: worktree `wt-br-d-dedupe-45`、branch `br/br-d-dedupe-45`、PR #46（base `int/broker-recovery-30`）。コードの head は 5b54ae0 のまま（その上は文書 commit だけ）。push 先の規則と復旧の記録は下の追記 5。
 
