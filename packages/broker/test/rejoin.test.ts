@@ -792,8 +792,16 @@ describe("BR-E rejoin (#31)", () => {
     const base = { from_id: "s", from_name: "S", text: "same", mode: "pull" as const, sent_at: "2026-01-01T00:00:00.000Z", queued_at: "2026-01-01T00:00:00.000Z" };
     const st = new BrokerState(join(tmp(), "s.json"));
     st.pending.push({ ...base, to_name: "alice" }, { ...base, to_name: "bob" });
+    // every save request records what pending held at that moment: the last one must come after alice was dropped
+    const savedWith: string[][] = [];
+    const origSave = st.scheduleSave.bind(st);
+    st.scheduleSave = () => {
+      savedWith.push(st.pending.map((p) => p.to_name ?? ""));
+      origSave();
+    };
     await expect(relayUndelivered(st, `http://127.0.0.1:${port}`, "", "fb-old")).rejects.toThrow();
     expect(st.pending.map((p) => p.to_name)).toEqual(["bob"]);
+    expect(savedWith.at(-1)).toEqual(["bob"]);
     expect(hasRelayable(st)).toBe(true);
     fail = false;
     await relayUndelivered(st, `http://127.0.0.1:${port}`, "", "fb-old");
