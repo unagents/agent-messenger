@@ -128,4 +128,35 @@ describe("message uid (#45)", () => {
     expect(state.messages[0]!.uid).toMatch(UID);
     expect(state.messages[0]!.uid).not.toBe(theirs);
   });
+
+  test("a message relayed by a fallback broker to a registered peer gets this broker's own uid", () => {
+    const { h, state } = make();
+    const a = reg(h, 1, "alice");
+    const theirs = "d".repeat(32);
+    const res = h.relayMessages({
+      messages: [{ from_id: "x", from_name: "x", to_name: "alice", text: "r", sent_at: "2026-12-01T00:00:00Z", mesh_key: "k1", uid: theirs }],
+    } as any) as any;
+    expect(res.delivered).toBe(1);
+    expect(state.messages).toHaveLength(1);
+    expect(state.messages[0]!.uid).toMatch(UID);
+    expect(state.messages[0]!.uid).not.toBe(theirs);
+    const polled = (h.pollMessages({ id: a }) as any).messages as { uid?: string }[];
+    expect(polled.map((m) => m.uid)).toEqual([state.messages[0]!.uid]);
+  });
+
+  test("a relayed message that waits for its name gets this broker's own uid when the name registers", () => {
+    const { h, state } = make();
+    const theirs = "e".repeat(32);
+    const res = h.relayMessages({
+      messages: [{ from_id: "x", from_name: "x", to_name: "alice", text: "later", sent_at: "2026-12-01T00:00:00Z", mesh_key: "k2", uid: theirs }],
+    } as any) as any;
+    expect(res.queued).toBe(1);
+    expect(state.messages).toHaveLength(0);
+    const a = reg(h, 1, "alice");
+    const got = (h.pollMessages({ id: a }) as any).messages as { uid?: string; text: string }[];
+    expect(got).toHaveLength(1);
+    expect(got[0]!.text).toBe("later");
+    expect(got[0]!.uid).toMatch(UID);
+    expect(got[0]!.uid).not.toBe(theirs);
+  });
 });
