@@ -1,6 +1,38 @@
 # handoff
 
-## 2026-12-28 0 時台 JST 追記 14（#37 子 branch の最新）: bf836c7 を GitHub へ push 済み、PR #47 に反映、ルートの npm test を 2 回実行（1 回目は resolve.test.ts の 1 件が失敗、2 回目は全通過）（br/br-g-e2e-37）
+## 2026-12-28 0 時台 JST 追記 15（#37 子 branch の最新）: 6fd2b01 の独立レビュー（高 0・中 6・低 4）のうち中 4 件に対応 711dc00（ps の失敗を「居ない」と読まない、接続先を address と port で照合、第三の peer の配信済み未 ACK の確認、negative-e2e の fallback の後始末）（br/br-g-e2e-37）
+
+対象: worktree `wt-br-g-e2e-37`、branch `br/br-g-e2e-37`。試験コードの head は 711dc00（0bf6e0f の上）。この追記の commit はその上に載る。この追記を書いた時点で GitHub の同 branch と PR #47 の head は 0bf6e0f（711dc00 以降は未 push）。push の有無は `git ls-remote https://github.com/unagents/agent-messenger.git refs/heads/br/br-g-e2e-37` で確かめること。`origin` は Gitea の mirror なので push 先にしない。下の追記 14 以前は当時の記録で、食い違う箇所はこの節が最新。
+
+### 実施内容
+- 6fd2b01 の試験コードを独立レビューに出した（差分を依頼文に貼り、レビュー側は道具を使わず、試験も実行していない）。結果は高 0・中 6・低 4。
+- 711dc00（試験 3 ファイルのみ、54 行追加・12 行削除。`packages/*/src` は変えていない）で中 1・3・4・6 に対応した:
+  - `recovery-e2e.test.ts` と `negative-e2e.test.ts` の fallback broker の後始末: `ps` が exit 1（該当プロセスなし）以外で失敗した pid を記録する。その pid が生きていれば signal は送らず、「alive but ps could not show its command line」として後始末の error にする（以前は `ps` の失敗をすべて「居ない」と読んでいた）。
+  - `negative-e2e.test.ts` の fallback broker の後始末を `recovery-e2e.test.ts` と同じ形にした: 記録した pid の command line が試験の wrapper を含むときだけ signal を送る。SIGTERM、5 秒待ち、SIGKILL、5 秒待ちの後に残っていれば error にする（以前は pid の照合なし、SIGKILL の例外は未処理、残存の報告なし）。
+  - `recovery-e2e.test.ts` の `round`: `get_broker` の 1 行目の url を `new URL(url).host` にして `127.0.0.1:<port>` と等しいことを確かめる（以前は port だけの正規表現）。
+  - `recovery-evidence-e2e.test.ts`: 第三の peer（ev-ghost）の id について `/get-buffered-messages` が空であることを確かめる（`/poll-messages` は未配信分しか返さないため）。
+
+### 確認できた事実
+- 711dc00 でルートの `npm run typecheck` は exit 0。ルートの `npm test` は exit 0（257・55・466・320・81・44 件が通過）。実行後、試験由来の一時 directory とプロセス（`broker-wrapper.mjs`、この worktree の broker / client の `dist/main.mjs`）は 0。
+- commit の直前の作業ツリー（711dc00 と同じ内容）で、E2E 3 ファイル（`negative-e2e`・`recovery-e2e`・`recovery-evidence-e2e`）を 2 回実行し、各回 13 件通過、型検査 exit 0、残留 0。
+- 追記 14 に書いた `resolve.test.ts` の失敗は、711dc00 での `npm test` 1 回では出ていない。
+
+### 未実施・未確認
+- レビューの中 2・5 と低 4 件は未対応。その本文はこの追記に転記していない（レビュー本文は jai-tui の session 履歴のサブ実行 16259 に在る）。
+- 711dc00 の差分は独立レビューを受けていない。
+- `ps` が exit 1 以外で失敗する経路は、実際に起こして試していない（コードを書いただけ）。
+- `ps` で command line を確かめてから signal を送るまでの間の pid の再利用は防いでいない（コメントに明記）。
+- `resolve.test.ts` の失敗の原因は引き続き未確定。手当てはしていない。
+- 追記 14 の「未実施・未確認」のうち、実測値の表を測り直していないこと、native binary、Windows / Linux、別の物理 host 2 台、既定値での所要時間は引き続きそのまま。
+- この追記を書いた時点で、PR #47 の本文は 711dc00 を反映していない。sam へ 711dc00 の報告は送っていない。
+
+### 次に再開する手順
+1. `git ls-remote https://github.com/unagents/agent-messenger.git refs/heads/br/br-g-e2e-37` と `git rev-parse HEAD` を比べる。GitHub が古ければ `git push https://github.com/unagents/agent-messenger.git br/br-g-e2e-37:br/br-g-e2e-37`（force なし）で送る。
+2. `gh pr view 47 --repo unagents/agent-messenger` で head を確かめ、PR 本文に 711dc00 の節（対応した中 4 件、実行結果、未対応の中 2・5 と低 4 件、711dc00 は未レビュー）を足す。
+3. sam (agent-messenger) へ 711dc00 の結果を pull で 1 回報告する。merge は sam が判断するので、こちらでは merge しない。
+4. 中 2・5 と低 4 件の本文を session 履歴から読み、対応するか sam に相談する。
+
+## 2026-12-28 0 時台 JST 追記 14（#37 子 branch の当時の記録。最新は上の追記 15）: bf836c7 を GitHub へ push 済み、PR #47 に反映、ルートの npm test を 2 回実行（1 回目は resolve.test.ts の 1 件が失敗、2 回目は全通過）（br/br-g-e2e-37）
 
 対象: worktree `wt-br-g-e2e-37`、branch `br/br-g-e2e-37`。試験コードと運用文書の head は bf836c7（6fd2b01 の上に docs の commit）。この追記の commit はその上に載る。下の追記 13 以前は当時の記録で、食い違う箇所はこの節が最新。
 
