@@ -143,7 +143,8 @@ async function setup() {
   mkdirSync(proto);
   writeFileSync(join(proto, "protocol.json"), JSON.stringify({ name: "rec-proto", version: "1.0.0", description: "recovery e2e", messages: { req: { type: "object" } } }));
   writeFileSync(join(proto, "PROTOCOL.md"), "# rec-proto\nspeak JSON");
-  return { original: first.proc, originalEnv, alt: alt.proc, clientEnv, ORIGINAL, ALT, LOCAL, proto, fallbackPids };
+  const stateFiles = { original: join(dir, "original.json"), alt: join(dir, "alt.json"), local: join(dir, "local.json") };
+  return { original: first.proc, originalEnv, alt: alt.proc, clientEnv, ORIGINAL, ALT, LOCAL, proto, fallbackPids, stateFiles };
 }
 
 async function startClient(env: Record<string, string | undefined>) {
@@ -182,9 +183,39 @@ describe("broker outage story, two stdio hosts, no host restart (#37)", () => {
     };
     const onBroker = (port: number) => new RegExp(`broker=http://127\\.0\\.0\\.1:${port} `);
 
+    // host log lines with their arrival time: when each retry, re-resolution, broker start and registration happened
+    const t00 = Date.now();
+    const timeline: { t: number; host: string; line: string }[] = [];
+    const stepStarts: Record<string, number> = {};
+    const MARK = /unreachable|reachable again|Re-resolving broker|Re-resolve failed|Starting local broker daemon|Registered as peer|broker=http|pin dropped|reconnecting/;
+    for (const [host, c] of [["a", a], ["b", b]] as const) {
+      c.proc.stderr!.on("data", (d: string) => {
+        const t = Date.now();
+        for (const line of String(d).split("\n")) if (MARK.test(line)) timeline.push({ t, host, line: line.slice(0, 160) });
+      });
+    }
+    // the broker both hosts are on after each step, and what it still holds unacknowledged (acknowledged messages are dropped from the store)
+    const stateOf: Record<string, string> = {
+      "s0-up": s.stateFiles.original,
+      "s1-flap": s.stateFiles.original,
+      "s2-long": s.stateFiles.alt,
+      "s3-all-down": s.stateFiles.local,
+      "s4-back": s.stateFiles.original,
+      "s5-down-again": s.stateFiles.local,
+    };
+    const unacked = (file: string): string[] | null => {
+      try {
+        const st = JSON.parse(readFileSync(file, "utf8")) as { messages?: { acknowledged?: number }[] };
+        return (st.messages ?? []).filter((m) => m.acknowledged === 0).map((m) => JSON.stringify(m).slice(0, 240));
+      } catch {
+        return null;
+      }
+    };
+
     /** a send that must fail (no broker answers): recorded, and checked at the end never to have arrived */
     const sendLost = async (step: string) => {
       const text = `lost-${step}`;
+      stepStarts[step] = Date.now();
       const r = await a.callTool("send_message", { to: "rec-b", message: text, delivery: "pull" });
       expect(r.isError, textOf(r)).toBe(true);
       lost.push({ step, text, error: textOf(r).slice(0, 200) });
@@ -248,7 +279,16 @@ describe("broker outage story, two stdio hosts, no host restart (#37)", () => {
         expect(againA.includes(t), `${step}: ${t} again at rec-a`).toBe(false);
         expect(againB.includes(t), `${step}: ${t} again at rec-b`).toBe(false);
       }
-      steps[step] = { ...(steps[step] as object | undefined), listMs, roundMs: Date.now() - t0, sendTexts: { push: textOf(sp).slice(0, 160), pull: textOf(s1).slice(0, 160) } };
+      // every message of this round was acknowledged on the live registration: the broker holds nothing unacknowledged
+      let left: string[] | null = null;
+      expect(
+        await until(() => {
+          left = unacked(stateOf[step]);
+          return left !== null && left.length === 0;
+        }, 5000),
+        `${step}: unacknowledged left at the broker: ${JSON.stringify(left)}`
+      ).toBe(true);
+      steps[step] = { ...(steps[step] as object | undefined), listMs, roundMs: Date.now() - t0, unackedAtBroker: 0, sendTexts: { push: textOf(sp).slice(0, 160), pull: textOf(s1).slice(0, 160) } };
     };
 
     try {
@@ -393,6 +433,8 @@ describe("broker outage story, two stdio hosts, no host restart (#37)", () => {
       throw e;
     } finally {
       report.finishedAt = new Date().toISOString();
+      report.stepStartsMs = Object.fromEntries(Object.entries(stepStarts).map(([k, v]) => [k, v - t00]));
+      report.timeline = timeline.slice(0, 400).map((e) => `${e.t - t00} ${e.host} ${e.line}`);
       console.log(`RECOVERY_E2E_REPORT ${JSON.stringify(report)}`);
     }
   }, 300_000);

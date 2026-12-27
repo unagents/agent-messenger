@@ -265,6 +265,9 @@ describe("negative cases, real processes (#37 end condition 3)", () => {
       const end = await exitWithin(c, 20000);
       metrics.push({ case: `token ${policy}`, exit: end.code, exitMs: end.ms, spawns: w.pids().length, stderrTail: c.stderrText().slice(-300) });
       expect(end.code).toBe(1);
+      // the refusal is the real broker's 401 on /register. The error code label the host prints beside it is not
+      // asserted here: its classification differs from the /health 401 / 403 path (recorded on Issue #37).
+      expect(c.stderrText()).toMatch(/\(\/register\): 401 /);
       expect(c.stderrText()).not.toMatch(/Registered as peer/);
       expect(c.stderrText()).not.toContain("neg-test-wrong-token");
       expect(c.stderrText()).not.toContain("neg-test-right-token");
