@@ -1,6 +1,35 @@
 # handoff
 
-## 2026-12-27 JST 夜 追記（#45 子 branch の最新。統合 branch の最新は下の節）: Issue #45 既読メッセージの再表示の修正 0414a2d・レビュー対応 0920cfb（子 PR #46）
+## 2026-12-27 JST 夜 追記 2（#45 子 branch の最新。統合 branch の最新は下の「#36 を PR #44 で」の節）: PR #46 は merge 不可、設計提案を Issue #45 に提出
+
+対象: worktree `wt-br-d-dedupe-45`、branch `br/br-d-dedupe-45`、PR #46（base `int/broker-recovery-30`）。コードの head は 0920cfb のまま（その上は文書 commit だけ）。
+
+### 実施内容
+- sam-http の指示（2026-12-27T11:14:21Z）を受けた: PR #46 は merge しない。現在の署名だけから既読と確定する判定は不可。実装の前に設計を Issue に提案して報告する。公開 protocol の拡張はまだ確定しない。
+- Issue #45 に設計提案をコメントした: https://github.com/unagents/agent-messenger/issues/45#issuecomment-8118995715 。推奨は案 A（broker が `queue()` で発行する optional の `Message.uid`。client は `uid` が一致したときだけ抑止し、`uid` の無いメッセージは抑止しない）。案 B は state 世代の識別子 + id。採否は未決定。
+- コードの変更はしていない。
+
+### 確認できた事実（読み取り）
+- `sendMessage` は `id: this.state.nextMsgId++`、`from_id: body.from_id ?? "cli"`、`sent_at: new Date().toISOString()` で Message を作る（broker の handlers.ts）。`BrokerState.nextMsgId` の初期値は 1 で、state file が無ければ 1 から始まる（state.ts）。
+- 下の節の「レビュー #2: 成立条件が見当たらなかった」は、この指摘で改める。同じ URL に新しい state を置き、CLI 送信（`from_id` が `"cli"`）で同じ数値 id・同じ `sent_at`・同じ本文の独立したメッセージを作る反例を、現在の署名は既読と判定する。この反例の試験はまだ書いていない（未実証）。
+- `sendMessage`・`enqueue`・`meshAccept` は `queue(m)` を通る。`relay.ts` の `collect` は `delivered === 0` の `messages` と `pending` だけを送り、held は送らない。`meshOutbox` も `delivered === 0` だけを返す。`RelayedMessage` に `uid` に当たるフィールドは無く、`mesh_key` は optional。
+- 提案の表に書いた `notify`・`notifyPeerDown` が `queue` を通ること、`deliverHeld` と takeover が Message の object を書き換えずに渡すことは、このセッションでは読み直していない。実装の前に確認する。
+
+### テスト・検証
+- この追記の範囲では実行していない（コードの変更なし）。直近の結果は下の節の 0920cfb の記録。
+
+### 未実施・未確認
+- 案 A / 案 B の採否（sam-http の判断待ち）。採用後の実装と、提案に書いた試験 4 種（完全に同じ tuple の対照を含む）。
+- 同じ #45 範囲の再現とレビュー: ack 失敗後の切替、buffer 上限（`carryOverOnce` の 200 件）、KEEP_UNREAD、stashOld。`restore` の経路は未実証の扱い。
+- 0920cfb の独立した再レビュー。#37 の実 broker での対照。
+- 統合 branch への合流（PR #46 は OPEN のまま。merge しない）。
+
+### 再開手順
+1. `gh issue view 45 -R unagents/agent-messenger --comments` で提案への返答を読む。agent-messenger の `check_messages` で sam-http の指示を読む。
+2. 採否が出るまでは、`packages/core/test/inbox-redelivered.test.ts` に上の 4 項目の再現試験を足し、現在の `inbox.ts` での合否を記録する（合格・失敗をそのまま書く）。
+3. 案 A が採用されたら、`notify`・`notifyPeerDown`・`deliverHeld`・takeover の実コードを読んでから、protocol の `Message` → broker の `queue` / `load` → core の `inbox.ts` の順に実装する。
+
+## 2026-12-27 JST 夜 追記（#45 子 branch の当時の記録。上の節が最新）: Issue #45 既読メッセージの再表示の修正 0414a2d・レビュー対応 0920cfb（子 PR #46）
 
 対象: worktree `wt-br-d-dedupe-45`、branch `br/br-d-dedupe-45`、PR #46（base `int/broker-recovery-30`）。この追記は 0920cfb の次の文書 commit に入っている。統合 branch へは未合流。
 
