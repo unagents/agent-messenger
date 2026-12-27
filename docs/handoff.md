@@ -30,10 +30,15 @@
 - 追記 11 の低のうち、空き port を取ってから使うまでの競合と、client state の path が後始末の対象外である点は未対応。
 - 証拠試験の検査は Node の stdio host 2 つと開発機の Mac 1 台でのもの。実配布形態（native binary）、Web MCP、SDK / Nuxt、OS 別、別ホスト 2 台は未実施（追記 11 のまま）。
 - 運用手順の差分の提出（`docs/broker-operations.md` は変えていない）。
-- PR #47 の本文は 0f9791a・ee68cb8 の内容に更新していない。PR #47 の merge、Issue #37 の close、親の最終検証は未実施。
+- PR #47 の merge、Issue #37 の close、親の最終検証は未実施。
 - `/register` の 401 を `UNAUTHORIZED` に分類するかは未決のまま（追記 11 を参照）。
-- この追記を書いた時点で、0f9791a・ee68cb8 について sam への報告は未送信。
+- sam への報告（下の「追記 12 の commit（ccb253a）の後の状態」を参照）に対する返信は、その節を書いた時点で無い。
 - 試験ファイルの追加後に `npm run build` はやり直していない（src は変えていない）。
+
+### 追記 12 の commit（ccb253a）の後の状態（冒頭の「GitHub は 9b3cc81」より新しい）
+- 0f9791a・ee68cb8・ccb253a を GitHub の `br/br-g-e2e-37` へ push した（force なし、宛先 ref を明示）。push の後の `git ls-remote` で同 branch は ccb253a、`int/broker-recovery-30` は 2ed2875。この節の commit はその上に載る。push の有無は `git ls-remote` で確かめること。
+- PR #47 の本文に「追加: 終了条件 2 の証拠試験（0f9791a・ee68cb8）」の節を足し、差分のファイル数を 4 に直した。読み戻しで書いた内容と一致、OPEN、MERGEABLE、head ccb253a、`closingIssuesReferences` は [37]。更新前の本文は `/tmp/pr47-body-before.md`（リポジトリ外、消える可能性がある）。merge はしていない。
+- agent-messenger で `sam` へ pull で続報を送信した（await_reply 登録済み）。内容は 0f9791a・ee68cb8・ccb253a、検証の結果、上の未実施。判断を求めた点は 3 つ: PR #47 の merge の前に ee68cb8 の再レビューと低の未対応分のどこまでを必須にするか、`/register` の 401 を `UNAUTHORIZED` に分類するか、運用手順の差分と native / Web / SDK / 別ホストでの実測を #37 の範囲に含めるか。送信直後の `check_messages` では返信は無い。
 
 ### 再開手順
 1. `check_messages` で sam の指示を読む。
