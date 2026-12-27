@@ -20,7 +20,9 @@
 - 2f2661f の内容（その後は文書だけの変更）で `npm run build` exit 0、`npm run typecheck` exit 0、ルート `npm test` exit 0。vitest 集計は 20 ファイル 249 件、3 ファイル 36 件、54 ファイル 453 件、24 ファイル 205 件、10 ファイル 81 件、4 ファイル 44 件。試験後の残留プロセスなし。
 
 ### 未実施・未確認
-- この追記の時点で GitHub へ未 push、子 PR 未作成。この worktree の `origin` は Gitea で、GitHub の remote は無い（push は URL を直接指定する）。
+- push と子 PR は済んだ（当初この節は「未 push・PR 未作成」と書いていた。以下が最新）: GitHub の `br/br-f-core-36` へ 4389cad を push し、子 PR #44（base `int/broker-recovery-30`）を作った。作成後の読み取りで OPEN、mergeable MERGEABLE / CLEAN、CI の check は 0 件。その後この記述の修正 commit を同じ branch へ足した。
+- PR #44 の本文に `Closes #36` を書いたが、Issue #36 の Development リンクは付いていない（`closingIssuesReferences` が空。#36 に紐付いている branch は `br/br-f-host-36` だけ）。紐付けは未解決。
+- この worktree の `origin` は Gitea で、GitHub の remote は無い（push は URL を直接指定する）。
 - Web ホスト経路の検証。この branch に Web ホストの package は無い。PR #21（`feature/web-http-events-resume` → master、OPEN）側の Web 専用差分の分離も未着手。
 - `written` の位置の変更（a3f7d69）には試験が無い。
 - `tsc --noEmit -p packages/nuxt` は `host-distinct.test.ts` に 4 件のエラーを出す（import の拡張子 1 件、暗黙の any 3 件）。直していない。ルートの `npm run typecheck` の対象外。
@@ -28,9 +30,10 @@
 - 実 broker・別ホスト 2 台、Perry native build、Node 配布物での確認。親への合流、#37、親の最終検証。
 
 ### 再開手順
-1. `git ls-remote --heads https://github.com/unagents/agent-messenger.git br/br-f-core-36` で GitHub 側の SHA を確かめ、無ければ `git push https://github.com/unagents/agent-messenger.git br/br-f-core-36:refs/heads/br/br-f-core-36`。
-2. base `int/broker-recovery-30` の子 PR を作り、本文に `Closes #36` を書いて Development リンクを確かめる。
-3. 再レビューの後に親へ合流し、#37 へ進む。親の最終検証は全部そろってから 1 回。
+1. `git ls-remote --heads https://github.com/unagents/agent-messenger.git br/br-f-core-36` で GitHub 側の SHA と手元の HEAD の一致を確かめる。
+2. Issue #36 と PR #44（または branch `br/br-f-core-36`）の Development の紐付けを sam へ確かめて付ける。
+3. Web ホスト経路の扱い（PR #21 側）を sam へ確かめる。
+4. PR #44 の再レビューの後に親へ合流し、#37 へ進む。親の最終検証は全部そろってから 1 回。
 
 ## 2026-12-27 JST 夜 追記（統合 branch の最新。この節が最新）: #32 追加指摘の修正 1ec9662 を PR #43 で int/broker-recovery-30 へ合流
 
