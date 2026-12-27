@@ -485,6 +485,10 @@ export function createInbox(opts: {
     for (let i = 0; i < msgs.length; i++) {
       const m = msgs[i];
       if (m.mode === "ping" || isDone(m.id) || localBuffer.some((b) => b.id === m.id)) continue;
+      // read before and given again to a registration that is gone by now: not kept for check_messages. No
+      // acknowledge here (the id is the old registration's); the live one gets it again and acknowledges it (#45)
+      const uid = uidOf(m);
+      if (uid !== null && handedOut.has(uid)) continue;
       pushBuffer({ ...m, from_hostname: m.from_hostname ?? "", from_summary: "", from_cwd: "" });
     }
   }
@@ -523,7 +527,6 @@ export function createInbox(opts: {
       kept.clear();
       retryWait.clear();
       notifiedIds.clear();
-      if (carried.length > MAX_BUFFER) carried.splice(0, carried.length - MAX_BUFFER);
       for (const fn of [...switchListeners]) {
         try {
           fn();
@@ -711,7 +714,6 @@ export function createInbox(opts: {
     notifiedIds.clear();
     doneIds.clear(); // message ids are per broker
     ackPending.length = 0;
-    if (carried.length > MAX_BUFFER) carried.splice(0, carried.length - MAX_BUFFER);
     // the buffered ids belong to the registration the last fetch used. When the fetch above failed or gave up after a
     // re-register / broker switch, the live (url, peer id) is another one: there the same ids may name other messages,
     // so they are not acknowledged (the messages stay readable from `carried`) (#32)
@@ -749,9 +751,10 @@ export function createInbox(opts: {
       const uid = uidOf(m);
       if (uid !== null) handedOut.delete(uid);
     }
+    // not cut at MAX_BUFFER: these were acknowledged at their broker, so this is the only copy left. While `carried`
+    // is over the limit a switch moves nothing more into it (#45)
     carried.unshift(...messages);
     carriedNotified = false;
-    if (carried.length > MAX_BUFFER) carried.splice(0, carried.length - MAX_BUFFER);
   }
 
   function onAcked(fn: (id: number) => void): () => void {
