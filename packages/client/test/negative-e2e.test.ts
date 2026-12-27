@@ -11,7 +11,7 @@
  * Isolation: 127.0.0.1 only, OS-picked ports, discovery off, temp HOME / config / state files. No token of a real
  * environment is used; the tokens below are test strings.
  */
-import { execFileSync, type ChildProcess } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer, type Server } from "node:http";
 import { createServer } from "node:net";
@@ -150,7 +150,7 @@ function brokerCmd(s: Scene, mode: "fail" | "broker") {
   const file = join(s.dir, "broker-wrapper.mjs");
   const stopFile = join(s.dir, "spawned.stop");
   // the wrapper ends by itself once the stop file exists (looked at before the broker is loaded and every 100 ms after):
-  // the cleanup needs no signal for a fallback broker that still obeys
+  // this is the only way the cleanup stops a fallback broker (no signal is sent to a recorded pid)
   const stopWatch = `import { existsSync } from "node:fs";\nconst stopNow = () => { if (existsSync(${JSON.stringify(stopFile)})) process.exit(0); };\nstopNow();\nsetInterval(stopNow, 100).unref();\n`;
   writeFileSync(
     file,
@@ -165,44 +165,13 @@ function brokerCmd(s: Scene, mode: "fail" | "broker") {
     }
   };
   cleanups.push(async () => {
-    // a recorded pid is signalled only while its command line still names this test's wrapper: a pid the OS has
-    // given to another process since is left alone (checked right before each signal; the gap in between is not closed)
-    const runsWrapper = (pid: string): boolean => {
-      try {
-        return execFileSync("ps", ["-ww", "-o", "command=", "-p", pid], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).includes(file);
-      } catch (e) {
-        // ps exits 1 when there is no such process; any other failure leaves open whether the pid is ours
-        if ((e as { status?: number | null }).status !== 1) psFailed.add(pid);
-        return false;
-      }
-    };
-    const psFailed = new Set<string>();
-    const ours = () => pids().filter((p) => !pidGone(p) && runsWrapper(p));
-    const signal = (sig: NodeJS.Signals) => {
-      for (const pid of ours()) {
-        try {
-          process.kill(Number(pid), sig);
-        } catch {
-          // not signalled (gone in between, or refused): what is still running is reported below
-        }
-      }
-    };
-    // first the stop file: a wrapper that still obeys ends by itself and no pid is signalled. The pid file is read again
-    // on every look, so a wrapper started late is seen too (it finds the stop file before it loads the broker).
+    // The fallback broker is started by the client: this test holds no handle of it and sends no signal to a pid read
+    // from a file (the OS may have given that pid to another process). The stop file is the only stop. The pid file is
+    // read again on every look, so a wrapper started late is seen too (it finds the stop file before it loads the broker).
     writeFileSync(stopFile, "stop\n");
-    if (!(await until(() => pids().every(pidGone), 3000))) signal("SIGTERM");
-    let left: string[] = [];
-    if (!(await until(() => ours().length === 0, 5000))) {
-      signal("SIGKILL");
-      await until(() => ours().length === 0, 5000);
-      left = ours();
-    }
-    const problems: string[] = [];
-    if (left.length) problems.push(`fallback broker ${left.join(", ")} is still running after SIGKILL and a 5 s wait`);
-    // a recorded pid that is alive while ps could not show its command line was not signalled: it is not counted as stopped
-    const unsure = Array.from(psFailed).filter((p) => !pidGone(p));
-    if (unsure.length) problems.push(`recorded pid ${unsure.join(", ")} is alive but ps could not show its command line: not signalled, not known to be stopped`);
-    if (problems.length) throw new Error(problems.join("; "));
+    await until(() => pids().every(pidGone), 10000);
+    const left = pids().filter((p) => !pidGone(p));
+    if (left.length) throw new Error(`recorded fallback broker pid ${left.join(", ")} is still alive 10 s after the stop file was written: no signal was sent, not stopped`);
   });
   return { cmd: `${process.execPath} ${file}`, pids };
 }
