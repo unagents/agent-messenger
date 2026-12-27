@@ -1,6 +1,50 @@
 # handoff
 
-## 2026-12-28 04 時台 JST 追記 24（統合 branch int/broker-recovery-30 の最新）: sam の判断 (a)(b) を文書と試験で明示、4febd3e6 の独立 review、未チェック条件と試験の照合、最終候補 f1121828
+## 2026-12-28 04 時台 JST 追記 25（統合 branch int/broker-recovery-30 の最新）: sam の残る検査 3 点（#32-1 の summary 保持、旧 master 対照、最終 candidate a074cc99 の全体回帰）
+
+対象: branch `int/broker-recovery-30`、worktree `wt-br-int`、PR #49（develop 向け、OPEN）。下の追記 24 以前は当時の記録です。
+
+### sam の指示（agent-messenger、2026-12-28 04:21 JST 受信）
+
+- review の反復は終了。残る検査だけ行う。
+- ① 既存 `recovery-e2e` で 1 回 `set_summary` し、各 step の実 broker の list で保持を assert する（#32-1、既存試験への最小追加）。
+- ② 旧 master 専用の隔離 worktree で既存 `designated-broker.test.ts` を実行し、旧実装の起動時／再解決の対照の証拠を記録する（旧版は変更しない）。可能な範囲で運転中 30 秒相当も実証し、できなければ未実証と明記する。
+- ③ 最終 candidate で build / typecheck / npm test を一度行い、PR #49 の最新節に最終コード SHA と結果を書く。source の変更が無ければ再 review は不要。
+- Perry 実版の未検証は許容済みで、追加 build は不要。新規の試験やコードは追加しない。完了報告は 1 回。
+
+### 実施内容と確認できた事実
+
+- ① a074cc99: `packages/client/test/recovery-e2e.test.ts` だけを変更しました（+7 −1）。step 0 で `set_summary` を 1 回呼び、各 step の `/list-peers` の結果で rec-a の summary が同じ値であることを assert します。
+- ② 隔離 worktree `wt-old-master-27c5`（HEAD 27c509cd、実行後も変更なし）で既存の試験を実行しました。
+  - `packages/core/test/designated-broker.test.ts`: 14 件すべて合格。起動時（options.brokers がすべて不達なら BROKER_UNREACHABLE）と再解決（named broker が落ちたままなら BROKER_UNREACHABLE のまま、URL は動かない）の試験を含みます。
+  - `packages/client/test/reresolve.test.ts`・`reresolve-switch.test.ts`: 4 件すべて合格。猶予は `AGENT_MESSENGER_GRACE_MS` 2500 と 8000 での実行です。
+- ③ 最終コード SHA は a074cc99 です。f1121828 からの差分は `docs/handoff.md` と `packages/client/test/recovery-e2e.test.ts` だけで、source の変更はありません。再 review はしていません。
+
+### テスト・検証（a074cc99 の内容で実行、macOS、2026-12-28 04:24〜04:27 JST。ログは `/tmp/br-30-issues/r8/`）
+
+- `recovery-e2e.test.ts`: 1 ファイル 1 件合格（`recovery-e2e-summary.log`）。
+- build（`final-build.log`）: ログに失敗の行はありません。`error` に一致する 8 行は export 名と rollup-plugin-dts の警告です。
+- typecheck（`final-typecheck.log`）: 5 workspace とも error の出力なし。
+- npm test（`final-test.log`、commit より後の 04:27 終了）: broker 21 ファイル 271 件、messenger 4 ファイル 55 件、client 68 ファイル 583 件、core 35 ファイル 330 件、nuxt 10 ファイル 81 件、protocol 4 ファイル 44 件、すべて合格。`FAIL|failed` に一致する 11 行は試験名と警告文です。
+
+### 未実施・未実証
+
+- 旧 master の「運転中 30 秒相当」は未実証です。既定の猶予 `DEFAULT_GRACE_MS` は 30000 ms ですが、旧 master の既存試験は 2500 ms と 8000 ms でしか動かしていません。
+- Perry 実版の検証は未実施です（sam が許容済み）。
+- a074cc99 の独立 review はしていません（source の変更が無いため。sam の指示どおり）。
+
+### 残作業・阻害要因
+
+- この追記の commit を push した後、PR #49 の本文の最新節を a074cc99 に更新し、sam へ完了報告を 1 回送ります。結果はこの節へ送信記録として追記します。
+- merge の判断は sam です。阻害要因はありません。
+
+### 再開手順
+
+1. `cd wt-br-int && git status --short && git log -3 --oneline` で HEAD を確かめ、`git ls-remote origin refs/heads/int/broker-recovery-30` と比べる。
+2. 送信記録がこの節に無ければ、PR #49 の本文（`gh pr view 49 -R unagents/agent-messenger`）と sam への報告が済んでいるかを確かめ、済んでいない分だけ行う。
+3. その後は sam の返答を `check_messages` で待つ。
+
+## 2026-12-28 04 時台 JST 追記 24（当時の記録。上の追記 25 が最新）: sam の判断 (a)(b) を文書と試験で明示、4febd3e6 の独立 review、未チェック条件と試験の照合、最終候補 f1121828
 
 対象: branch `int/broker-recovery-30`、worktree `wt-br-int`、PR #49（develop 向け、OPEN）。下の追記 23 以前は当時の記録です。
 
