@@ -1,6 +1,39 @@
 # handoff
 
-## 2026-12-28 01 時台 JST 追記 19（#36 Web の最新）: 終了条件 3 の試験の対照と、Web 移植差分の独立レビュー（高 0・中 0）。追加実装なし（br/br-f-web-36-min）
+## 2026-12-28 01 時台 JST 追記 20（#36 Web の最新）: 独立した 2 broker が同じ message id を出す場合の Web Events の試験を 1 件追加 bc5eefd8（br/br-f-web-36-min）
+
+対象: worktree `wt-br-f-web-36`、branch `br/br-f-web-36-min`、PR #48（base `int/broker-recovery-30`）。この追記は bc5eefd8 の次の文書 commit に入っている。
+
+### 実施内容
+- sam-http の指示を受け、`packages/client/test/host-recovery-web.test.ts` に試験を 1 件追加した（b717b94a → bc5eefd8）。変更は試験ファイル 1 件だけで、src は変えていない。
+- 試験の内容: 状態・broker id・config を共有しない 2 つ目の broker を起動し、Web host を同じ MCP HTTP session のまま `set_broker` で切り替える。切替の前後で 1 通ずつ push のメッセージを送り、webhook の受信側で数える。
+- `setup()` の戻り値に `dir` と `common` を足した（2 つ目の broker の起動に使う）。
+- bc5eefd8 を GitHub の `br/br-f-web-36-min` へ push した（force なし）。
+
+### 確認できた事実
+- 試験の実測（`WEB_SWITCH_EVENTS`）: 2 つの broker が返した message id は 1 と 1。受信した event は 2 件、どちらも署名付きで path は `/all`、`webhook-id` は互いに異なる。`from_id` は各 broker で登録した送信者の id と一致した。
+- 同じ試験で、initialize 1 回、subscribe 1 回、verification の challenge 1 回、購読数 1、session 数は切替前と同じ、`onFatal` の呼び出し 0 回だった。
+- push 前の GitHub の branch は b717b94a、push 後は bc5eefd8。直後の PR #48 は OPEN、head bc5eefd8、mergeable / mergeStateStatus は UNKNOWN（push 直後の値）。
+
+### テスト・検証
+- bc5eefd8 の checkout で `npm run typecheck` exit 0、ルート `npm test` exit 0。vitest 集計は 21 ファイル 257 件、4 ファイル 55 件、66 ファイル 579 件、35 ファイル 320 件、10 ファイル 81 件、4 ファイル 44 件。
+- `host-recovery-web.test.ts` 単体は 2 件通過。試験後の残留プロセス 0、一時 directory（`am-neg-*`・`am-recovery-*`・`am-ev-*`・`am-host-*`）0、作業ツリーの変更 0。
+
+### 未実施・未確認
+- この追記の文書 commit を含む head での試験の再実行（文書だけの差分のため行っていない）。
+- push 後に PR #48 の mergeable が確定した値の読み直し、PR #48 に CI の check が報告されるか。
+- 追加した試験の独立レビュー。
+- 独立レビュー（run 17927）の低 3 件は、sam-http の指示により別範囲として触っていない。
+- 同じ broker id を名乗る 2 つの broker が同じ message id を出す場合は試験していない（今回の 2 broker は id が `original` と `second`）。
+- 親 `int/broker-recovery-30` への merge（sam-http が判断する）、merge 後の親での build・typecheck・`npm test` の一体回帰。
+- 実 broker・別ホスト 2 台での確認、master・develop・release・配布・本番への反映（指示により行わない）。
+
+### 再開手順
+1. `git ls-remote https://github.com/unagents/agent-messenger.git refs/heads/br/br-f-web-36-min` で GitHub 側の SHA を読み、ローカル `wt-br-f-web-36` の HEAD と比べる。
+2. `gh pr view 48 -R unagents/agent-messenger --json state,mergeable,mergeStateStatus,headRefOid` で PR の状態を読む。
+3. `check_messages` で sam-http の判定を読み、その指示に従う。親へ merge された後は `wt-br-int` で build・typecheck・`npm test` を 1 回実行して sam へ報告する。
+
+## 2026-12-28 01 時台 JST 追記 19（#36 Web の当時の記録。最新は上の追記 20）: 終了条件 3 の試験の対照と、Web 移植差分の独立レビュー（高 0・中 0）。追加実装なし（br/br-f-web-36-min）
 
 対象: worktree `wt-br-f-web-36`、branch `br/br-f-web-36-min`。コードと試験の head は 62760fcf のまま。この追記は 20dbe63a の上に載る文書だけの commit。下の追記 18 は当時の記録で、食い違う箇所はこの節が最新。
 
