@@ -1,6 +1,44 @@
 # handoff
 
-## 2026-12-28 03 時台 JST 追記 21（統合 branch int/broker-recovery-30 の最新）: 独立 review の指摘を cd4dd56e で修正、回帰、追補 review、子 Issue #31〜#35 の照合表、#30 と PR #49 の本文更新
+## 2026-12-28 04 時台 JST 追記 22（統合 branch int/broker-recovery-30 の最新）: relay の独立 review（実装本体）の高 3 件を修正、回帰試験 6k・6m・6n、全体回帰
+
+対象: branch `int/broker-recovery-30`、worktree `wt-br-int`、PR #49（develop 向け）。下の追記 21 以前は当時の記録です。
+
+### 実施内容と確認できた事実
+
+- 追記 21 の後に 7af535a3 が載っています（試験 3 file と `docs/broker-operations.md` の追記だけで、source の変更はありません。`rejoin.test.ts` の 6k・6l などの端の試験と、broker の方針の移行の記述）。
+- 7af535a3 を対象に、`relayUndelivered`・`configFromEnv` / `resolveConfig`・`relayMessages` の実装本体を読む独立 review を 3 回行いました（読み取り専用。reviewer は試験を実行していません）。3 回とも最終判定は「修正が必要」でした。
+- この追記を含む commit で次の 3 点を修正しました（source 2 file、試験 1 file）。
+  - `packages/broker/src/relay.ts`: 応答の `items` が `null` のときは旧版 broker の応答として扱わず、何も削除しません。旧版互換（集計だけで全件削除）は `items` が欠落しているときだけです。
+  - `packages/broker/src/relay.ts`: 相手が `/relay-messages` に 404 を返す旧版のときの `/send-message` の迂回で、途中の送信が例外になっても、すでに ok の応答を得た分は削除して保存します（以前はループを抜けた後にだけ削除していたので、応答済みの分も再送されました）。
+  - `packages/broker/src/handlers.ts`: `relaySeen` が held の `mesh_key` も見ます。relay で受けた message が held に移り、`relayKeys`（上限 4000 件）からキーが落ちた後の再試行を duplicate として扱います。held を relay の対象にする変更ではありません。
+- 試験（`packages/broker/test/rejoin.test.ts`）:
+  - 6k: `items: null` で全件受理の集計が返っても削除しない、という期待に直しました（以前は全件削除を期待していました）。その後の `items` 欠落・全件受理の応答で全件削除になることも見ています。
+  - 6m（追加）: 404 の旧版相手で 2 件目の `/send-message` が切断される場合、1 件目だけが削除され、再試行で 2 件目だけが送られます。
+  - 6n（追加）: 実物の `BrokerHandlers` で、relay で受けた message が held に移り `relayKeys` を空にした後の再送が `duplicate` になり、pending も held も増えません。
+
+### テスト・検証（この追記の commit の内容で実行、macOS、2026-12-28 JST）
+
+- `npm run build`: 終了コード 0。`npm run typecheck`: 終了コード 0。
+- `npm test`: 終了コード 0、失敗 0。broker 21 ファイル 270 件、messenger 4 ファイル 55 件、client 68 ファイル 583 件、core 35 ファイル 330 件、nuxt 10 ファイル 81 件、protocol 4 ファイル 44 件（workspace の並びは出力順からの対応付けです）。ログは `/tmp/br-30-issues/r8-build.log`・`r8-typecheck.log`・`r8-test.log`（/tmp なので再起動で消えます）。
+
+### 未実施・未確認、残る制約
+
+- この修正後の独立 review は行っていません。
+- 旧版 broker（`/relay-messages` が 404）への迂回は `mesh_key` を送らないので、相手が受理したが応答が失われた 1 件は、再試行で重複し得ます（`relay.ts` のコメントに記載済み。変更していません）。
+- 対応版同士でも、受け側で message が配送・確認されて `messages`・`pending`・`held` のどこにも残らず、かつ `relayKeys` の 4000 件から落ちた後の再試行は、新規として受理されます。履歴の保持方針は決めていません。
+- fallback の process が relay の失敗・部分受理の後も動き続けること（`index.ts` の `close()` に進まないこと）は、`fallback.test.ts` の既存試験「keeps running and retries when the discovered broker refuses the relay」で見ていますが、`items` の不一致の場合を process 全体で見る試験はありません（`hasRelayable()` の assert まで）。
+- `docs/broker-operations.md` に `items: null` の扱いは書いていません。
+- 子 Issue #31〜#35、Issue #30、PR #49 の本文は追記 21 の時点（cd4dd56e）のままです。
+
+### 再開手順
+
+1. `cd wt-br-int && git status -sb && git log --oneline -3` で、この追記の commit が先頭にあり作業ツリーに変更が無いことを確かめる。
+2. remote に無ければ push する（`git push origin int/broker-recovery-30`）。push の後、PR #49 と Issue #30 の「最新の状態」節を、この commit の SHA と上の回帰件数に合わせる。
+3. 必要なら修正後の `relay.ts` 170〜215 行と `handlers.ts` の `relaySeen` を対象に独立 review をもう一度行う。
+4. 上の「残る制約」の 2 点（旧版迂回の重複、`relayKeys` の上限）を直すかどうかは sam に判断を求める。
+
+## 2026-12-28 03 時台 JST 追記 21（当時の記録。上の追記 22 が最新）: 独立 review の指摘を cd4dd56e で修正、回帰、追補 review、子 Issue #31〜#35 の照合表、#30 と PR #49 の本文更新
 
 対象: branch `int/broker-recovery-30`、worktree `wt-br-int`、PR #49（develop 向け、OPEN）。下の追記 20 以前は当時の記録です。
 

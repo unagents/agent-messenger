@@ -730,7 +730,7 @@ describe("BR-E rejoin (#31)", () => {
     expect(accepted[0]!.startsWith("fb-reload:p:")).toBe(true);
   });
 
-  test("6k: a longer items list and a partial answer without items delete nothing; a full answer without items (or items null) is the old broker and deletes all", async () => {
+  test("6k: a longer items list, a partial answer without items and items null delete nothing; only a full answer without items is the old broker and deletes all", async () => {
     let n = 0;
     const stub = createServer(async (req, res) => {
       const body = await readBody(req);
@@ -741,7 +741,7 @@ describe("BR-E rejoin (#31)", () => {
       if (n === 1) res.end(JSON.stringify({ ...full, items: [...messages.map(() => "queued"), "queued"] }));
       // 2: old broker (no items) that dropped one
       else if (n === 2) res.end(JSON.stringify({ ok: true, delivered: 0, queued: messages.length - 1, dropped: 1 }));
-      // 3: items null with full counts is read like a missing items
+      // 3: items null with full counts: items is there but is not a list, so it is not the old broker
       else if (n === 3) res.end(JSON.stringify({ ...full, items: null }));
       // 4: old broker (no items), full counts
       else res.end(JSON.stringify(full));
@@ -757,12 +757,66 @@ describe("BR-E rejoin (#31)", () => {
     expect(st.pending).toHaveLength(2);
     expect(hasRelayable(st)).toBe(true);
     await relayUndelivered(st, `http://127.0.0.1:${port}`, "", "fb-edge");
+    expect(st.pending).toHaveLength(2);
+    expect(hasRelayable(st)).toBe(true);
+    await relayUndelivered(st, `http://127.0.0.1:${port}`, "", "fb-edge");
     expect(st.pending).toHaveLength(0);
     const st2 = new BrokerState(join(tmp(), "s2.json"));
     st2.pending.push({ ...base, to_name: "alice" }, { ...base, to_name: "bob" });
     await relayUndelivered(st2, `http://127.0.0.1:${port}`, "", "fb-edge2");
     expect(st2.pending).toHaveLength(0);
-    expect(n).toBe(4);
+    expect(n).toBe(5);
+  });
+
+  test("6m: an old target (404) whose second /send-message fails: the first, answered ok, is deleted and not sent again", async () => {
+    const got: string[] = [];
+    let fail = true;
+    const stub = createServer(async (req, res) => {
+      const body = await readBody(req);
+      res.setHeader("content-type", "application/json");
+      if (req.url === "/relay-messages") {
+        res.statusCode = 404;
+        res.end('{"error":"not found"}');
+        return;
+      }
+      const to = JSON.parse(body).to as string;
+      if (to === "bob" && fail) {
+        // the connection breaks without an answer
+        req.socket.destroy();
+        return;
+      }
+      got.push(to);
+      res.end(JSON.stringify({ ok: true, to_id: "x", to_name: to, message_id: 1 }));
+    });
+    const port = await listen(stub);
+    const base = { from_id: "s", from_name: "S", text: "same", mode: "pull" as const, sent_at: "2026-01-01T00:00:00.000Z", queued_at: "2026-01-01T00:00:00.000Z" };
+    const st = new BrokerState(join(tmp(), "s.json"));
+    st.pending.push({ ...base, to_name: "alice" }, { ...base, to_name: "bob" });
+    await expect(relayUndelivered(st, `http://127.0.0.1:${port}`, "", "fb-old")).rejects.toThrow();
+    expect(st.pending.map((p) => p.to_name)).toEqual(["bob"]);
+    expect(hasRelayable(st)).toBe(true);
+    fail = false;
+    await relayUndelivered(st, `http://127.0.0.1:${port}`, "", "fb-old");
+    expect(st.pending).toHaveLength(0);
+    expect(got).toEqual(["alice", "bob"]);
+  });
+
+  test("6n: a relayed message that moved to held is still a duplicate after relayKeys has forgotten its key", () => {
+    const st = new BrokerState(join(tmp(), "s.json"));
+    const h = new BrokerHandlers(st, { id: "perm" });
+    const alice = (h.register({ pid: 1, hostname: "h", cwd: "/", name: "alice" }) as any).id as string;
+    const msg = { from_id: "s", from_name: "S", to_name: "alice", text: "once", mode: "pull" as const, sent_at: "2026-01-01T00:00:00.000Z", mesh_key: "fb-held:1" };
+    expect(h.relayMessages({ messages: [msg] }).items).toEqual(["delivered"]);
+    h.unregister({ id: alice });
+    expect(st.messages.filter((m) => m.mesh_key === "fb-held:1")).toHaveLength(0);
+    expect(st.held.map((x) => x.message.mesh_key)).toEqual(["fb-held:1"]);
+    // the capped key list has pushed the key out
+    st.relayKeys.length = 0;
+    const again = h.relayMessages({ messages: [msg] });
+    expect(again.items).toEqual(["duplicate"]);
+    expect(again.delivered + again.queued).toBe(0);
+    expect(st.held).toHaveLength(1);
+    expect(st.pending).toHaveLength(0);
   });
 
   test("6l: a broker id of spaces only is not empty and is used as it is (existing behaviour, not normalized)", () => {

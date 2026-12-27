@@ -173,8 +173,9 @@ export async function relayUndelivered(
     const perItem = Array.isArray(r.items) && r.items.length === tracks.length ? r.items : null;
     if (perItem) {
       dropConfirmed(state, tracks, (i) => confirmedStatus(perItem[i]));
-    } else if (r.items !== undefined && r.items !== null) {
-      // `items` is there but does not match the snapshot (wrong length, or not a list): not an older broker's answer.
+    } else if (r.items !== undefined) {
+      // `items` is there but does not match the snapshot (wrong length, null, or not a list): not an older broker's answer.
+      // Only a missing `items` is the older broker.
       // Nothing can be matched to an item, so nothing is deleted, whatever the counts say.
       log.warn(`relay to ${url}: per-item results do not match the snapshot (${Array.isArray(r.items) ? r.items.length : typeof r.items} for ${tracks.length}); keeping snapshot`);
     } else if ((r.dropped ?? 0) === 0 && (r.delivered ?? 0) + (r.queued ?? 0) === tracks.length) {
@@ -188,23 +189,27 @@ export async function relayUndelivered(
     // older broker: each /send-message is its own confirmation. A lost response keeps that item.
     // The target does not know mesh_key, so a retry of a lost-but-accepted send can duplicate.
     const ok = new Array<boolean>(tracks.length).fill(false);
-    for (let i = 0; i < tracks.length; i++) {
-      const it = tracks[i]!.item;
-      const r = await post(url, "/send-message", token, {
-        to: it.to_name,
-        from_id: it.from_id,
-        from_name: it.from_name,
-        text: it.text,
-        mode: it.mode,
-        meta: it.meta,
-        envelope: it.envelope,
-      });
-      if (r.ok && ((await r.json()) as SendMessageResponse).ok) {
-        ok[i] = true;
-        sent++;
-      } else dropped++;
+    try {
+      for (let i = 0; i < tracks.length; i++) {
+        const it = tracks[i]!.item;
+        const r = await post(url, "/send-message", token, {
+          to: it.to_name,
+          from_id: it.from_id,
+          from_name: it.from_name,
+          text: it.text,
+          mode: it.mode,
+          meta: it.meta,
+          envelope: it.envelope,
+        });
+        if (r.ok && ((await r.json()) as SendMessageResponse).ok) {
+          ok[i] = true;
+          sent++;
+        } else dropped++;
+      }
+    } finally {
+      // also when a later send throws: an item whose own answer said ok is confirmed and must not be sent again
+      if (dropConfirmed(state, tracks, (i) => ok[i] === true)) state.scheduleSave();
     }
-    dropConfirmed(state, tracks, (i) => ok[i] === true);
   } else {
     throw new Error(`relay to ${url} failed: ${res.status} ${await res.text()}`);
   }

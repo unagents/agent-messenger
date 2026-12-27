@@ -1109,7 +1109,8 @@ export class BrokerHandlers {
   /** True when this broker already accepted `key` (queued, pending, or remembered after delivery). */
   private relaySeen(key: string | undefined): boolean {
     if (!key) return false;
-    return this.state.relayKeys.includes(key) || this.state.messages.some((x) => x.mesh_key === key) || this.state.pending.some((x) => x.mesh_key === key);
+    // held too: a relayed message that moved to held keeps its key after relayKeys (capped) has forgotten it
+    return this.state.relayKeys.includes(key) || this.state.messages.some((x) => x.mesh_key === key) || this.state.pending.some((x) => x.mesh_key === key) || this.state.held.some((h) => h.message.mesh_key === key);
   }
 
   private rememberRelayKey(key: string | undefined): void {
