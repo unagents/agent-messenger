@@ -1,6 +1,34 @@
 # handoff
 
-## 2026-12-27 23 時台後半 JST 追記 13（#37 子 branch の最新）: 独立レビューの中 5 件に対応 6fd2b01（現在の登録 id への ACK の確認、接続先の照合、stop の後始末、後始末の失敗の報告）、運用文書に再起動と切替の違いを追記（br/br-g-e2e-37）
+## 2026-12-28 0 時台 JST 追記 14（#37 子 branch の最新）: bf836c7 を GitHub へ push 済み、PR #47 に反映、ルートの npm test を 2 回実行（1 回目は resolve.test.ts の 1 件が失敗、2 回目は全通過）（br/br-g-e2e-37）
+
+対象: worktree `wt-br-g-e2e-37`、branch `br/br-g-e2e-37`。試験コードと運用文書の head は bf836c7（6fd2b01 の上に docs の commit）。この追記の commit はその上に載る。下の追記 13 以前は当時の記録で、食い違う箇所はこの節が最新。
+
+### 実施内容
+- bf836c7 を `git push https://github.com/unagents/agent-messenger.git br/br-g-e2e-37:br/br-g-e2e-37`（force なし）で送った。50ba414..bf836c7。Gitea（`origin`）へは送っていない。
+- bf836c7 でルートの `npm test`（全 package）を 2 回実行した。
+- 1 回目に失敗した試験を単独で 3 回再実行した。
+
+### 確認できた事実
+- push の後、`git ls-remote` で GitHub の同 branch は bf836c7。`gh pr view 47` は OPEN、head=bf836c7、mergeable=MERGEABLE、mergeStateStatus=CLEAN。`gh pr checks 47` は「no checks reported」（CI の check は無い）。
+- ルートの `npm test` 1 回目: exit 1。client の `test/resolve.test.ts`「UDP discovery finds the broker when no env and no config (source discovery)」の 1 件が失敗（111 行目の `startBroker` が `broker did not start`、`test/helpers.ts:44`）。client は 57 ファイル中 56 通過、466 件中 465 通過。broker 257 件、messenger 55 件、core 320 件、nuxt 81 件、protocol 44 件は通過。
+- その試験を `packages/client` で `npx vitest run test/resolve.test.ts` として単独で 3 回: 各回 exit 0、4 件通過。
+- ルートの `npm test` 2 回目: exit 0。broker 257 件、messenger 55 件、client 57 ファイル 466 件、core 320 件、nuxt 81 件、protocol 44 件が通過。
+- 2 回の実行の後、`broker-wrapper`・`am-recovery-e2e`・`am-negative`・`am-evidence` を含むプロセスは 0、作業ツリーに未 commit の変更は無かった。
+- `packages/client/test/resolve.test.ts`、`packages/client/src`、`packages/core/src` は ee68cb8 から bf836c7 まで変わっていない。
+
+### 未実施・未確認
+- 1 回目の失敗の原因は未確定。失敗した試験は port を空き確認なしの乱数（broker は 19100〜19599、discovery は 19700〜19899）で選んでいるので、並行する他の試験や他のプロセスとの port の衝突が候補だが、確かめていない。再現は全体 2 回中 1 回で、単独 3 回では出ていない。手当てはしていない。
+- 中 5 件を直した後の版（6fd2b01）は、独立レビューを受けていない。
+- 追記 13 の「未実施・未確認」のうち、ルートの `npm test` 以外（低の未対応分、実測値の表を測り直していないこと、native binary、Windows / Linux、別の物理 host 2 台、既定値での所要時間）は引き続きそのまま。
+
+### 次に再開する手順
+1. `git ls-remote https://github.com/unagents/agent-messenger.git refs/heads/br/br-g-e2e-37` と `git rev-parse HEAD` を比べ、この追記の commit が GitHub に在ることを確かめる。無ければ force なしで push する。
+2. sam へ結果（push 済みの head、PR #47 の状態、npm test の 2 回の結果と未確定の失敗 1 件）を返したかを agent-messenger の記録で確かめ、未送信なら送る。
+3. `resolve.test.ts` の失敗を扱う場合は、port を `freePort()` で取る形に変えるかを別 Issue として sam に相談する（#37 の差分の外）。
+4. 余力があれば、6fd2b01 の独立レビューと、追記 13 の低の未対応分を扱う。
+
+## 2026-12-27 23 時台後半 JST 追記 13（#37 子 branch の当時の記録。最新は上の追記 14）: 独立レビューの中 5 件に対応 6fd2b01（現在の登録 id への ACK の確認、接続先の照合、stop の後始末、後始末の失敗の報告）、運用文書に再起動と切替の違いを追記（br/br-g-e2e-37）
 
 対象: worktree `wt-br-g-e2e-37`、branch `br/br-g-e2e-37`。試験コードの head は 6fd2b01。この追記と `docs/broker-operations.md` の commit はその上に載る。この追記を書いた時点で GitHub の同 branch は 50ba414（6fd2b01 以降は未 push）。push の有無は `git ls-remote https://github.com/unagents/agent-messenger.git refs/heads/br/br-g-e2e-37` で確かめること。`origin` は Gitea の mirror なので push 先にしない。下の追記 12 以前は当時の記録で、食い違う箇所はこの節が最新。
 
