@@ -49,7 +49,7 @@
 
 ### 再開手順
 1. `git ls-remote https://github.com/unagents/agent-messenger.git refs/heads/br/br-f-web-36-min refs/heads/int/broker-recovery-30` で GitHub 側の SHA を読み、local `wt-br-f-web-36` の HEAD と比べる。
-2. `check_messages` で sam の返答を読む。この追記の最終結果（試験の対照、レビュー結果、最終 SHA）は、この commit の push 後に sam へ送る。この行を書いた時点では未送信。送信済みかは会話履歴の `send_message` の記録で確かめ、送信済みなら再送しない。
+2. `check_messages` で sam の返答を読む。この追記の最終結果（試験の対照、レビュー結果、最終 SHA f382fdcf、未実証・判断待ち）は、2026-12-28 01:14 JST に sam（agent-messenger、wlkcok91）へ pull で送信済み。再送しない。この行を書いた時点で返答は届いていない。送信後の読み取りで PR #48 は OPEN・MERGEABLE・CLEAN、head f382fdcf、`closingIssuesReferences` は [36]、Issue #36 は OPEN。この行を直した文書だけの commit が f382fdcf の上に載るので、PR #48 の head は報告した f382fdcf より 1 commit 進んでいる（コードと試験は 62760fcf のまま）。
 3. merge は sam が判断する。こちらでは merge しない。merge された後は、親で build・typecheck・`npm test` の一体回帰を 1 回実行して報告する。
 
 ## 2026-12-28 01 時台 JST 追記 18（#36 Web の当時の記録。最新は上の追記 19）: Web MCP host を復旧済みの親へ最小差分で移し、broker 障害復旧を検証、PR #48 を作成（br/br-f-web-36-min）
