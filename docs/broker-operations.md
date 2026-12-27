@@ -35,6 +35,11 @@
 - `get_broker` は現在の接続先・決まり方・保存済み・発見中の broker を返す。発見は呼ぶたびに 1 回実行する。
 - `set_broker(url, persist?)` の手順: 新 URL の `/health`（2 秒）→ 旧 broker の未読を手元へ退避（`check_messages` で読める）→ 旧 broker に unregister → 新 broker に名前・summary・protocol 宣言を引き継いで登録。新 broker に登録できなければ旧 broker へ戻す。
 - 固定（pin）は `AGENT_MESSENGER_HOST` より優先する。固定先が落ちても猶予（`AGENT_MESSENGER_GRACE_MS`）の間は同じ URL を再試行し、猶予が尽きたら固定を外して通常の解決順で別の broker に移る。固定先が復帰しても自動では戻らない。
+- 指定した broker の方針（`AGENT_MESSENGER_BROKER_POLICY`、ライブラリは `MessengerClientOptions.brokerPolicy`。優先順は option → 環境変数 → 既定 `strict`）。指定した broker とは、`set_broker` の固定、`AGENT_MESSENGER_HOST`、ライブラリの `brokers` の事。
+  - `strict`（既定、設定が無かった頃と同じ）: 指定先だけを使う。応答しなくても発見やローカル broker へは進まず、同じ指定先を再試行する（接続後の `set_broker` の固定だけは、上のとおり猶予後に外れる）。
+  - `preferred`: 指定先を、固定 → `AGENT_MESSENGER_HOST` → `brokers`（書いた順）の順に `/health` で確かめ、最初に応答した物を使う。応答しない物は飛ばし、どれも応答しない時だけ、保存済み（`brokers` 指定時は除く）→ 発見 → ローカルへ進む。ローカル broker を起動するのは `autoStartBroker` が許す時だけ（方針は起動の権限を増やさない）。
+  - `preferred` でも迂回しない場合: 指定先が `/health` に 401 / 403 を返す（`UNAUTHORIZED`）、または broker の応答でない物を返す（`BROKER_UNREACHABLE`）。他に使える指定先が無ければ、発見やローカルへ進まずエラーにする。`close()` の後は解決も登録もしない。
+  - 戻り方の規約: 移った先の broker が動いている間は、指定先が復帰しても自動では戻らない。次に再解決が起きた時（移った先が猶予を超えて落ちた時、`set_broker()`）は、また指定先から順に確かめる。
 - `set_broker()`（url 省略）は固定を外して再解決する。`persist: true` を付けると保存した接続先（`client.json`）を書き換える（url 省略時は削除）。
 - エラー: `INVALID_BROKER_URL` / `BROKER_UNREACHABLE`（変更なし）/ `BROKER_SWITCH_FAILED`（旧 broker に復帰）/ `BROKER_SWITCH_BUSY` / `SAVE_FAILED`（切替自体は成功）。
 - ライブラリ: `MessengerClient.getBroker()` / `setBroker(url?, { persist? })`。Nuxt の `useMessenger()` からも同じ。

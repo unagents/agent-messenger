@@ -41,6 +41,9 @@ export type Logger = (msg: string) => void;
 /** `config.json brokers` deprecation is logged once per file and process. */
 const warnedLegacyConfig = new Set<string>();
 
+/** One `/health` per named broker under the `preferred` policy (asked in order, so at most this long each). */
+const NAMED_HEALTH_TIMEOUT_MS = 1500;
+
 /**
  * Find the broker and set the client URL.
  *
@@ -54,6 +57,13 @@ const warnedLegacyConfig = new Set<string>();
  *               (no `events` in `/health` features) is skipped unless every one found is old; a broker whose
  *               `/health` does not answer as a broker is skipped (none usable: go on to 4; only 401/403: UNAUTHORIZED)
  *   4. local    127.0.0.1:PORT (caller may auto-launch)
+ *
+ * Policy (`cfg.brokerPolicy`, Issue #35). `strict` (default): as above, a named broker (0, 1, `options.brokers`) is
+ * returned or fails without looking further. `preferred`: each named broker's `/health` is asked first, in the order
+ * 0, 1, `options.brokers`; one that does not answer is skipped, and when none answers the resolution goes on to the
+ * following steps (2 saved unless `options.brokers` is given, 3, 4). A named broker that answers 401 / 403 or not as
+ * a broker is neither taken nor gone around: when no other named broker is usable, UNAUTHORIZED / BROKER_UNREACHABLE.
+ * The judgement is `checkCandidate` (#33), not a copy of it.
  */
 export async function resolveBroker(
   cfg: ClientConfig,
@@ -69,8 +79,38 @@ export async function resolveBroker(
     return r;
   };
 
+  const preferred = cfg.brokerPolicy === "preferred";
+  /** preferred: named brokers that answered, but not as a broker we may use (never gone around) */
+  const refused: string[] = [];
+  const notBroker: string[] = [];
+  /** Is this named broker taken? strict: always (as before). preferred: only when it answers as a broker. */
+  const takeNamed = async (url: string, what: string): Promise<boolean> => {
+    if (!preferred) return true;
+    const c = await checkCandidate(broker, url, NAMED_HEALTH_TIMEOUT_MS);
+    if (c.kind === "ok") return true;
+    if (c.kind === "unreachable") {
+      log(`named broker (${what}) not reachable: ${url} (policy preferred: trying the next candidate)`);
+    } else if (c.kind === "unauthorized") {
+      refused.push(url);
+      log(`named broker (${what}) ${url} answered /health with ${c.status}: not usable, not gone around`);
+    } else {
+      notBroker.push(url);
+      log(`named broker (${what}) ${url} answered /health with ${c.status}, not a broker's answer: not usable, not gone around`);
+    }
+    return false;
+  };
+  /** preferred, no named broker taken: one that answered and refused us ends the resolution here */
+  const failRefused = () => {
+    if (refused.length) {
+      throw new CodedError(`UNAUTHORIZED: named broker refused /health (401/403): ${refused.join(", ")}`, "UNAUTHORIZED");
+    }
+    if (notBroker.length) {
+      throw new CodedError(`BROKER_UNREACHABLE: named broker did not answer /health as a broker: ${notBroker.join(", ")}`, "BROKER_UNREACHABLE");
+    }
+  };
+
   // 0. pinned by set_broker (the caller decides when a pin is dropped)
-  if (pin) {
+  if (pin && (await takeNamed(pin, "set_broker"))) {
     const host = hostOf(pin);
     return done({ url: pin, host, source: "set_broker", kind: "set_broker", isLocal: isLocalHost(host) });
   }
@@ -78,7 +118,7 @@ export async function resolveBroker(
   // 1. explicit
   if (cfg.host) {
     const url = `http://${cfg.host}:${cfg.port}`;
-    return done({ url, host: cfg.host, source: "env", kind: "env", isLocal: isLocalHost(cfg.host) });
+    if (await takeNamed(url, "env")) return done({ url, host: cfg.host, source: "env", kind: "env", isLocal: isLocalHost(cfg.host) });
   }
 
   // 2. saved: client.json, then the legacy config file (or the library option)
@@ -99,8 +139,9 @@ export async function resolveBroker(
   } else {
     for (const s of brokers) candidates.push({ url: normalizeBrokerUrl(s, cfg.port), source: "config (options)" });
   }
+  if (!named) failRefused();
   for (const c of candidates) {
-    if (await broker.health(c.url, 1500)) {
+    if (named && preferred ? await takeNamed(c.url, "options.brokers") : await broker.health(c.url, 1500)) {
       if (c.source.startsWith("config ") && c.source !== "config (options)" && !warnedLegacyConfig.has(cfg.configFile)) {
         warnedLegacyConfig.add(cfg.configFile);
         log("config.json brokers is deprecated; use set_broker(url, persist: true)");
@@ -108,10 +149,12 @@ export async function resolveBroker(
       const host = hostOf(c.url);
       return done({ url: c.url, host, source: c.source, kind: "saved", isLocal: isLocalHost(host) });
     }
-    log(`${c.source.startsWith("saved") ? "saved" : "config"} broker not reachable: ${c.url}`);
+    if (!(named && preferred)) log(`${c.source.startsWith("saved") ? "saved" : "config"} broker not reachable: ${c.url}`);
   }
+  if (named) failRefused();
   // options.brokers names the broker (like env and set_broker): never go on to another one (design 形122 (2), 7 章)
-  if (named) {
+  // preferred: none of the named brokers answers, so discovery and the local step may be taken (Issue #35)
+  if (named && !preferred) {
     throw new CodedError(
       `BROKER_UNREACHABLE: none of the named brokers (options.brokers) is reachable: ${candidates.filter((c) => c.source === "config (options)").map((c) => c.url).join(", ")}`,
       "BROKER_UNREACHABLE"

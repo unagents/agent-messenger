@@ -76,6 +76,12 @@ export interface MessengerClientOptions {
   /** Spawn a local broker when none is running (default false; startClient passes true). */
   autoStartBroker?: boolean;
   /**
+   * What to do when a named broker (set_broker, `AGENT_MESSENGER_HOST`, `brokers`) does not answer: `strict` (default)
+   * keeps to it; `preferred` goes on to discovery and the local broker (started only with autoStartBroker) when no
+   * named broker answers. Wins over `AGENT_MESSENGER_BROKER_POLICY`. See `BrokerPolicy` (Issue #35).
+   */
+  brokerPolicy?: NonNullable<ClientConfig["brokerPolicy"]>;
+  /**
    * Stdio host only (with autoStartBroker): a local broker named by `AGENT_MESSENGER_HOST` that does not answer is
    * started as before (design UC5). Without it the named broker is never started: BROKER_UNREACHABLE (形123 (5)).
    * Library users do not pass this.
@@ -252,7 +258,10 @@ async function ensureBroker(
 export function createMessengerClient(options: MessengerClientOptions = {}): MessengerClient {
   const env: Env = options.env ?? (process.env as Env);
   const log: Logger = options.log ?? ((msg: string) => console.error(`[agent-messenger] ${msg}`));
-  const cfg: ClientConfig = options.config ?? loadConfig(env, options.log); // 形97 (5): the caller's log, else stderr
+  const cfg0: ClientConfig = options.config ?? loadConfig(env, options.log); // 形97 (5): the caller's log, else stderr
+  // options.brokerPolicy wins over AGENT_MESSENGER_BROKER_POLICY; anything but "preferred" is strict (Issue #35)
+  const cfg: ClientConfig =
+    options.brokerPolicy === undefined ? cfg0 : { ...cfg0, brokerPolicy: options.brokerPolicy === "preferred" ? "preferred" : "strict" };
   const autoStart = options.autoStartBroker === true;
   /** a broker named by AGENT_MESSENGER_HOST is named like options.brokers, except for the stdio host (UC5) */
   const envNamed = options.startEnvLocalBroker !== true;

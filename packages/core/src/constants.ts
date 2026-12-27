@@ -51,6 +51,8 @@ export const DEFAULT_BROKER_CMD = "npx -y @unagents/messenger broker";
  */
 export const FALLBACK_ENV = "AGENT_MESSENGER_FALLBACK";
 export const GRACE_MS_ENV = "AGENT_MESSENGER_GRACE_MS";
+/** Policy for a named broker that does not answer: `strict` (default) or `preferred` (Issue #35). Client-only. */
+export const BROKER_POLICY_ENV = "AGENT_MESSENGER_BROKER_POLICY";
 
 /** How long the previous broker URL is retried after a failure before the client re-resolves. */
 export const DEFAULT_GRACE_MS = 30000;
