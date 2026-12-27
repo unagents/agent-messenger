@@ -5,7 +5,7 @@ import { errorMessage, protocolErrorCode } from "../protocol-error.js";
 import { getProtocol, listPeers, parseMeta, planOutgoing, setProtocol, unsetProtocol } from "../protocols.js";
 import { isMissingRoute, isPeerDown, peerDownNotice, postUnwatch, postWatch, unsupportedMessage, UNWATCH_ROUTE, WATCH_ROUTE } from "../peer-watch.js";
 import { normalizeVersion } from "../semver.js";
-import { pushBodyError } from "../constants.js";
+import { pushBodyError, sendAnswerError, sendUnconfirmedText } from "../constants.js";
 import { VERSION } from "../version.js";
 import type { ToolDef, ToolResult } from "./types.js";
 import { CALL_CANCELLED_TEXT } from "./toolset.js";
@@ -43,6 +43,13 @@ Tools:
 
 function text(t: string, isError = false): ToolResult {
   return isError ? { content: [{ type: "text", text: t }], isError: true } : { content: [{ type: "text", text: t }] };
+}
+
+/** A send whose request left and got no answer: said as SEND_UNCONFIRMED, never resent (Issue #36). Any other failure is thrown on. */
+function sendFailure(e: unknown) {
+  const unconfirmed = sendUnconfirmedText(e);
+  if (unconfirmed === undefined) throw e;
+  return text(`Failed to send: ${unconfirmed}`, true);
 }
 
 /** A protocol error (`<CODE>: ...`) is the tool's answer, not a crash. */
@@ -188,14 +195,22 @@ export const TOOL_DEFS: readonly ToolDef[] = [
         // refuse a too-long push before sending (an old broker would take it); a broker refusal is shown as is below
         const tooLong = pushBodyError(delivery, plan.text);
         if (tooLong !== undefined) return text(`Failed to send: ${tooLong}`, true);
-        const r = await ctx.broker.post("/send-message", {
-          from_id: ctx.peer.id ?? undefined,
-          from_name: ctx.peer.name,
-          to,
-          text: plan.text,
-          mode: delivery,
-          ...(plan.meta === undefined ? {} : { meta: plan.meta }),
-        });
+        let r;
+        try {
+          r = await ctx.broker.post("/send-message", {
+            from_id: ctx.peer.id ?? undefined,
+            from_name: ctx.peer.name,
+            to,
+            text: plan.text,
+            mode: delivery,
+            ...(plan.meta === undefined ? {} : { meta: plan.meta }),
+          });
+          // a 2xx that is not an answer of the protocol is not a success (Issue #36)
+          const bad = sendAnswerError(r);
+          if (bad !== undefined) throw bad;
+        } catch (e) {
+          return sendFailure(e);
+        }
         if (!r.ok) return text(`Failed to send: ${r.error}`, true);
         const label = r.to_name ? `${r.to_name} (${r.to_id})` : r.to_id;
         const sent = `Message sent to ${label} (delivery: ${delivery}).${plan.warning ? `\n${plan.warning}` : ""}`;
@@ -224,13 +239,20 @@ export const TOOL_DEFS: readonly ToolDef[] = [
     },
     requiresRegistration: true,
     async handler(args, ctx) {
-      const r = await ctx.broker.post("/send-message", {
-        from_id: ctx.peer.id ?? undefined,
-        from_name: ctx.peer.name,
-        to: String(args.to),
-        text: args.subject === undefined ? "" : String(args.subject),
-        mode: "ping",
-      });
+      let r;
+      try {
+        r = await ctx.broker.post("/send-message", {
+          from_id: ctx.peer.id ?? undefined,
+          from_name: ctx.peer.name,
+          to: String(args.to),
+          text: args.subject === undefined ? "" : String(args.subject),
+          mode: "ping",
+        });
+        const bad = sendAnswerError(r);
+        if (bad !== undefined) throw bad;
+      } catch (e) {
+        return sendFailure(e);
+      }
       if (!r.ok) return text(`Failed to send: ${r.error}`, true);
       const label = r.to_name ? `${r.to_name} (${r.to_id})` : r.to_id;
       return text(`Ping sent to ${label}.`);

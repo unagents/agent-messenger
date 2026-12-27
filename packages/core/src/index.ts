@@ -7,7 +7,7 @@ export { resolveBroker, discoverBrokers, readConfigBrokers, normalizeBrokerUrl, 
 export type { ResolvedBroker, DiscoveredBroker, BrokerKind, Logger } from "./resolve.js";
 export { readSavedBroker, writeSavedBroker } from "./saved-broker.js";
 export { VERSION } from "./version.js";
-export { createMessengerClient, BROKER_START_FAILED, BROKER_TOO_OLD, BROKER_UNREACHABLE, CLOSED, NOT_CONNECTED, PROTOCOL_LOAD_FAILED } from "./messenger.js";
+export { createMessengerClient, BROKER_START_FAILED, BROKER_TOO_OLD, BROKER_UNREACHABLE, CLOSED, NOT_CONNECTED, PROTOCOL_LOAD_FAILED, SEND_UNCONFIRMED } from "./messenger.js";
 export { AgentMessenger } from "./agent-messenger.js";
 export { loadProtocol } from "./load.js";
 export type { LoadedDefinition, LoadProtocolOptions } from "./load.js";
