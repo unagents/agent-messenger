@@ -10,7 +10,7 @@ import { MeshPeerTable, meshExpireMs } from "./mesh-peers.js";
 import { createBrokerApp } from "./http.js";
 import { EventHub } from "./events.js";
 import { buildAnnounce, localAddresses, newNonce, probeBrokers, sendAnnounce, sendTargets, startDiscoveryResponder } from "./discovery.js";
-import { relayUndelivered } from "./relay.js";
+import { assertHandoverTarget, hasRelayable, relayUndelivered } from "./relay.js";
 import { log } from "./log.js";
 import pkg from "../package.json" with { type: "json" };
 
@@ -210,12 +210,26 @@ export async function startBroker(options: BrokerOptions & { keepaliveMs?: numbe
         // not ourselves (our own responder answers too) and not another fallback (two fallbacks must not relay into each other)
         const other = found.find((b) => !b.fallback && !(b.port === port && mine.has(b.host)));
         if (!other || closed) return;
-        log.info(`fallback: found broker ${other.id} at ${other.url} — relaying messages and exiting`);
-        await relayUndelivered(state, other.url, cfg.token);
+        // health or auth failure throws: do not relay and do not exit
+        await assertHandoverTarget(other.url, cfg.token);
+        if (closed) return;
+        log.info(`fallback: found broker ${other.id} at ${other.url} — relaying messages`);
+        // accept new messages during the POST; relayUndelivered only drops the confirmed snapshot
+        await relayUndelivered(state, other.url, cfg.token, cfg.id);
+        if (closed) return;
+        // refuse only for the exit check, then re-check so a message that landed is not abandoned
+        state.draining = true;
+        if (hasRelayable(state)) {
+          state.draining = false;
+          log.warn(`fallback: relay to ${other.url} left messages behind — staying up`);
+          return;
+        }
         await close();
         log.info("fallback: done");
         onSupersede?.(other.url);
       } catch (e) {
+        // a throw after the exit check must not leave sends refused
+        state.draining = false;
         log.warn(`fallback: ${(e as Error).message} — will retry`);
       } finally {
         busy = false;

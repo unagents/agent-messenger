@@ -25,6 +25,8 @@ export interface BrokerStateFile {
   held?: HeldMessage[];
   /** Design 形97 (1): when a takeover gave a direct peer its current process (形88 `taken_at`; id -> ISO time). */
   taken_at?: Record<string, string>;
+  /** Relay identities already accepted (`<broker id>:<message id>`). Absent on older files. */
+  relay_keys?: string[];
 }
 
 /** One wait-ledger entry: `watcher_id` waits for a reply from `target_id`. */
@@ -73,6 +75,10 @@ export class BrokerState {
   readonly takenAt = new Map<string, string>();
   /** Read receipt bookkeeping by message id (see `BrokerHandlers.checkReceipts`). */
   readonly receipts = new Map<number, ReceiptTrack>();
+  /** Relay `mesh_key`s already accepted. Capped; persisted so a restart does not deliver the same relay twice. */
+  relayKeys: string[] = [];
+  /** Set while a fallback is in the last step before exit. New sends are refused (retriable), not accepted. */
+  draining = false;
 
   private saveTimer: NodeJS.Timeout | null = null;
 
@@ -111,6 +117,7 @@ export class BrokerState {
       for (const [id, at] of Object.entries(raw.taken_at && typeof raw.taken_at === "object" ? raw.taken_at : {})) {
         if (typeof at === "string") this.takenAt.set(id, at);
       }
+      this.relayKeys = (Array.isArray(raw.relay_keys) ? raw.relay_keys : []).filter((k) => typeof k === "string").slice(-4000);
       for (const sp of raw.protocols ?? []) {
         if (sp && typeof sp.name === "string" && typeof sp.version === "string") this.protocols.set(`${sp.name}@${sp.version}`, sp);
       }
@@ -151,6 +158,7 @@ export class BrokerState {
         ...(this.moves.length ? { moves: this.moves } : {}),
         ...(this.takenAt.size ? { taken_at: Object.fromEntries(this.takenAt) } : {}),
         ...(this.receipts.size ? { receipts: [...this.receipts.values()] } : {}),
+        ...(this.relayKeys.length ? { relay_keys: this.relayKeys } : {}),
       };
       writeFileSync(tmp, JSON.stringify(snapshot, null, 1));
       renameSync(tmp, this.file);

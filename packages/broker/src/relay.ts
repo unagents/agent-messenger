@@ -1,9 +1,17 @@
-import type { RelayedMessage, RelayMessagesResponse, SendMessageResponse } from "@unagents/messenger-protocol";
+import type { Message, RelayedMessage, RelayItemStatus, RelayMessagesResponse, SendMessageResponse } from "@unagents/messenger-protocol";
 import { RELAY_ROUTE } from "@unagents/messenger-protocol";
 import { log } from "./log.js";
 import type { BrokerState } from "./state.js";
 
 const TIMEOUT_MS = 5000;
+
+type TrackKind = "msg" | "held" | "pending";
+
+interface Track {
+  id: number;
+  kind: TrackKind;
+  item: RelayedMessage;
+}
 
 async function post(url: string, path: string, token: string, body: unknown): Promise<Response> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
@@ -12,59 +20,167 @@ async function post(url: string, path: string, token: string, body: unknown): Pr
 }
 
 /**
- * Hand the undelivered messages of `state` to the broker at `url`, then drop them locally.
- * Throws (state untouched) when the target cannot be reached, so the caller retries later.
- *
- * Recipients are sent by name: peer ids are broker-local. A message whose recipient has no name cannot
- * be addressed on another broker and is dropped (counted in the result).
- * A target without `/relay-messages` (older broker, 404) gets `/send-message` by name instead, which
- * only reaches peers that are already registered there.
+ * Refuse handover when the discovered broker is not actually usable.
+ * Throws (caller retries, does not exit) on health failure or 401/403.
+ * An older or open broker that answers 200 is accepted; token mismatch is only visible as 401/403.
  */
-export async function relayUndelivered(
-  state: BrokerState,
-  url: string,
-  token: string
-): Promise<{ sent: number; dropped: number }> {
-  const items: RelayedMessage[] = [];
-  let dropped = 0;
+export async function assertHandoverTarget(url: string, token: string): Promise<void> {
+  const health = await fetch(`${url}/health`, { signal: AbortSignal.timeout(TIMEOUT_MS) });
+  if (!health.ok) throw new Error(`handover target health failed: ${health.status}`);
+  const body = (await health.json().catch(() => null)) as { status?: string } | null;
+  if (!body || body.status !== "ok") throw new Error("handover target health is not ok");
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const auth = await fetch(`${url}/list-peers`, {
+    method: "POST",
+    headers,
+    body: "{}",
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  });
+  if (auth.status === 401 || auth.status === 403) throw new Error(`handover target auth failed: ${auth.status}`);
+  if (!auth.ok) throw new Error(`handover target list-peers failed: ${auth.status}`);
+}
+
+/** Named undelivered messages that still need a confirmed relay. Held is not relayed (tasks 2.6). */
+export function hasRelayable(state: BrokerState): boolean {
+  for (const m of state.messages) {
+    if (m.delivered !== 0) continue;
+    if (state.peers.get(m.to_id)?.name) return true;
+  }
+  return state.pending.some((p) => !!p.to_name);
+}
+
+function toItem(m: Message, toName: string, toHostname: string | undefined, brokerId: string): RelayedMessage {
+  // Keep an identity another broker already used. A fresh `<local broker>:<local id>` would look new and be delivered again.
+  const mesh_key = m.mesh_key || (brokerId ? `${brokerId}:${m.id}` : undefined);
+  return {
+    from_id: m.from_id,
+    from_name: m.from_name,
+    to_name: toName,
+    ...(toHostname ? { to_hostname: toHostname } : {}),
+    text: m.text,
+    mode: m.mode ?? "pull",
+    sent_at: m.sent_at,
+    ...(m.meta ? { meta: m.meta } : {}),
+    ...(m.envelope ? { envelope: m.envelope } : {}),
+    ...(mesh_key ? { mesh_key } : {}),
+  };
+}
+
+/**
+ * Snapshot what can be addressed right now. Nameless undelivered messages cannot be addressed on
+ * another broker and are dropped locally (same as before). Messages accepted while the POST is in
+ * flight are not in this snapshot and are left in place.
+ */
+function collect(state: BrokerState, brokerId: string): { tracks: Track[]; localDropped: number } {
+  const tracks: Track[] = [];
+  const nameless: number[] = [];
   for (const m of state.messages) {
     if (m.delivered !== 0) continue;
     const peer = state.peers.get(m.to_id);
     if (!peer?.name) {
-      dropped++;
+      nameless.push(m.id);
       continue;
     }
-    items.push({
-      from_id: m.from_id,
-      from_name: m.from_name,
-      to_name: peer.name,
-      to_hostname: peer.hostname,
-      text: m.text,
-      mode: m.mode ?? "pull",
-      sent_at: m.sent_at,
-      ...(m.meta ? { meta: m.meta } : {}),
-      ...(m.envelope ? { envelope: m.envelope } : {}),
-    });
+    tracks.push({ id: m.id, kind: "msg", item: toItem(m, peer.name, peer.hostname, brokerId) });
+  }
+  if (nameless.length) {
+    const gone = new Set(nameless);
+    state.messages = state.messages.filter((m) => !gone.has(m.id));
+  }
+  // Held is intentionally not in the snapshot (tasks 2.6 / held.test.ts). A handover does not move it.
+  for (const p of state.pending) {
+    if (!p.to_name) continue;
+    const mesh_key = p.mesh_key || (brokerId ? `${brokerId}:p:${p.sent_at}:${p.text}` : undefined);
+    tracks.push({ id: -1, kind: "pending", item: { ...p, ...(mesh_key ? { mesh_key } : {}) } });
+  }
+  return { tracks, localDropped: nameless.length };
+}
+
+function dropConfirmed(state: BrokerState, tracks: Track[], ok: (index: number) => boolean): number {
+  const msg = new Set<number>();
+  const held = new Set<number>();
+  const pending = new Set<RelayedMessage>();
+  tracks.forEach((t, i) => {
+    if (!ok(i)) return;
+    if (t.kind === "msg") msg.add(t.id);
+    else if (t.kind === "held") held.add(t.id);
+    else pending.add(t.item);
+  });
+  if (msg.size) state.messages = state.messages.filter((m) => !msg.has(m.id));
+  if (held.size) state.held = state.held.filter((h) => !held.has(h.message.id));
+  if (pending.size) state.pending = state.pending.filter((p) => ![...pending].some((q) => q.mesh_key && q.mesh_key === p.mesh_key || q === p || (q.to_name === p.to_name && q.text === p.text && q.sent_at === p.sent_at && q.from_id === p.from_id)));
+  return msg.size + held.size + pending.size;
+}
+
+function confirmedStatus(s: RelayItemStatus | undefined): boolean {
+  return s === "delivered" || s === "queued" || s === "duplicate";
+}
+
+/**
+ * Hand one snapshot of undelivered messages (not held; tasks 2.6) to `url`.
+ * Deletes only items whose acceptance was confirmed. A message that arrives during the POST stays.
+ *
+ * Compatibility: a broker that omits `items` (or answers 404 and is reached via `/send-message`)
+ * cannot say which item failed. If `dropped > 0` and there is no per-item result, nothing from the
+ * snapshot is deleted and the caller must not exit. A lost HTTP response is the same: the item stays
+ * and a retry may duplicate it on a broker that does not understand `mesh_key`. This is not exactly-once.
+ */
+export async function relayUndelivered(
+  state: BrokerState,
+  url: string,
+  token: string,
+  brokerId = ""
+): Promise<{ sent: number; dropped: number }> {
+  const { tracks, localDropped } = collect(state, brokerId);
+  let dropped = localDropped;
+  let sent = 0;
+  if (!tracks.length) {
+    if (localDropped) state.scheduleSave();
+    log.info(`relayed 0 message(s) to ${url} (${dropped} dropped: recipient without name or refused)`);
+    return { sent, dropped };
   }
 
-  let sent = 0;
-  if (items.length) {
-    const res = await post(url, RELAY_ROUTE, token, { messages: items });
-    if (res.ok) {
-      const r = (await res.json()) as RelayMessagesResponse;
-      sent = r.delivered + r.queued;
-      dropped += r.dropped;
-    } else if (res.status === 404) {
-      for (const it of items) {
-        const r = await post(url, "/send-message", token, { to: it.to_name, from_id: it.from_id, from_name: it.from_name, text: it.text, mode: it.mode, meta: it.meta });
-        if (r.ok && ((await r.json()) as SendMessageResponse).ok) sent++;
-        else dropped++;
-      }
+  const items = tracks.map((t) => t.item);
+  const res = await post(url, RELAY_ROUTE, token, { messages: items });
+  if (res.ok) {
+    const r = (await res.json()) as RelayMessagesResponse;
+    sent = r.delivered + r.queued;
+    dropped += r.dropped;
+    const perItem = Array.isArray(r.items) && r.items.length === tracks.length ? r.items : null;
+    if (perItem) {
+      dropConfirmed(state, tracks, (i) => confirmedStatus(perItem[i]));
+    } else if ((r.dropped ?? 0) === 0 && (r.delivered ?? 0) + (r.queued ?? 0) === tracks.length) {
+      // older broker: counts say the whole snapshot was accepted. Do not touch messages that arrived later.
+      dropConfirmed(state, tracks, () => true);
     } else {
-      throw new Error(`relay to ${url} failed: ${res.status} ${await res.text()}`);
+      // partial or unreadable: keep the snapshot. Retry may duplicate on a broker without mesh_key.
+      log.warn(`relay to ${url}: incomplete without per-item results (delivered=${r.delivered} queued=${r.queued} dropped=${r.dropped}); keeping snapshot`);
     }
+  } else if (res.status === 404) {
+    // older broker: each /send-message is its own confirmation. A lost response keeps that item.
+    // The target does not know mesh_key, so a retry of a lost-but-accepted send can duplicate.
+    const ok = new Array<boolean>(tracks.length).fill(false);
+    for (let i = 0; i < tracks.length; i++) {
+      const it = tracks[i]!.item;
+      const r = await post(url, "/send-message", token, {
+        to: it.to_name,
+        from_id: it.from_id,
+        from_name: it.from_name,
+        text: it.text,
+        mode: it.mode,
+        meta: it.meta,
+        envelope: it.envelope,
+      });
+      if (r.ok && ((await r.json()) as SendMessageResponse).ok) {
+        ok[i] = true;
+        sent++;
+      } else dropped++;
+    }
+    dropConfirmed(state, tracks, (i) => ok[i] === true);
+  } else {
+    throw new Error(`relay to ${url} failed: ${res.status} ${await res.text()}`);
   }
-  state.messages = state.messages.filter((m) => m.delivered !== 0);
   state.scheduleSave();
   log.info(`relayed ${sent} message(s) to ${url} (${dropped} dropped: recipient without name or refused)`);
   return { sent, dropped };

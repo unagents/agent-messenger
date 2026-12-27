@@ -834,6 +834,8 @@ export class BrokerHandlers {
   }
 
   sendMessage(body: SendMessageRequest): SendMessageResponse {
+    // fallback is leaving: do not accept a message that the in-flight handover snapshot cannot include
+    if (this.state.draining) return { ok: false, error: "broker is handing over; retry against the permanent broker" };
     // a body-less message is never queued (issue #2: an old client sent a missing body as "undefined"); ping text may be empty
     const rawText: unknown = body.text;
     if (rawText !== undefined && typeof rawText !== "string") throw new BadRequestError("invalid text: expected a string");
@@ -1052,7 +1054,7 @@ export class BrokerHandlers {
 
   // --- relay from a fallback broker ---
 
-  /** Queue a message for `peerId` exactly like `sendMessage` does. */
+  /** Queue a message for `peerId` exactly like `sendMessage` does. Remembers `mesh_key` so a retry is a duplicate. */
   private enqueue(peerId: string, m: RelayedMessage): void {
     const meta = m.meta === undefined ? null : checkMeta(m.meta);
     // a bad envelope is dropped (like a bad meta); the message itself is still queued
@@ -1069,9 +1071,23 @@ export class BrokerHandlers {
       sent_at: m.sent_at,
       delivered: 0,
       acknowledged: 0,
+      ...(m.mesh_key ? { mesh_key: m.mesh_key } : {}),
       ...(meta ? { meta } : {}),
       ...(envelope ? { envelope } : {}),
     });
+    this.rememberRelayKey(m.mesh_key);
+  }
+
+  /** True when this broker already accepted `key` (queued, pending, or remembered after delivery). */
+  private relaySeen(key: string | undefined): boolean {
+    if (!key) return false;
+    return this.state.relayKeys.includes(key) || this.state.messages.some((x) => x.mesh_key === key) || this.state.pending.some((x) => x.mesh_key === key);
+  }
+
+  private rememberRelayKey(key: string | undefined): void {
+    if (!key || this.state.relayKeys.includes(key)) return;
+    this.state.relayKeys.push(key);
+    if (this.state.relayKeys.length > 4000) this.state.relayKeys.splice(0, this.state.relayKeys.length - 4000);
   }
 
   /** Give `peer` the relayed messages that were waiting for its name. */
@@ -1092,10 +1108,18 @@ export class BrokerHandlers {
    */
   relayMessages(body: RelayMessagesRequest): RelayMessagesResponse {
     const res: RelayMessagesResponse = { ok: true, delivered: 0, queued: 0, dropped: 0 };
+    // Per-item results only when the sender sent mesh_key. Older callers (and the existing tests) compare the count object exactly; a broker that omits items cannot say which item failed.
+    const wantItems = (body.messages ?? []).some((m) => typeof m.mesh_key === "string" && m.mesh_key.length > 0);
+    if (wantItems) res.items = [];
     const cutoff = BrokerHandlers.cutoff();
     for (const m of body.messages ?? []) {
+      if (this.relaySeen(m.mesh_key)) {
+        res.items?.push("duplicate");
+        continue;
+      }
       if (!m.to_name) {
         res.dropped++;
+        res.items?.push("dropped");
         continue;
       }
       let cands = [...this.state.peers.values()].filter((p) => p.name === m.to_name && this.isAlive(p, cutoff));
@@ -1103,9 +1127,12 @@ export class BrokerHandlers {
       if (cands.length === 1) {
         this.enqueue(cands[0]!.id, m);
         res.delivered++;
+        res.items?.push("delivered");
       } else {
         this.state.pending.push({ ...m, queued_at: new Date().toISOString() });
+        this.rememberRelayKey(m.mesh_key);
         res.queued++;
+        res.items?.push("queued");
       }
     }
     this.state.scheduleSave();
@@ -1299,7 +1326,8 @@ export class BrokerHandlers {
       const target = this.state.peers.get(m.to_id);
       if (!target || target.origin) continue;
       const key = `${from}:${m.id}`;
-      const dup = this.recentMeshKeys.has(key) || this.state.messages.some((x) => x.mesh_key === key);
+      // relayKeys covers a restart and a fallback handover of the same logical message
+      const dup = this.recentMeshKeys.has(key) || this.state.relayKeys.includes(key) || this.state.messages.some((x) => x.mesh_key === key) || this.state.pending.some((x) => x.mesh_key === key) || this.state.held.some((h) => h.message.mesh_key === key);
       if (!dup) {
         // envelope (design 5.18): the same check as /send-message; a bad one is dropped and the message is queued without it
         const { envelope: rawEnvelope, ...rest } = m;
@@ -1307,6 +1335,8 @@ export class BrokerHandlers {
         if (env && !env.ok) log.warn(`mesh: dropped the envelope of message ${key} (message kept): ${env.error}`);
         this.queue({ ...rest, ...(env?.ok ? { envelope: env.envelope } : {}), id: this.state.nextMsgId++, delivered: 0, acknowledged: 0, mesh_key: key });
         this.recentMeshKeys.add(key);
+        // same identity the fallback relay uses (`<origin broker id>:<id there>`), so a later relay or a restart does not deliver it again
+        this.rememberRelayKey(key);
         this.clearWatchOnReply(m.to_id, m.from_id, m.mode);
         if (this.recentMeshKeys.size > MESH_KEY_MEMORY) this.recentMeshKeys.delete(this.recentMeshKeys.values().next().value!);
       }
