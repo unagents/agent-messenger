@@ -345,6 +345,10 @@ describe("acknowledgements, channel events and unknown-outcome sends at two stdi
       // really a wait that ran out, not a cut connection: the caller waited, and the relay kept the answer that long
       expect(heldSend.sendMs, `held send returned after ${heldSend.sendMs} ms: ${textOf(heldSend.res)}`).toBeGreaterThanOrEqual(4000);
       expect(r.held()[0]!.heldMs, `the relay held the answer: ${JSON.stringify(r.held()[0])}`).toBeGreaterThanOrEqual(4000);
+      // the client's own time limit ended the wait: the client closed the connection, before the relay's HOLD_MS cut
+      expect(r.held()[0]!.closedBy, `who ended the held answer: ${JSON.stringify(r.held()[0])}`).toBe("client");
+      expect(r.held()[0]!.heldMs, "the held answer ended before the relay's own cut").toBeLessThan(HOLD_MS);
+      expect(heldSend.sendMs, "the held send returned before the relay's own cut").toBeLessThan(HOLD_MS);
       expect(cut.sendMs, "the cut answer fails at once").toBeLessThan(4000);
       report.unknownOutcome = {
         cut: { sendMs: cut.sendMs, text: textOf(cut.res).slice(0, 240) },
@@ -375,8 +379,9 @@ describe("acknowledgements, channel events and unknown-outcome sends at two stdi
         await until(() => {
           try {
             if (statSync(stateFile).mtimeMs < lastSendAt) return false;
-            const st = JSON.parse(readFileSync(stateFile, "utf8")) as { messages?: { text?: string }[] };
-            leftInState = (st.messages ?? []).map((m) => String(m.text)).filter((t) => t.startsWith("ev-"));
+            const st = JSON.parse(readFileSync(stateFile, "utf8")) as { messages?: { text?: string }[]; held?: { message?: { text?: string } }[] };
+            // a message kept for a name (`held`) is still at the broker: it counts as left too
+            leftInState = [...(st.messages ?? []), ...(st.held ?? []).map((h) => h.message ?? {})].map((m) => String(m.text)).filter((t) => t.startsWith("ev-"));
             return leftInState.length === 0;
           } catch {
             return false;
