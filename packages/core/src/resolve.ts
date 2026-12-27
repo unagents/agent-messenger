@@ -2,8 +2,9 @@ import { createSocket } from "node:dgram";
 import { readFileSync } from "node:fs";
 import { networkInterfaces } from "node:os";
 import type { DiscoveryReply } from "@unagents/messenger-protocol";
-import { DEFAULT_HTTP_PORT, DISCOVERY_BROADCAST_ADDR, FEATURE_EVENTS, DISCOVERY_KEY, DISCOVERY_PROBE_VALUE, DISCOVERY_REPLY_VALUE } from "./constants.js";
+import { DEFAULT_HTTP_PORT, DISCOVERY_BROADCAST_ADDR, DISCOVERY_KEY, DISCOVERY_PROBE_VALUE, DISCOVERY_REPLY_VALUE } from "./constants.js";
 import type { BrokerClient } from "./broker.js";
+import { checkCandidate } from "./candidate.js";
 import type { ClientConfig } from "./config.js";
 import { isLocalHost } from "./config.js";
 import { CodedError } from "./peer.js";
@@ -50,7 +51,8 @@ const warnedLegacyConfig = new Set<string>();
  *               A non-empty `options.brokers` names the broker: when none of them answers, BROKER_UNREACHABLE
  *               (no saved choice, no discovery, no local; design 形122 (2))
  *   3. discover UDP probe: a real broker beats a fallback, a mesh broker beats a non-mesh one; an old broker
- *               (no `events` in `/health` features) is skipped unless every one found is old
+ *               (no `events` in `/health` features) is skipped unless every one found is old; a broker whose
+ *               `/health` does not answer as a broker is skipped (none usable: go on to 4; only 401/403: UNAUTHORIZED)
  *   4. local    127.0.0.1:PORT (caller may auto-launch)
  */
 export async function resolveBroker(
@@ -122,7 +124,7 @@ export async function resolveBroker(
     if (found.length) {
       // a real broker beats a fallback, a mesh broker beats a plain one; discoverBrokers sorts them first
       const b = await pickDiscovered(found, broker, log);
-      return done({ url: b.url, host: b.host, source: `discovery (${b.id})`, kind: "discovery", isLocal: isLocalHost(b.host) });
+      if (b) return done({ url: b.url, host: b.host, source: `discovery (${b.id})`, kind: "discovery", isLocal: isLocalHost(b.host) });
     }
     log("discovery: no broker answered");
   }
@@ -132,24 +134,54 @@ export async function resolveBroker(
   return done({ url, host: "127.0.0.1", source: "local fallback", kind: "fallback", isLocal: true });
 }
 
+/** One `/health` per discovery candidate; all are asked at once, so the whole pick takes at most this long. */
+const DISCOVERY_HEALTH_TIMEOUT_MS = 1500;
+
 /**
- * Discovery only (design 形120 (3)): skip an old broker (`/health` answered without `events` in `features`) and take
- * the next one. If every broker found is old, the first one is used as before, so the start fails with BROKER_TOO_OLD.
- * A broker whose `/health` does not answer is not known to be old and is taken as before.
+ * Discovery only (design 形120 (3), Issue #33). A UDP reply alone does not make a broker alive: every candidate's
+ * `/health` is asked (`checkCandidate`, all at once, bounded by DISCOVERY_HEALTH_TIMEOUT_MS), then in rank order:
+ *
+ *   1. the first candidate that answers as a broker with `events` is taken;
+ *   2. else, if one answered as an old broker (no `events` in `features`), the first old one is used as before, so
+ *      the start fails with BROKER_TOO_OLD;
+ *   3. else, if one answered 401 / 403, UNAUTHORIZED is thrown: it is alive and refuses us, which is not "down", so
+ *      the local fallback is not taken instead of it;
+ *   4. else `null`: nothing usable (no answer, or not a broker's answer); the caller goes on to the local step.
+ *
+ * A candidate that does not answer, or answers something else, is skipped and logged.
  */
-async function pickDiscovered(found: DiscoveredBroker[], broker: BrokerClient, log: Logger): Promise<DiscoveredBroker> {
+async function pickDiscovered(found: DiscoveredBroker[], broker: BrokerClient, log: Logger): Promise<DiscoveredBroker | null> {
+  const checks = await Promise.all(found.map((b) => checkCandidate(broker, b.url, DISCOVERY_HEALTH_TIMEOUT_MS)));
   const old: DiscoveredBroker[] = [];
-  for (const b of found) {
-    const h = await broker.health(b.url, 1500);
-    if (h && !(Array.isArray(h.features) && h.features.includes(FEATURE_EVENTS))) {
-      old.push(b);
-      continue;
+  const refused: DiscoveredBroker[] = [];
+  for (let i = 0; i < found.length; i++) {
+    const b = found[i];
+    const c = checks[i];
+    if (c.kind === "ok") {
+      if (!c.events) {
+        old.push(b);
+        continue;
+      }
+      for (const o of old) log(`discovery: skipped old broker ${o.url} (${o.id}; no events in /health features)`);
+      return b;
     }
-    for (const o of old) log(`discovery: skipped old broker ${o.url} (${o.id}; no events in /health features)`);
-    return b;
+    if (c.kind === "unauthorized") {
+      refused.push(b);
+      log(`discovery: ${b.url} (${b.id}) answered /health with ${c.status}: not usable`);
+    } else if (c.kind === "invalid") {
+      log(`discovery: skipped ${b.url} (${b.id}; /health answered ${c.status}, not a broker's answer)`);
+    } else {
+      log(`discovery: skipped ${b.url} (${b.id}; /health did not answer)`);
+    }
   }
-  log(`discovery: every broker found is old (no events in /health features): ${old.map((o) => o.url).join(", ")}`);
-  return found[0];
+  if (old.length) {
+    log(`discovery: every broker found is old (no events in /health features): ${old.map((o) => o.url).join(", ")}`);
+    return old[0];
+  }
+  if (refused.length) {
+    throw new CodedError(`UNAUTHORIZED: discovered broker refused /health (401/403): ${refused.map((o) => o.url).join(", ")}`, "UNAUTHORIZED");
+  }
+  return null;
 }
 
 function hostOf(url: string): string {

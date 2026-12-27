@@ -30,7 +30,22 @@ export interface BrokerClient {
   post<R extends PostRoute>(path: R, body: PostRouteMap[R]["request"], opts?: { timeoutMs?: number }): Promise<PostRouteMap[R]["response"]>;
   /** GET /health; `null` when unreachable or non-2xx. */
   health(url?: string, timeoutMs?: number): Promise<HealthResponse | null>;
+  /**
+   * GET /health with the kind of answer kept apart (Issue #33). Optional: a client without it is asked with `health()`.
+   * No token is sent. Never throws; takes at most `timeoutMs`.
+   */
+  probe?(url?: string, timeoutMs?: number): Promise<HealthProbe>;
 }
+
+/**
+ * `ok`: 2xx with a broker's health body (`status: "ok"`). `unreachable`: connection error, timeout or no HTTP answer.
+ * `unauthorized`: 401 / 403. `invalid`: any other status, or a 2xx whose body is not a broker's health.
+ */
+export type HealthProbe =
+  | { kind: "ok"; health: HealthResponse }
+  | { kind: "unreachable" }
+  | { kind: "unauthorized"; status: number }
+  | { kind: "invalid"; status: number };
 
 export interface HttpResponse {
   status: number;
@@ -164,6 +179,25 @@ export function createBrokerClient(token: string): BrokerClient {
       } catch {
         return null;
       }
+    },
+    async probe(url = brokerUrl, timeoutMs = 2000): Promise<HealthProbe> {
+      if (!url) return { kind: "unreachable" };
+      let res: HttpResponse;
+      try {
+        // no Authorization header: /health needs none, and the candidate is not verified yet
+        res = await httpRequest("GET", `${url}${HEALTH_ROUTE}`, {}, "", timeoutMs);
+      } catch {
+        return { kind: "unreachable" };
+      }
+      if (res.status === 401 || res.status === 403) return { kind: "unauthorized", status: res.status };
+      if (!res.ok) return { kind: "invalid", status: res.status };
+      try {
+        const h = JSON.parse(res.body) as HealthResponse | null;
+        if (h !== null && typeof h === "object" && h.status === "ok") return { kind: "ok", health: h };
+      } catch {
+        // not JSON
+      }
+      return { kind: "invalid", status: res.status };
     },
   };
 }
