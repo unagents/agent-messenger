@@ -1,7 +1,8 @@
 /**
  * Issue #36 (BR-F): where `requestSent` turns true. Three cases are told apart:
- *  - nothing written (the connection failed, or write() threw before queueing anything): requestSent is false
- *  - partly written (an error raised while write() was running, or after it returned): requestSent is true
+ *  - nothing written (no URL, no socket, the connection failed, or the request ended before connect): requestSent is false
+ *  - write() was called (it threw, an error was raised while it was running, or after it returned): requestSent is true.
+ *    A write() that throws is not taken as "not sent": this client cannot tell that no byte left.
  *  - written and the answer lost (the connection closed with no answer): requestSent is true
  *
  * Isolation: node:net connect is replaced by a fake socket; no TCP, no broker process.
@@ -16,6 +17,8 @@ const net = vi.hoisted(() => ({
   script: undefined as undefined | ((s: Fake) => void),
   /** what write() does. Default: record the data. */
   onWrite: undefined as undefined | ((s: Fake, data: string) => boolean),
+  /** connect() itself throws this. */
+  connectError: undefined as undefined | Error,
   socks: [] as Fake[],
 }));
 
@@ -25,6 +28,7 @@ vi.mock("node:net", async (importOriginal) => {
   return {
     ...orig,
     connect: () => {
+      if (net.connectError) throw net.connectError;
       const s = new EE() as Fake;
       s.written = [];
       s.destroy = () => {};
@@ -53,6 +57,7 @@ import { httpRequest } from "../src/broker.js";
 beforeEach(() => {
   net.script = undefined;
   net.onWrite = undefined;
+  net.connectError = undefined;
   net.socks.length = 0;
 });
 
@@ -76,13 +81,42 @@ describe("httpRequest: nothing written, partly written, answer lost (#36)", () =
     expect(net.socks[0].written).toEqual([]);
   });
 
-  it("write() throws before queueing anything: requestSent is false, the request ends with that error", async () => {
+  it("write() throws: the request ends with that error, requestSent stays true (not taken as not sent)", async () => {
     net.onWrite = () => {
-      throw new Error("write failed before queueing");
+      throw new Error("write failed");
     };
     const e = await caught(request());
-    expect(e.message).toBe("write failed before queueing");
+    expect(e.message).toBe("write failed");
+    expect(e.requestSent).toBe(true);
+  });
+
+  it("a URL that cannot be parsed: requestSent is false, no socket", async () => {
+    const e = await caught(httpRequest("POST", "not a url", {}, "{}", 200));
     expect(e.requestSent).toBe(false);
+    expect(net.socks).toHaveLength(0);
+  });
+
+  it("a protocol other than http: requestSent is false, no socket", async () => {
+    const e = await caught(httpRequest("POST", "https://127.0.0.1:1/send-message", {}, "{}", 200));
+    expect(e.message).toBe("unsupported protocol: https:");
+    expect(e.requestSent).toBe(false);
+    expect(net.socks).toHaveLength(0);
+  });
+
+  it("connect() itself throws: requestSent is false", async () => {
+    net.connectError = new Error("connect threw");
+    const e = await caught(request());
+    expect(e.message).toBe("connect threw");
+    expect(e.requestSent).toBe(false);
+  });
+
+  it("the timeout passes before connect, connect comes later: requestSent is false and nothing is written afterwards", async () => {
+    net.script = (s) => void setTimeout(() => s.emit("connect"), 300);
+    const e = await caught(request());
+    expect(e.message).toBe("request timeout after 200ms");
+    expect(e.requestSent).toBe(false);
+    await new Promise((r) => setTimeout(r, 250));
+    expect(net.socks[0].written).toEqual([]);
   });
 
   it("an error raised while write() runs, after the bytes were queued: requestSent is true", async () => {

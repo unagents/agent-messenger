@@ -66,11 +66,12 @@ export function httpRequest(
     try {
       u = new URL(url);
     } catch (e) {
-      reject(e instanceof Error ? e : new Error(String(e)));
+      // nothing was connected: the request was not sent (Issue #36)
+      reject(Object.assign(e instanceof Error ? e : new Error(String(e)), { requestSent: false }));
       return;
     }
     if (u.protocol !== "http:") {
-      reject(new Error(`unsupported protocol: ${u.protocol}`));
+      reject(Object.assign(new Error(`unsupported protocol: ${u.protocol}`), { requestSent: false }));
       return;
     }
     const host = u.hostname;
@@ -80,7 +81,14 @@ export function httpRequest(
     let settled = false;
     // true once the request bytes were handed to the socket: a failure after that leaves the outcome unknown (Issue #36)
     let written = false;
-    const sock = netConnect(port, host);
+    let sock: ReturnType<typeof netConnect>;
+    try {
+      sock = netConnect(port, host);
+    } catch (e) {
+      // no socket: the request was not sent (Issue #36)
+      reject(Object.assign(e instanceof Error ? e : new Error(String(e)), { requestSent: false }));
+      return;
+    }
     const finish = (err: Error | null) => {
       if (settled) return;
       settled = true;
@@ -105,13 +113,14 @@ export function httpRequest(
         `Content-Length: ${Buffer.byteLength(body)}`,
       ];
       for (const k of Object.keys(headers)) lines.push(`${k}: ${headers[k]}`);
-      // set before the write: an error raised inside write() comes after bytes were queued. A write that throws
-      // queued nothing, so only that case is taken back (Issue #36)
+      // the request already ended (timeout): nothing is written after that
+      if (settled) return;
+      // set before the write and never taken back: once write() was called, this client cannot tell that no byte
+      // left, also when write() throws. false means "not sent" and invites a resend, so the doubt goes to true (Issue #36)
       written = true;
       try {
         sock.write(lines.join("\r\n") + "\r\n\r\n" + body);
       } catch (e) {
-        written = false;
         finish(e instanceof Error ? e : new Error(String(e)));
       }
     });
@@ -135,7 +144,13 @@ function parseResponse(raw: Buffer): HttpResponse {
   for (let i = 1; i < headLines.length; i++) {
     const c = headLines[i].indexOf(":");
     if (c === -1) continue;
-    h[headLines[i].slice(0, c).trim().toLowerCase()] = headLines[i].slice(c + 1).trim();
+    const name = headLines[i].slice(0, c).trim().toLowerCase();
+    const value = headLines[i].slice(c + 1).trim();
+    // two different lengths: there is no length to check the body against (Issue #36)
+    if (name === "content-length" && h[name] !== undefined && h[name] !== value) {
+      throw new Error(`malformed HTTP response (Content-Length: ${h[name]} and ${value})`);
+    }
+    h[name] = value;
   }
   let bodyBuf = raw.subarray(sep + 4);
   if ((h["transfer-encoding"] ?? "").toLowerCase() === "chunked") {
@@ -145,7 +160,8 @@ function parseResponse(raw: Buffer): HttpResponse {
     if (!/^\d+$/.test(h["content-length"])) throw new Error(`malformed HTTP response (Content-Length: ${h["content-length"]})`);
     const length = Number(h["content-length"]);
     // the connection closed before the declared body arrived: not an answer that can be read (Issue #36)
-    if (Number.isFinite(length) && bodyBuf.length < length) throw new Error(`truncated HTTP response (${bodyBuf.length} of ${length} body bytes)`);
+    if (!Number.isSafeInteger(length)) throw new Error(`malformed HTTP response (Content-Length: ${h["content-length"]})`);
+    if (bodyBuf.length < length) throw new Error(`truncated HTTP response (${bodyBuf.length} of ${length} body bytes)`);
     bodyBuf = bodyBuf.subarray(0, length);
   }
   return { status, ok: status >= 200 && status < 300, body: bodyBuf.toString("utf8") };
@@ -155,12 +171,24 @@ function dechunk(buf: Buffer): Buffer {
   const out: Buffer[] = [];
   let pos = 0;
   for (;;) {
+    // a chunked body that stops before its last chunk is not an answer that can be read (Issue #36)
     const eol = buf.indexOf("\r\n", pos);
-    if (eol === -1) break;
-    const size = parseInt(buf.subarray(pos, eol).toString("ascii").split(";")[0], 16);
-    if (!Number.isFinite(size) || size === 0) break;
-    out.push(buf.subarray(eol + 2, eol + 2 + size));
-    pos = eol + 2 + size + 2;
+    if (eol === -1) throw new Error("truncated HTTP response (chunked body ends before the last chunk)");
+    const sizeText = buf.subarray(pos, eol).toString("ascii").split(";")[0].trim();
+    if (!/^[0-9a-fA-F]+$/.test(sizeText)) throw new Error(`malformed HTTP response (chunk size: ${sizeText})`);
+    const size = parseInt(sizeText, 16);
+    if (!Number.isSafeInteger(size)) throw new Error(`malformed HTTP response (chunk size: ${sizeText})`);
+    if (size === 0) {
+      // the last chunk: the trailer section (possibly empty) ends with an empty line
+      if (buf.indexOf("\r\n\r\n", eol) === -1) throw new Error("truncated HTTP response (chunked body ends inside the last chunk)");
+      return Buffer.concat(out);
+    }
+    const start = eol + 2;
+    const end = start + size;
+    if (buf.length < end + 2) throw new Error(`truncated HTTP response (chunk of ${size} bytes, ${Math.max(0, buf.length - start)} arrived)`);
+    if (buf[end] !== 0x0d || buf[end + 1] !== 0x0a) throw new Error("malformed HTTP response (chunk data not followed by CRLF)");
+    out.push(buf.subarray(start, end));
+    pos = end + 2;
   }
   return Buffer.concat(out);
 }

@@ -71,7 +71,13 @@ describe("broker client: Content-Length of the answer (#36)", () => {
     expect(e.requestSent).toBe(true);
   });
 
-  it.each(["11.5", "abc", "-1", "", "1e1", "0x0b", "11 11"])("Content-Length %j is not a length: not a success, SEND_UNCONFIRMED for a send, one request", async (value) => {
+  it("the same length given twice: a normal answer", async () => {
+    const s = await answering("11\r\nContent-Length: 11", '{"ok":true}');
+    expect(await postTo(s.url)).toEqual({ ok: true });
+  });
+
+  // "9" x 400 is all digits and no number this client can compare with; the last one is two different lengths
+  it.each(["11.5", "abc", "-1", "", "1e1", "0x0b", "11 11", "9".repeat(400), "100\r\nContent-Length: 11", "11\r\nContent-Length: 100"])("Content-Length %j is not a length: not a success, SEND_UNCONFIRMED for a send, one request", async (value) => {
     const s = await answering(value, '{"ok":true}');
     const e = await caught(postTo(s.url));
     expect(e.message).toContain("malformed HTTP response (Content-Length");
