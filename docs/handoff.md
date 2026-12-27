@@ -1,6 +1,53 @@
 # handoff
 
-## 2026-12-27 JST 夜 追記（#36 子 branch の最新）: Issue #36 送信の未受付と受付結果不明の区別（br/br-f-core-36）
+## 2026-12-27 JST 夜 追記その 2（#36 子 branch の最新。この節が最新）: 再レビュー指摘の修正 2470f93・c6be63b・dc86d1e（br/br-f-core-36）
+
+対象: worktree `wt-br-f-core-36`、branch `br/br-f-core-36`。下の「#36 子 branch」の節は当時の記録で、食い違う箇所はこの節が最新。
+
+### 受けた指示（agent-messenger、sam-http、2026-12-27T09:18Z）
+- `br/br-f-core-36` を #36 の Development に紐付ける。PR #44 は GraphQL `addCloseIssueReferences` で紐付ける。
+- Web 経路は #21 側の別 branch で実証する。PR #44 へ Web 候補を取り込まない。
+- PR #44 は、Nuxt 試験の型エラー 4 件の解消、独立再レビュー（`written` の境界は 未書込 / 部分書込 / 応答喪失 の区別を対照確認）、現 head の build・typecheck・test を通してから親へ合流する。
+- #36 は Web 検証がそろうまで close しない。#37 の準備は並行可。最終検証は全候補がそろった後。
+
+### 実施内容（7daf4a4 からの commit 順）
+- 2470f93: `packages/nuxt/test/host-distinct.test.ts` と `host-recovery.test.ts` の `mcp-defs` の import に `.js` を付けた。
+- c6be63b: `written = true` を `sock.write` の前へ移した。数字だけでない Content-Length は `malformed HTTP response` にした。試験 `request-sent-boundary.test.ts`（`node:net` の connect を偽 socket に差し替え）と `content-length.test.ts`（生 TCP server）を追加。
+- dc86d1e: c6be63b の再レビュー（「必ず直す」4 件）への対応。`packages/core/src/broker.ts` のみ。
+  - `Number.isSafeInteger` でない Content-Length（桁数の多い値）は malformed。
+  - 値の違う Content-Length の重複は malformed（同じ値の重複は受ける）。
+  - `dechunk` は、終端 chunk が無い・chunk が宣言より短い・chunk の後の CRLF が無い・size が 16 進でない本文を例外にする（以前は途中までを黙って返した）。
+  - URL 解析失敗・http 以外・`netConnect` の同期 throw にも `requestSent: false` を付ける。
+  - `write()` が throw しても `written` を false に戻さない（c6be63b は戻していた。false は「未送信」を意味し再送を招くため）。
+  - `connect` の listener の先頭に `if (settled) return`（timeout 後に connect が来ても書かない）。
+  - 試験: `chunked-answer.test.ts` を追加、`content-length.test.ts` と `request-sent-boundary.test.ts` に上記の場合を追加。
+- PR #44 と Issue #36 を `addCloseIssueReferences` で紐付けた（取り消しは `removeCloseIssueReferences`）。
+
+### 確認できた事実
+- dc86d1e の内容（commit 前の作業ツリー）で、対象 4 ファイル（`request-sent-boundary`・`content-length`・`chunked-answer`・`send-unconfirmed`）は 2 回とも exit 0（46 件）。`broker.ts` だけを c6be63b のものへ差し替えると 15 件が失敗した。
+- 同じ作業ツリーで `npm run build` exit 0、`npm run typecheck` exit 0、ルート `npm test` exit 0（core は 27 ファイル 238 件）。2470f93 の時点でも 3 つとも exit 0。
+- `tsc --noEmit -p packages/nuxt` は exit 2 で 61 件のエラー（7daf4a4 では 67 件）。`host-distinct` / `host-recovery` のエラーは 0 件。残り 61 件の内訳は記録していない。ルートの `npm run typecheck` の対象外。
+- PR #44 は紐付けの後の読み取りで OPEN、`closingIssuesReferences` は [36]。
+- 試験後に残っていた broker プロセス 2 件は `wt-web/.scratch/sam-relay` 配下のもので、この worktree の試験が起動したものではない。
+- 2026-12-27 18:40 JST ごろの `git ls-remote` で、GitHub の `int/broker-recovery-30` は 34f89b0 と表示された。下の統合 branch の節は c46a287 と記録しており、食い違う。原因は未確認。
+
+### 未実施・未確認
+- dc86d1e の独立した再レビュー（c6be63b までは実施済み）。
+- この追記の時点で 2470f93・c6be63b・dc86d1e は GitHub へ未 push。この追記の commit と一緒に push する。結果は再開手順 1 で確かめる。
+- 既存 branch `br/br-f-core-36` 自体の Development リンク。既存 branch に対する `createLinkedBranch` の挙動が未確認のため実行していない。紐付けは PR #44 経由のものだけ。
+- 再レビューが「判断を要する」とした点は未対応: Content-Length も chunked も無い応答（接続 close まで読む）を受けるか、宣言長を超える余剰 byte を異常とするか、非 2xx（`requestSent` なし）を未受付とみなしてよいか（broker の契約次第）。
+- 公開 `send_message` / `send_ping` の経路で、不完全な chunked 応答などの後に遅れた再送や別 broker への切替が起きないことの試験。今ある試験は `broker.post` と `sendUnconfirmedText` まで。
+- 共用の `post`（register・poll・heartbeat）で、以前は読めた不正な応答が失敗に変わることの、各呼び出し側への影響。
+- 実 `net.Socket` で `write()` が同期 throw する条件（偽 socket の試験は実 socket の挙動を証明しない）。
+- Web ホスト経路の検証（#21 側）、親への合流、#37、親の最終検証。
+
+### 再開手順
+1. `git ls-remote --heads https://github.com/unagents/agent-messenger.git br/br-f-core-36 int/broker-recovery-30` で GitHub 側の SHA を読み、手元の HEAD と比べる。親の SHA の食い違い（34f89b0 / c46a287）もここで確かめる。
+2. dc86d1e の再レビュー結果を読み、「必ず直す」があれば直して対象 4 ファイルと build・typecheck・`npm test` をやり直す。
+3. `check_messages` で sam の返答を読む。「判断を要する」の 3 点は sam の判断を待つ。
+4. 再レビューと検証が通ってから PR #44 を親へ合流する。#36 は close しない。
+
+## 2026-12-27 JST 夜 追記（当時の記録。上の「その 2」が最新）: Issue #36 送信の未受付と受付結果不明の区別（br/br-f-core-36）
 
 対象: worktree `wt-br-f-core-36`、branch `br/br-f-core-36`。基点は親 `int/broker-recovery-30` の 34f89b0。統合 branch の最新は下の節。
 
