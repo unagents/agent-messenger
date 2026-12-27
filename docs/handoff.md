@@ -1,6 +1,38 @@
 # handoff
 
-## 2026-12-27 JST 夜 追記その 5（#36 子 branch の最新。この節が最新）: 41eef39 の再レビューへの対応（br/br-f-core-36）
+## 2026-12-27 JST 夜 追記（統合 branch の最新。この節が最新）: #36 を PR #44 で int/broker-recovery-30 へ合流
+
+対象: worktree `wt-br-int`、branch `int/broker-recovery-30`。この追記は merge commit a273c32 の次の文書 commit に入っている。
+
+### 実施内容
+- 8c5273e の独立した再レビュー（run 9641）を受けた。「必ず直す」は該当なし。前回レビューの「chunk size の正規表現の `$` が末尾の単独 CR / LF の前でも一致する」という指摘は成立しない、という判断も同じだった。
+- PR #44（head `br/br-f-core-36` 8c5273e、base `int/broker-recovery-30` 34f89b0）を merge commit で merge した。親は 34f89b0 から a273c32 へ進んだ。子 branch は削除していない。
+
+### 確認できた事実
+- merge 直前の PR #44 は OPEN、head 8c5273e、MERGEABLE / CLEAN。merge 後は MERGED（2026-12-27T10:22:36Z、merge commit a273c32）。
+- merge 後の Issue #36 は OPEN。GitHub の `br/br-f-core-36` は 8c5273e、`int/broker-recovery-30` は a273c32。ローカル `wt-br-int` も a273c32（fast-forward）。
+
+### テスト・検証
+- a273c32 の checkout で `npm install` exit 0、`npm run build` exit 0、`npm run typecheck` exit 0、ルート `npm test` exit 0。vitest 集計は 20 ファイル 249 件、4 ファイル 55 件、54 ファイル 453 件、28 ファイル 281 件、10 ファイル 81 件、4 ファイル 44 件。
+- この `npm install` は `package-lock.json` を書き換えた（18 行追加・173 行削除。`"dev": true`・`"peer": true` の行の削除など）。commit せず `git checkout -- package-lock.json` で戻した。上の build・試験は、その install が作った `node_modules` での結果。`npm ci` での実行はしていない。
+- 子 branch 8c5273e の checkout では、`tsc --noEmit -p packages/nuxt` のエラーが 61 件、基点 34f89b0 でも 61 件、行・列番号を除いた差は新規 0 件・消滅 0 件だった。a273c32 では測っていない。
+- PR #44 に CI の check は報告されていない（0 件）。
+
+### 未実施・未確認
+- run 9641 の「直した方がよい」: header 0 本の応答と、空の値・余剰 byte のある応答の正常系試験 2 件。共用経路（register・poll・heartbeat・list-peers）で、`:` の無い header 行を含む応答が失敗に変わったときの各経路の挙動の試験。
+- run 9641 の「判断を要する」: 名前が不正な header 行（`Content Length: 100`、`: 100` など）と、header 値に単独 LF が混ざる応答は、長さを検査せず close まで読む成功になる。1xx の中間応答（`103 Early Hints` の後の 200 など）は status 1xx の非 2xx になり、send では `SEND_UNCONFIRMED` にならない。実際の broker / proxy がこれらを返すかは未確認。
+- 下の「追記その 5」「追記その 4」の未実施のうち、push・再レビュー・親への合流以外の項目（CLI `runSend` の process ごとの試験、run 9073・run 9374・run 9553 の判断事項、branch の Development リンクなど）。
+- `npm install` が `package-lock.json` を書き換える原因。
+- Web ホスト経路の検証（#21 側）、#37（隔離 E2E）、親の最終検証。#36 は Web 検証がそろうまで close しない。
+- 実 broker・別ホスト 2 台での確認、Perry native build、Node 配布物での実行。master・release・本番への反映（指示により行わない）。
+
+### 再開手順
+1. `git ls-remote --heads https://github.com/unagents/agent-messenger.git int/broker-recovery-30` で GitHub 側の SHA を読み、ローカル `wt-br-int` の HEAD と比べる。
+2. `check_messages` で sam の返答（判断事項: 1xx・3xx・408・429 の扱い、`no answer from the broker` の文面、応答の形の厳しさ、不正な名前の header）を読む。
+3. #37 を親の統合 SHA で進める。Web ホスト経路の検証を続ける。
+4. 全修正と #36/#37 がそろった後、親で build・typecheck・`npm test` の最終検証を 1 回実行し、結果を sam へ報告する。
+
+## 2026-12-27 JST 夜 追記その 5（#36 子 branch の最新。統合 branch の最新は上の節）: 41eef39 の再レビューへの対応（br/br-f-core-36）
 
 対象: worktree `wt-br-f-core-36`、branch `br/br-f-core-36`。子 PR #44（base `int/broker-recovery-30`）。この追記は、下の実施内容と同じ commit に入っている（41eef39 の次の commit）。
 
@@ -184,7 +216,7 @@
 3. 返答に従って紐付けと Web 経路の作業を行う。返答までは PR #44 を merge しない。
 4. PR #44 の再レビューの後に親へ合流し、#37 へ進む。親の最終検証は全部そろってから 1 回。
 
-## 2026-12-27 JST 夜 追記（統合 branch の最新。この節が最新）: #32 追加指摘の修正 1ec9662 を PR #43 で int/broker-recovery-30 へ合流
+## 2026-12-27 JST 夜 追記（当時の記録。冒頭の「#36 を PR #44 で合流」の節が最新）: #32 追加指摘の修正 1ec9662 を PR #43 で int/broker-recovery-30 へ合流
 
 対象: worktree `wt-br-int`、branch `int/broker-recovery-30`。
 
