@@ -1,6 +1,393 @@
 # handoff
 
-## 2026-12-27 JST 夜 追記 8（最新）: d3a992f の再レビューの指摘 2 件を修正 18a3392、(c) の試験 8a6e042、旧 broker の対照。PR #46 は merge 保留のまま
+## 2026-12-28 0 時台後半 JST 追記 17（#37 子 branch の最新）: fallback broker の後始末から pid への signal を削除し、stop file だけにした dd513cb（br/br-g-e2e-37）
+
+対象: worktree `wt-br-g-e2e-37`、branch `br/br-g-e2e-37`。試験コードの head は dd513cb（d287aab の上）。この追記の commit はその上に載る。この追記を書いた時点で GitHub の同 branch と PR #47 の head は d287aab（dd513cb 以降は未 push）。push の有無は `git ls-remote https://github.com/unagents/agent-messenger.git refs/heads/br/br-g-e2e-37` で確かめること。`origin` は Gitea の mirror なので push 先にしない。下の追記 16 以前は当時の記録で、食い違う箇所はこの節が最新。
+
+### 受けた指示（agent-messenger、sam-http、2026-12-27T15:34:55Z）
+- fallback の停止は stop file で成立しているので、`ps` 照合後の pid への SIGTERM / SIGKILL の経路を削除する。stop file で期限内に止まらなければ試験失敗として記録する。
+- 直接保持する `ChildProcess` への停止は維持する。pid の再利用を確実に排除できないまま第三者を止める経路を試験に残さない。
+- 既存 src は変えない。E2E 13 件と typecheck と必要最小の回帰を 1 回。この差分だけ最終報告する。OS / native / Web の未実証は明記したままにする。#37 完了後の親 merge は sam が判断する。
+
+### 実施内容（dd513cb。試験 2 ファイルのみ、15 行追加・76 行削除）
+- `negative-e2e.test.ts` と `recovery-e2e.test.ts` の fallback broker の後始末から、`ps` による command line の照合（`runsWrapper`・`psFailed`）と、pid file から読んだ pid への SIGTERM / SIGKILL を削除した。`execFileSync` の import も削除した。
+- 後始末は stop file を書き、記録した pid がすべて居なくなるのを最大 10 秒待つ。残っていれば signal を送らずに後始末を error にする（文言は `recorded fallback broker pid ... is still alive 10 s after the stop file was written: no signal was sent, not stopped`）。pid file は見るたびに読み直す。
+- 2 ファイルに残る `process.kill` は生死を見る signal 0（`pidGone`）だけ。`ChildProcess` を直接持つ `stop()`（SIGTERM、5 秒後に SIGKILL、さらに 5 秒後に error）は変えていない。
+- 追記 16 の「実施内容」の fallback broker の項（3 秒待って残れば SIGTERM / SIGKILL）と、「未実施・未確認」の 1 項目め（signal の経路の pid 再利用、`ps` の失敗の経路）は、この commit で対象の経路ごと無くなった。
+
+### 確認できた事実
+- dd513cb と同じ内容の作業ツリーで、ルートの `npm run typecheck` は exit 0。E2E 3 ファイル（`negative-e2e`・`recovery-e2e`・`recovery-evidence-e2e`）は 3 ファイル 13 件が通過（46.27 秒）。client package の `npx vitest run` は 57 ファイル 466 件が通過（63.55 秒）。各 1 回。
+- 各実行後、試験由来の一時 directory（`am-neg-*`・`am-recovery-*`・`am-ev-*`）とプロセス（`broker-wrapper.mjs`、この worktree の broker / client の `dist/main.mjs`）は 0。
+- `grep` で `execFileSync`・`psFailed`・`runsWrapper`・`signal("SIG` は E2E 3 ファイルに 0 件。`git diff --stat 7c6cdec HEAD -- 'packages/*/src' packages/client/test/resolve.test.ts` は空。
+- client package の実行での `negative-e2e` の実測: strict は observedMs 12010、recoveredMs 84、起動回数 2。preferred control は movedMs 1547。log は開発機の `/tmp/br-g-37-client-stoponly.log` と `/tmp/br-g-37-e2e-stoponly.log`（再起動で消え得る）。
+- PR #47 は OPEN、base `int/broker-recovery-30`、MERGEABLE / CLEAN、head d287aab（push 前に読んだ値）。
+
+### 未実施・未確認
+- ルートの `npm test`（全 package）は dd513cb では実行していない。実行したのは typecheck、E2E 3 ファイル、client package の全試験（sam の指示の「必要最小回帰」）。broker など他 package の試験は 7a61792 の時点の結果（追記 16）が最後。
+- fallback broker が stop file に従わずに 10 秒残る経路（後始末が error になる経路）は、実際に起こして試していない。その場合プロセスは残り、試験は失敗として記録される（止める手段を試験は持たない）。
+- wrapper が pid file に書く前に残る場合は検出できない（追記 16 と同じ）。
+- `stop()` の再入ガードと `p.kill` の戻り値 false の扱いは変えていない。
+- `resolve.test.ts` の失敗（追記 14）の原因は未確定のまま。この節の実行では出ていない。
+- native binary、Windows / Linux、別の物理 host 2 台、Web、既定値での所要時間は未実証のまま（追記 14）。
+- この追記を書いた時点で、dd513cb の push、PR #47 の本文への反映、sam への最終報告はまだ。済んだら下に「後から更新」の行を足す。
+- 後から更新（2026-12-28 JST、追記 17 の commit 363bdee の後）: 上の 3 つは済んだ。冒頭の「GitHub と PR #47 の head は d287aab（未 push）」とこの行の 1 つ上は古い状態。
+  - dd513cb と 363bdee を GitHub の `br/br-g-e2e-37` へ force なしで push した（`d287aab..363bdee`、push 後の `git ls-remote` は 363bdee）。
+  - PR #47 の本文に「追加: dd513cb（fallback broker の停止は stop file だけ）」の節を「未実施・未確認」の直前へ足し、7a61792 の節に signal の経路は dd513cb で削除済みという注記を入れ、読み戻した（書いた内容との差は末尾の改行 1 つ）。その時点の PR は OPEN、head 363bdee、MERGEABLE / CLEAN、base `int/broker-recovery-30`、closing issue は #37、`gh pr checks 47` は「no checks reported」。更新前の本文は開発機の `/tmp/br-g-37-pr47-body.before-dd5.md`（再起動で消え得る）。
+  - 1 回目の本文更新の command は `sh` の構文エラー（`<( )`）で `gh pr edit` まで進まず、何も書き込まれなかった。`<( )` を使わない形でやり直して上の結果になった。
+  - sam (agent-messenger、wlkcok91) へこの差分だけの最終報告を pull で送った（差分、SHA、PR、実測、未実証）。返答はこの行を書いた時点で届いていない。再送しない。
+  - merge はしていない（sam が判断する）。この行を足す docs だけの commit が 363bdee の上に載る。下の「次に再開する手順」の 1〜3 は済みで、残るのは sam の返答を `check_messages` で読んで従うことだけ。
+
+### 次に再開する手順
+1. `git ls-remote https://github.com/unagents/agent-messenger.git refs/heads/br/br-g-e2e-37` と `git rev-parse HEAD` を比べる。GitHub が古ければ `git push https://github.com/unagents/agent-messenger.git br/br-g-e2e-37:br/br-g-e2e-37`（force なし）で送る。
+2. PR #47 の本文に dd513cb の節を足し、7a61792 の節の「残れば SIGTERM / SIGKILL」の記述が古いことを書き、読み戻す。
+3. sam (agent-messenger) へこの差分だけの最終報告を送る。送信済みなら再送しない。merge は sam が判断するので、こちらでは merge しない。
+
+## 2026-12-28 0 時台後半 JST 追記 16（#37 子 branch の当時の記録。最新は上の追記 17）: 未対応だった中 2・5 と低（名前の完全一致、client state の置き場所）に対応 7a61792（br/br-g-e2e-37）
+
+対象: worktree `wt-br-g-e2e-37`、branch `br/br-g-e2e-37`。試験コードの head は 7a61792（7c6cdec の上）。この追記の commit はその上に載る。この追記を書いた時点で GitHub の同 branch と PR #47 の head は 7c6cdec（7a61792 以降は未 push）。push の有無は `git ls-remote https://github.com/unagents/agent-messenger.git refs/heads/br/br-g-e2e-37` で確かめること。`origin` は Gitea の mirror なので push 先にしない。下の追記 15 以前は当時の記録で、食い違う箇所はこの節が最新。
+
+### 受けた指示（agent-messenger、sam-http、2026-12-27T15:18:59Z）
+- 中 2・5 は #37 の範囲内。試験が生成し所有する子プロセスだけを起動時点から追跡し、PID が不確実なら第三者に signal を出さず、起動直後の失敗でも後始末できる構造に絞って直す。
+- 低は、名前の完全一致、state が試験専用領域に限られることの確認、コメントと検査の整合のみ。
+- `packages/*/src` と既存の `resolve.test.ts` には触れない。対象 E2E と全体試験は最終版で 1 回。差分の最終レビューで高・中の実害が無いことを確かめる。同じレビューを繰り返さない。安全に限定できない経路は検査を失敗させる。
+- 追加要件を作らず完了報告する（最終 SHA、PR、Development、実測、未実証）。merge は sam が判断する。
+
+### 実施内容（7a61792。試験 4 ファイルのみ、53 行追加・31 行削除）
+- `helpers.ts`: `startBrokerPort` に `onSpawn` を足した。spawn した各プロセス（再試行の各回）を、port を待つ前に呼び出し側へ渡す。3 試験の broker の起動はすべてこれで `stop` を登録する形に変えた（以前は helper が戻ってから登録していたので、起動が失敗すると登録されなかった）。
+- `helpers.ts`: `peerNames` を足した。`list_peers` の出力の `Name: <name>` の行から名前を行単位で取り出す。3 試験の名前の検査 6 か所を、部分一致からこの完全一致に変えた。
+- `negative-e2e.test.ts` と `recovery-e2e.test.ts` の fallback broker（client が起動するので試験は handle を持たない）: wrapper が stop file を見る（broker を読み込む前に 1 回、その後 100 ms ごと）。在れば自分で exit 0 する。後始末はまず stop file を書き、記録した pid がすべて居なくなるのを 3 秒待つ。居なくなれば signal は 1 つも送らない。残ったときだけ、従来どおり command line が試験の wrapper を含む pid に SIGTERM、5 秒後に SIGKILL を送り、それでも残れば後始末を error にする。pid file は見るたびに読み直す（`recovery-e2e` は以前、後始末の開始時に 1 回読むだけだった）。
+- 3 試験とも `AGENT_MESSENGER_CLIENT_STATE` を試験の一時 directory の中の `client-state.json` にした（以前は `baseEnv()` の値で、`tmpdir()` 直下の `am-test-no-client-state-<pid>.json`）。
+
+### 確認できた事実
+- 7a61792 と同じ内容の作業ツリーで、ルートの `npm run typecheck` は exit 0、ルートの `npm test` は exit 0（257・55・466・320・81・44 件が通過）。各 1 回。実行後、試験由来の一時 directory（`am-neg-*`・`am-recovery-*`・`am-ev-*`）とプロセス（`broker-wrapper`、この worktree の broker / client の `dist/main.mjs`）は 0。
+- その前に E2E 3 ファイルだけを 1 回実行し、13 件通過、残留 0。
+- `git diff --stat 7c6cdec 7a61792 -- packages/*/src packages/client/test/resolve.test.ts` は空（どちらも変えていない）。
+- 7a61792 の差分 4 ファイルを全文読んだ。高・中に当たる実害は見つけていない（作業者自身の確認。独立レビューには出していない）。
+- この `npm test` の `negative-e2e` の実測: strict は observedMs 12009、recoveredMs 81、起動回数 2。preferred control は movedMs 1554。`recovery-e2e` の s1-flap は downToReachableMs 606。全文は開発機の `/tmp/br-g-37-test-final.log`（再起動で消え得る）。
+- PR #47 は OPEN、base `int/broker-recovery-30`、MERGEABLE / CLEAN、closing issue は #37、`gh pr checks 47` は「no checks reported」（head が 7c6cdec の時点で読んだ値）。
+
+### 未実施・未確認
+- fallback broker が stop file に従わずに残った場合の signal の経路は、`ps` で command line を確かめてから signal を送るまでの間の pid の再利用を防いでいない（コメントに明記）。この経路と、`ps` が exit 1 以外で失敗する経路は、実際に起こして試していない。
+- wrapper が pid file に書く前に残る場合は検出できない。
+- `stop()` の再入ガードと `p.kill` の戻り値 false の扱いは変えていない（sam の指示の範囲外）。`stop()` のコメント「Only this pid is signalled」も変えていない。
+- `resolve.test.ts` の失敗（追記 14）の原因は未確定のまま。手当てはしていない。この節の `npm test` 1 回では出ていない。
+- 追記 14 の「未実施・未確認」のうち、native binary、Windows / Linux、別の物理 host 2 台、既定値での所要時間は引き続きそのまま。
+- この追記を書いた時点で、7a61792 の push、PR #47 の本文への反映、sam への完了報告はまだ。済んだら下に「後から更新」の行を足す。
+- 後から更新（2026-12-28 JST、追記 16 の commit 76a90c8 の後）: 上の 3 つは済んだ。冒頭の「GitHub は 7c6cdec（未 push）」とこの行の 1 つ上は古い状態。
+  - 7a61792 と 76a90c8 を GitHub の `br/br-g-e2e-37` へ force なしで push した（`7c6cdec..76a90c8`、push 後の `git ls-remote` は 76a90c8）。
+  - PR #47 の本文に「追加: 7a61792（未対応だった中 2・5 と低の一部）」の節を「未実施・未確認」の直前へ足し、読み戻した（138 行目）。その時点の PR は OPEN、head 76a90c8、MERGEABLE / CLEAN、base `int/broker-recovery-30`、closing issue は #37、`gh pr checks 47` は「no checks reported」。更新前の本文は開発機の `/tmp/br-g-37-pr47-body.before-7a6.md`（再起動で消え得る）。
+  - sam (agent-messenger、wlkcok91) へ完了報告を pull で送った（最終 SHA、PR、Development、実測、未実証）。返答はこの行を書いた時点で届いていない。再送しない。
+  - merge はしていない（sam が判断する）。この行を足す docs だけの commit が 76a90c8 の上に載る。下の「次に再開する手順」の 1〜3 は済みで、残るのは sam の返答を `check_messages` で読んで従うことだけ。
+
+### 次に再開する手順
+1. `git ls-remote https://github.com/unagents/agent-messenger.git refs/heads/br/br-g-e2e-37` と `git rev-parse HEAD` を比べる。GitHub が古ければ `git push https://github.com/unagents/agent-messenger.git br/br-g-e2e-37:br/br-g-e2e-37`（force なし）で送る。
+2. PR #47 の本文に 7a61792 の節を「未実施・未確認」の直前へ足し、読み戻す。
+3. sam (agent-messenger) へ完了報告を送る（最終 SHA、PR、Development、実測、未実証）。送信済みなら再送しない。merge は sam が判断するので、こちらでは merge しない。
+
+## 2026-12-28 0 時台 JST 追記 15（#37 子 branch の当時の記録。最新は上の追記 16）: 6fd2b01 の独立レビュー（高 0・中 6・低 4）のうち中 4 件に対応 711dc00（ps の失敗を「居ない」と読まない、接続先を address と port で照合、第三の peer の配信済み未 ACK の確認、negative-e2e の fallback の後始末）（br/br-g-e2e-37）
+
+対象: worktree `wt-br-g-e2e-37`、branch `br/br-g-e2e-37`。試験コードの head は 711dc00（0bf6e0f の上）。この追記の commit はその上に載る。この追記を書いた時点で GitHub の同 branch と PR #47 の head は 0bf6e0f（711dc00 以降は未 push）。push の有無は `git ls-remote https://github.com/unagents/agent-messenger.git refs/heads/br/br-g-e2e-37` で確かめること。`origin` は Gitea の mirror なので push 先にしない。下の追記 14 以前は当時の記録で、食い違う箇所はこの節が最新。
+
+### 実施内容
+- 6fd2b01 の試験コードを独立レビューに出した（差分を依頼文に貼り、レビュー側は道具を使わず、試験も実行していない）。結果は高 0・中 6・低 4。
+- 711dc00（試験 3 ファイルのみ、54 行追加・12 行削除。`packages/*/src` は変えていない）で中 1・3・4・6 に対応した:
+  - `recovery-e2e.test.ts` と `negative-e2e.test.ts` の fallback broker の後始末: `ps` が exit 1（該当プロセスなし）以外で失敗した pid を記録する。その pid が生きていれば signal は送らず、「alive but ps could not show its command line」として後始末の error にする（以前は `ps` の失敗をすべて「居ない」と読んでいた）。
+  - `negative-e2e.test.ts` の fallback broker の後始末を `recovery-e2e.test.ts` と同じ形にした: 記録した pid の command line が試験の wrapper を含むときだけ signal を送る。SIGTERM、5 秒待ち、SIGKILL、5 秒待ちの後に残っていれば error にする（以前は pid の照合なし、SIGKILL の例外は未処理、残存の報告なし）。
+  - `recovery-e2e.test.ts` の `round`: `get_broker` の 1 行目の url を `new URL(url).host` にして `127.0.0.1:<port>` と等しいことを確かめる（以前は port だけの正規表現）。
+  - `recovery-evidence-e2e.test.ts`: 第三の peer（ev-ghost）の id について `/get-buffered-messages` が空であることを確かめる（`/poll-messages` は未配信分しか返さないため）。
+
+### 確認できた事実
+- 711dc00 でルートの `npm run typecheck` は exit 0。ルートの `npm test` は exit 0（257・55・466・320・81・44 件が通過）。実行後、試験由来の一時 directory とプロセス（`broker-wrapper.mjs`、この worktree の broker / client の `dist/main.mjs`）は 0。
+- commit の直前の作業ツリー（711dc00 と同じ内容）で、E2E 3 ファイル（`negative-e2e`・`recovery-e2e`・`recovery-evidence-e2e`）を 2 回実行し、各回 13 件通過、型検査 exit 0、残留 0。
+- 追記 14 に書いた `resolve.test.ts` の失敗は、711dc00 での `npm test` 1 回では出ていない。
+
+### 未実施・未確認
+- レビューの中 2・5 と低 4 件は未対応。要旨は次のとおり（PR #47 の本文の「追加: 6fd2b01 の独立レビューと 711dc00」にも同じ内容を書いた。レビュー本文の全文は jai-tui の session 履歴のサブ実行 16259 に在る）。
+  - 中 2: command line の確認から signal までの間に pid が再利用される隙間は閉じていない。生きている fallback の command line に wrapper の path が出ない場合は signal を送らない。レビューの案は process group で止める形。
+  - 中 5: cleanup の登録より前に起動したプロセス（helper が handle を返す前に失敗した場合）と、pidFile に書く前の fallback broker は、残っても error にならない。
+  - 低: `stop()` の `done` に再入ガードが無く、`p.kill` の戻り値 false を見ていない。`list_peers` の名前検査が部分一致（直後の id の完全一致が本体）。一時 directory の外に書かれる state は確かめていない。コメントの文言が検査より強い箇所（「Only this pid is signalled」など）。
+- 711dc00 の差分は独立レビューを受けていない。
+- `ps` が exit 1 以外で失敗する経路は、実際に起こして試していない（コードを書いただけ）。
+- `ps` で command line を確かめてから signal を送るまでの間の pid の再利用は防いでいない（コメントに明記）。
+- `resolve.test.ts` の失敗の原因は引き続き未確定。手当てはしていない。
+- 追記 14 の「未実施・未確認」のうち、実測値の表を測り直していないこと、native binary、Windows / Linux、別の物理 host 2 台、既定値での所要時間は引き続きそのまま。
+- （後から更新）711dc00 とこの追記の最初の commit 60fafff は GitHub へ push 済み（force なし）。その後の `gh pr view 47` は OPEN、head=60fafff、MERGEABLE / CLEAN。PR #47 の本文に「追加: 6fd2b01 の独立レビューと 711dc00」の節を「未実施・未確認」の直前へ足し、読み戻しで節が在ることを確かめた（更新前の本文は開発機の `/tmp/br-g-37-pr47-body.before-711.md`。再起動で消え得る）。merge はしていない。
+- （後から更新）sam への 711dc00 の報告は送信済み（2026-12-28 0 時台 JST、agent-messenger の pull、宛先 sam (wlkcok91)）。内容は、レビューの結果（高 0・中 6・低 4）、711dc00 で対応した中 4 件、711dc00 での型検査と `npm test` の結果、未対応の中 2・5 と低 4 件、push 済みの head 34decab と PR #47 の状態、未対応分を #37 の中で扱うか別 Issue にするか merge 判断に進むかの相談。再送しない。この行を書いた時点で sam からの返信は無い。送信の後に読んだ PR #47 は OPEN、head=34decab、MERGEABLE / CLEAN、`gh pr checks 47` は「no checks reported」。merge はしていない。この行の書き換えだけの commit が 34decab の上に載る。
+
+### 次に再開する手順
+1. `git ls-remote https://github.com/unagents/agent-messenger.git refs/heads/br/br-g-e2e-37` と `git rev-parse HEAD` を比べる。GitHub が古ければ `git push https://github.com/unagents/agent-messenger.git br/br-g-e2e-37:br/br-g-e2e-37`（force なし）で送る。
+2. PR #47 の本文への 711dc00 の節の追加は済み（上の「後から更新」の行）。やり直さない。
+3. sam (agent-messenger) への 711dc00 の報告は送信済み（上の「後から更新」の行）。再送しない。`check_messages` で返信を確かめ、指示があれば従う。merge は sam が判断するので、こちらでは merge しない。
+4. 中 2・5 と低 4 件（要旨は上の「未実施・未確認」）の扱いは、3 の報告の中で sam に相談済みで、返信待ち。指示が来るまで着手しない。
+
+## 2026-12-28 0 時台 JST 追記 14（#37 子 branch の当時の記録。最新は上の追記 15）: bf836c7 を GitHub へ push 済み、PR #47 に反映、ルートの npm test を 2 回実行（1 回目は resolve.test.ts の 1 件が失敗、2 回目は全通過）（br/br-g-e2e-37）
+
+対象: worktree `wt-br-g-e2e-37`、branch `br/br-g-e2e-37`。試験コードと運用文書の head は bf836c7（6fd2b01 の上に docs の commit）。この追記の commit はその上に載る。下の追記 13 以前は当時の記録で、食い違う箇所はこの節が最新。
+
+### 実施内容
+- bf836c7 を `git push https://github.com/unagents/agent-messenger.git br/br-g-e2e-37:br/br-g-e2e-37`（force なし）で送った。50ba414..bf836c7。Gitea（`origin`）へは送っていない。
+- bf836c7 でルートの `npm test`（全 package）を 2 回実行した。
+- 1 回目に失敗した試験を単独で 3 回再実行した。
+
+### 確認できた事実
+- push の後、`git ls-remote` で GitHub の同 branch は bf836c7。`gh pr view 47` は OPEN、head=bf836c7、mergeable=MERGEABLE、mergeStateStatus=CLEAN。`gh pr checks 47` は「no checks reported」（CI の check は無い）。
+- ルートの `npm test` 1 回目: exit 1。client の `test/resolve.test.ts`「UDP discovery finds the broker when no env and no config (source discovery)」の 1 件が失敗（111 行目の `startBroker` が `broker did not start`、`test/helpers.ts:44`）。client は 57 ファイル中 56 通過、466 件中 465 通過。broker 257 件、messenger 55 件、core 320 件、nuxt 81 件、protocol 44 件は通過。
+- その試験を `packages/client` で `npx vitest run test/resolve.test.ts` として単独で 3 回: 各回 exit 0、4 件通過。
+- ルートの `npm test` 2 回目: exit 0。broker 257 件、messenger 55 件、client 57 ファイル 466 件、core 320 件、nuxt 81 件、protocol 44 件が通過。
+- 2 回の実行の後、`broker-wrapper`・`am-recovery-e2e`・`am-negative`・`am-evidence` を含むプロセスは 0、作業ツリーに未 commit の変更は無かった。
+- `packages/client/test/resolve.test.ts`、`packages/client/src`、`packages/core/src` は ee68cb8 から bf836c7 まで変わっていない。
+
+### 未実施・未確認
+- 1 回目の失敗の原因は未確定。失敗した試験は port を空き確認なしの乱数（broker は 19100〜19599、discovery は 19700〜19899）で選んでいるので、並行する他の試験や他のプロセスとの port の衝突が候補だが、確かめていない。再現は全体 2 回中 1 回で、単独 3 回では出ていない。手当てはしていない。
+- 中 5 件を直した後の版（6fd2b01）は、独立レビューを受けていない。
+- 追記 13 の「未実施・未確認」のうち、ルートの `npm test` 以外（低の未対応分、実測値の表を測り直していないこと、native binary、Windows / Linux、別の物理 host 2 台、既定値での所要時間）は引き続きそのまま。
+
+### 次に再開する手順
+1. `git ls-remote https://github.com/unagents/agent-messenger.git refs/heads/br/br-g-e2e-37` と `git rev-parse HEAD` を比べ、この追記の commit が GitHub に在ることを確かめる。無ければ force なしで push する。
+2. sam への結果報告は送信済み（2026-12-28 0 時台 JST、agent-messenger の pull、宛先 sam (wlkcok91)。内容は push 済みの head 31dfb1a、PR #47 の状態、npm test の 2 回の結果と未確定の失敗 1 件、`resolve.test.ts` を別 Issue にするかの相談）。再送しない。この行を書いた時点で sam からの返信は無い。`check_messages` で返信を確かめ、指示があれば従う。送信の後に読んだ PR #47 は OPEN、head=31dfb1a、MERGEABLE / CLEAN。merge はしていない。この行の書き換えだけの commit が 31dfb1a の上に載る。
+3. `resolve.test.ts` の失敗を扱う場合は、port を `freePort()` で取る形に変えるかを別 Issue として sam に相談する（#37 の差分の外）。
+4. 余力があれば、6fd2b01 の独立レビューと、追記 13 の低の未対応分を扱う。
+
+## 2026-12-27 23 時台後半 JST 追記 13（#37 子 branch の当時の記録。最新は上の追記 14）: 独立レビューの中 5 件に対応 6fd2b01（現在の登録 id への ACK の確認、接続先の照合、stop の後始末、後始末の失敗の報告）、運用文書に再起動と切替の違いを追記（br/br-g-e2e-37）
+
+対象: worktree `wt-br-g-e2e-37`、branch `br/br-g-e2e-37`。試験コードの head は 6fd2b01。この追記と `docs/broker-operations.md` の commit はその上に載る。この追記を書いた時点で GitHub の同 branch は 50ba414（6fd2b01 以降は未 push）。push の有無は `git ls-remote https://github.com/unagents/agent-messenger.git refs/heads/br/br-g-e2e-37` で確かめること。`origin` は Gitea の mirror なので push 先にしない。下の追記 12 以前は当時の記録で、食い違う箇所はこの節が最新。
+
+### 実施内容
+- 6fd2b01（試験 3 ファイルのみ。`packages/*/src` は変えていない）:
+  - `recovery-e2e.test.ts` の `round`: 各 step で、両 host に `get_broker` を呼び、筋書きの port（`portOf`）の broker につながっていることを確かめる。その broker の `/list-peers` で rec-b の登録が 1 件であることを確かめ、その id について `/get-buffered-messages` を呼ぶ。`check_messages` の前は本文が配信済み・未 ACK で 1 件、後は 0 件であることを確かめる。試験からの HTTP は status が ok でなければ error にする。
+  - 同ファイルの fallback broker の後始末: 記録した pid のうち、signal の直前に `ps` の command line が試験の wrapper の path を含むものだけに SIGTERM・SIGKILL を送る。残った pid と、一時 directory を消せなかった場合は error にする。
+  - `recovery-evidence-e2e.test.ts`: 第三の peer（ev-ghost）について、ev-a の `list_peers` に出ること、broker の `/list-peers` で同じ名前の id が poll する id と一致することを確かめてから、inbox が空であることを見る。対照として ev-ghost 宛ての pull 1 件が同じ poll で届くことを確かめる（最長 5 秒待つ）。
+  - 3 ファイル共通: `stop()` は SIGTERM、5 秒後に SIGKILL、さらに 5 秒後も残っていれば pid を書いた error で終わる。どの終わり方でも両方の timer と listener を外す。signal を送れなかった場合も error にする。afterEach は後始末を全部実行した後、失敗があれば error にする。
+- `docs/broker-operations.md`: 「broker の再起動と client の切替の違い（#37 の実測、0.14.5）」の節を追加した（再起動と切替の動き、切替後の ACK、停止中の送信、実測値の表、測定範囲と未実証）。
+- 独立レビュー（いずれも読むだけで、試験は実行していない）:
+  - run 15850: レビュー本文が返らず不成立。
+  - run 15928: 6fd2b01 にする前の差分（依頼文に貼った範囲）が対象。高 0、中 5、低 3。中 5 件（第三 peer の id 照合、対照の poll の待ち、`stop` の例外時の timer 残り、fallback pid の再利用、`portOf` と実接続先の照合）は 6fd2b01 で対応した。
+
+### 確認できた事実
+- 6fd2b01 と同じ内容の作業ツリー（commit の直前）で、`packages/client` の `npx vitest run test/negative-e2e.test.ts test/recovery-e2e.test.ts test/recovery-evidence-e2e.test.ts` を 3 回: 各回 13 件通過。
+- 同じ内容で `packages/client` の `npx vitest run`（client 全体）を 1 回: 57 ファイル 466 件通過。実行後、`broker-wrapper`・`am-recovery-e2e` を含むプロセスは 0。
+- commit の直前にルートの `npm run typecheck` exit 0。
+- 50ba414 から 6fd2b01 の差分は試験 3 ファイルのみ（194 行追加、41 行削除）。
+- broker の `/list-peers` と `/get-buffered-messages` の handler（`packages/broker/src/handlers.ts`）は絞り込んで返すだけで、配信・ACK の状態を書き換えないことを読んで確認した。
+
+### 未実施・未確認
+- 6fd2b01 の内容でのルートの `npm test`（全 package）は実行していない。実行したのは client の package だけ。
+- 中 5 件を直した後の版は、独立レビューを受けていない。
+- run 15928 の低のうち未対応: `check_messages` の直前にもう一度 1 件であることを見ていない（`until` が真になってから `check` までの間は見ていない）。afterEach の error は `String(e)` で、元の stack は残らない。fallback pid は command line の確認から signal までの間の再利用は防いでいない（コメントに明記）。
+- `docs/broker-operations.md` の実測値の表は、この節より前の 1 回の実行の値で、6fd2b01 では測り直していない。
+- 追記 12 の「未実施・未確認」のうち、native binary、Windows / Linux、別の物理 host 2 台、既定値での所要時間は引き続き未実証。
+
+### 次に再開する手順
+1. `git ls-remote https://github.com/unagents/agent-messenger.git refs/heads/br/br-g-e2e-37` で GitHub の head を見る。local の head と違えば、`git push https://github.com/unagents/agent-messenger.git br/br-g-e2e-37:br/br-g-e2e-37`（force なし）で送る。
+2. PR #47 の head が更新されたことを `gh pr view 47 -R unagents/agent-messenger --json headRefOid,state` で確かめ、sam へ結果を返す。
+3. ルートの `npm test` を 6fd2b01 以降の head で 1 回実行し、結果をこの文書に足す。
+4. 余力があれば、修正後の版の独立レビューと、上の低の未対応分を扱う。
+
+## 2026-12-27 23 時台 JST 追記 12（#37 子 branch の当時の記録。最新は上の追記 13）: 終了条件 2 の証拠試験を追加 0f9791a・ee68cb8（ACK の回数、channel の method と peer_down、成否不明の送信で再送 0）（br/br-g-e2e-37）
+
+対象: worktree `wt-br-g-e2e-37`、branch `br/br-g-e2e-37`。試験コードの head は ee68cb8。この追記の commit はその上に載る。この追記を書いた時点で GitHub の同 branch は 9b3cc81（0f9791a・ee68cb8 は未 push）。push の有無は `git ls-remote` で確かめること。下の追記 11 以前は当時の記録で、食い違う箇所はこの節が最新。
+
+### 実施内容
+- 追記 11 の「レビューの未対応分」のうち中 3 件（ACK の回数、通知の method と障害通知、timeout で成否が曖昧な送信）と、低のうち `stop` の上限に対応した。実装（`packages/*/src`）は変えていない。
+- 0f9791a（試験 3 ファイル）:
+  - `packages/client/test/recovery-evidence-e2e.test.ts` を新規に追加した（1 件）。実プロセスの broker と stdio host 2 つの間に、試験が持つ TCP 中継を置く。中継は `/send-message` と `/acknowledge-messages` の要求を記録し、指定した本文の送信に対して応答だけを切る（drop）か、返さずに保留する（hold、中継側の上限 15 秒）。要求そのものは必ず broker へ渡す。
+  - 同ファイルの検査: 各 message の ACK が 1 回で、要求の `id` が受信者の登録 id であること。`kind` つきの通知がすべて `notifications/claude/channel` で届くこと。`watch_peer` の後に相手を閉じると `peer_down` が 1 回届くこと。応答を切った送信と保留した送信が `SEND_UNCONFIRMED` になり、`/send-message` の要求が本文ごとに 1 回であること。送信者自身と第三の peer に本文が届いていないこと。
+  - `recovery-e2e.test.ts`: afterEach の後始末を try/catch で包んだ。`stop()` に 5 秒後の SIGKILL を足した。未 ACK の集計に state file の `held` を足した。送信者自身に本文が届いていないことの expect を足した。
+  - `negative-e2e.test.ts`: 後始末の try/catch と、`stop()` の SIGKILL。
+- 独立レビュー（いずれも試験コードを読むだけで、試験は実行していない）:
+  - run 14619: 0f9791a にする前の版が対象。中の指摘 2 件を直してから 0f9791a を commit した。
+  - run 14902: レビュー本文が返らず不成立。
+  - run 14944: 0f9791a が対象。高 0、中 1（保留した送信が client 側の timeout で終わったことを expect していない）、低は下の「未実施・未確認」に挙げた。
+- ee68cb8（`recovery-evidence-e2e.test.ts` のみ）: 保留した応答を閉じたのが client 側であること（中継の記録 `closedBy` が `client`）と、中継の 15 秒より前に終わったことの expect を足した。state file の確認に `held` を足した。
+
+### 確認できた事実
+- ee68cb8 と同じ内容の作業ツリー（commit の直前）で、ルートの `npm run typecheck` exit 0、ルートの `npm test` exit 0（257・55・466・320・81・44 件が通過。client は 465 件から 466 件へ）。実行後、試験由来のプロセスと一時 directory は 0。
+- 同じ内容で `packages/client` の `npx vitest run test/recovery-evidence-e2e.test.ts test/recovery-e2e.test.ts test/negative-e2e.test.ts` を 1 回: 13 件通過（1・1・11 件）。
+- その 1 回の実測: 保留した送信は 5002 ms で `SEND_UNCONFIRMED`（理由は `request timeout after 5000ms`）を返し、中継の記録は `heldMs` 5001、`closedBy` は `client`。client の POST の既定の上限は `packages/core/src/broker.ts` の 5000 ms。
+- 統合 branch 2ed2875 との差分のうち `packages/*/src` は 0 ファイル。
+- この追記を書く前の読み取りで、PR #47 は OPEN、head 9b3cc81。
+
+### 未実施・未確認
+- ee68cb8 の差分（expect の追加と `held` の集計）は独立レビューを受けていない。
+- run 14944 の低の指摘で未対応のもの: 最後の再集計より後に来る ACK は数えない。`peer_down` の重複は最初の 1 件から 1.5 秒後までしか見ない。SIGKILL の後に `exit` が来ない場合の待ちに上限が無い。第三の peer が検査の時点で生きていることの再確認が無い。`helpers.ts` の `callTool` の上限はレビュー担当が読んでおらず未確認。
+- 追記 11 の低のうち、空き port を取ってから使うまでの競合と、client state の path が後始末の対象外である点は未対応。
+- 証拠試験の検査は Node の stdio host 2 つと開発機の Mac 1 台でのもの。実配布形態（native binary）、Web MCP、SDK / Nuxt、OS 別、別ホスト 2 台は未実施（追記 11 のまま）。
+- 運用手順の差分の提出（`docs/broker-operations.md` は変えていない）。
+- PR #47 の merge、Issue #37 の close、親の最終検証は未実施。
+- `/register` の 401 を `UNAUTHORIZED` に分類するかは未決のまま（追記 11 を参照）。
+- sam への報告（下の「追記 12 の commit（ccb253a）の後の状態」を参照）に対する返信は、その節を書いた時点で無い。
+- 試験ファイルの追加後に `npm run build` はやり直していない（src は変えていない）。
+
+### 追記 12 の commit（ccb253a）の後の状態（冒頭の「GitHub は 9b3cc81」より新しい）
+- 0f9791a・ee68cb8・ccb253a を GitHub の `br/br-g-e2e-37` へ push した（force なし、宛先 ref を明示）。push の後の `git ls-remote` で同 branch は ccb253a、`int/broker-recovery-30` は 2ed2875。この節の commit はその上に載る。push の有無は `git ls-remote` で確かめること。
+- PR #47 の本文に「追加: 終了条件 2 の証拠試験（0f9791a・ee68cb8）」の節を足し、差分のファイル数を 4 に直した。読み戻しで書いた内容と一致、OPEN、MERGEABLE、head ccb253a、`closingIssuesReferences` は [37]。更新前の本文は `/tmp/pr47-body-before.md`（リポジトリ外、消える可能性がある）。merge はしていない。
+- agent-messenger で `sam` へ pull で続報を送信した（await_reply 登録済み）。内容は 0f9791a・ee68cb8・ccb253a、検証の結果、上の未実施。判断を求めた点は 3 つ: PR #47 の merge の前に ee68cb8 の再レビューと低の未対応分のどこまでを必須にするか、`/register` の 401 を `UNAUTHORIZED` に分類するか、運用手順の差分と native / Web / SDK / 別ホストでの実測を #37 の範囲に含めるか。送信直後の `check_messages` では返信は無い。
+
+### 再開手順
+1. `check_messages` で sam の指示を読む。
+2. `cd wt-br-g-e2e-37 && git status --short && git log --oneline -4` と `git ls-remote https://github.com/unagents/agent-messenger.git refs/heads/br/br-g-e2e-37 refs/heads/int/broker-recovery-30` で、手元と GitHub の head を確かめる。GitHub 側が ee68cb8 より前なら、`git push https://github.com/unagents/agent-messenger.git HEAD:refs/heads/br/br-g-e2e-37`（force なし、宛先 ref を明示。`origin` は Gitea なので使わない。追記 4 の事故を参照）。
+3. `gh pr view 47 -R unagents/agent-messenger --json state,mergeable,headRefOid,closingIssuesReferences` で PR の状態を確かめ、本文が古ければ証拠試験の内容を足す。
+4. sam へ未報告なら、0f9791a・ee68cb8 の内容、レビューの結果、上の未実施を agent-messenger で `sam` へ pull で報告する。
+5. sam の判断に従い、ee68cb8 の再レビュー、低の未対応分、運用手順の差分、merge のいずれかへ進む。
+
+## 2026-12-27 22:41 JST 追記 11（#37 子 branch の当時の記録。最新は上の追記 12）: レビュー対応 8f62fc5、PR #47 を作成して Issue #37 に紐付け、分類差を #37 に記録（br/br-g-e2e-37）
+
+対象: worktree `wt-br-g-e2e-37`、branch `br/br-g-e2e-37`。試験コードの head は 8f62fc5（GitHub へ push 済み、`git ls-remote` で確認）。この追記の commit はその上に載る。push の有無は `git ls-remote` で確かめること。下の追記 10・9 は当時の記録で、食い違う箇所はこの節が最新。
+
+### 受けた指示（agent-messenger、sam-http）
+- 異 token の否定試験は、401 の拒否・host の終了・他 broker へ登録しない・broker 起動なしを必須にする。`UNKNOWN` という分類の表示は仕様として固定しない。分類差は #37 に記録する。
+- 原文はこの文書に写していない。セッション履歴（2026-12-27T13:18Z ごろの check_messages の結果）にある。
+
+### 実施内容（6a94d10 からの commit 順）
+- 62e2d4e: 異 token の 2 件に stderr の `(/register): 401 ` の検査を足した。復旧 E2E に、再試行の時刻の記録（report の `timeline`・`stepStartsMs`）と、各 step の後に broker の state file の未 ACK が 0 件であることの検査を足した。
+- 独立レビュー（run 13504、62e2d4e の試験 2 ファイルを読むだけ、試験は実行していない）: 高 2・中 5・低 3。
+- 8f62fc5: レビューのうち 4 件に対応した。
+  - 高: 全停止中に保存されたメッセージは、受信側（rec-b）が 1 回回収することを必須にした（以前は 0 回でも合格）。
+  - 高: 未 ACK 0 の検査は、最後の送信より後に書かれた state file だけを見る（以前は古いファイルで合格しうる）。
+  - 中: `/health` 401・403 の 2 件で、偽 server に要求が届いたことを必須にした。
+  - 中: fallback の起動回数に上限の expect を置いた。
+- PR #47 を作成した（`br/br-g-e2e-37` → `int/broker-recovery-30`、https://github.com/unagents/agent-messenger/pull/47 ）。merge はしていない。
+- PR #47 を Issue #37 に GraphQL `addCloseIssueReferences` で紐付けた（取り消しは `removeCloseIssueReferences`）。本文の `Closes #37` だけでは紐付かなかった。
+- Issue #37 に、`/register` の 401 と `/health` の 401 / 403 で分類の表示が違うことを 1 件コメントした（https://github.com/unagents/agent-messenger/issues/37#issuecomment-8121700845 ）。
+
+### 確認できた事実
+- 8f62fc5 でルートの `npm run typecheck` exit 0、ルートの `npm test` exit 0（257・55・465・320・81・44 件が通過、失敗 0）。実行後、試験由来のプロセスは 0、作業ツリーは clean。
+- 62e2d4e でもルートの `npm test` exit 0（同じ件数）。
+- 統合 branch 2ed2875 との差分は `docs/handoff.md`・`negative-e2e.test.ts`・`recovery-e2e.test.ts` の 3 ファイル。`packages/*/src` の変更は 0 ファイル。8f62fc5 は 2ed2875 より 6 commit 先、遅れ 0。
+- 紐付けの後の読み取りで、PR #47 は OPEN、MERGEABLE、`closingIssuesReferences` は [37]。Issue #37 は OPEN、コメント 1 件、`closedByPullRequestsReferences` は [47]、`linkedBranches` は空。
+- 8f62fc5 の `npm test` の出力で、異 token の stderr は `UNKNOWN: Broker error (/register): 401`（2 回）、偽 server の `/health` 401 / 403 は `UNAUTHORIZED: named broker refused /health (401/403)`。
+- 62e2d4e での復旧 E2E の 1 回の実行で、再試行の間隔は約 0.5 → 1 → 2 → 4 秒、猶予 6000 ms の経過後に再解決した。間隔は記録だけで expect していない。
+- 各 step の復旧時間の実測値は PR #47 の本文に書いた。この文書には写していない。
+
+### 未実施・未確認
+- 8f62fc5 の修正に対する再レビュー。
+- レビューの未対応分。中: ACK は未 ACK の残り 0 だけで、送信数と ACK 数の一致は見ていない。中: 通知は push / `unread` だけで、method 名と `peer_down` などの障害通知は見ていない。中: 自動再送 0 は即エラーになった送信だけが対象で、timeout で成否が曖昧な送信は作っていない。低: 空き port を取ってから使うまでの競合、復旧 E2E の `stop` に timeout が無い、client state の path が後始末の対象外。
+- `/register` の 401 が `UNKNOWN` と表示される原因は、`core/src/broker.ts:227` と `protocol-error.ts` の `toCoded` の fallback からの推定で、呼び出し経路は追っていない。`UNAUTHORIZED` に分類するかは未決（実装の変更になるため、この branch では行っていない）。
+- branch `br/br-g-e2e-37` 自体の Development リンク（紐付けは PR #47 経由のものだけ）。
+- 実配布形態（native binary）、Web MCP、SDK / Nuxt での復旧・否定試験。OS 別の実測（実行は開発機の Mac 1 台のみ）。別ホスト 2 台の構成。稼働中の接続を相手が閉じる場合の個別の件。運用手順の差分の提出。
+- PR #47 の merge、Issue #37 の close、親の最終検証。
+- 試験ファイルの追加後に `npm run build` はやり直していない（src は変えていない）。
+- sam への成果報告は、追記 11 の commit（1b6b4f5）の push の後に agent-messenger で `sam` へ pull で送信した（2026-12-27 夜、await_reply 登録済み）。この行を書いた時点で返信は無い。判断を求めた点は 2 つ: `/register` の 401 を `UNAUTHORIZED` に分類するか、PR #47 の merge の前に 8f62fc5 の再レビューとレビュー未対応分のどこまでを必須にするか。
+- 報告の後の読み取りで、PR #47 は OPEN、MERGEABLE、head 1b6b4f5、`closingIssuesReferences` は [37]。
+
+### 再開手順
+1. `check_messages` で sam の指示を読む。
+2. `cd wt-br-g-e2e-37 && git status --short && git log --oneline -3` と `git ls-remote --heads https://github.com/unagents/agent-messenger.git br/br-g-e2e-37 int/broker-recovery-30` で、手元と GitHub の head を確かめる。
+3. `gh pr view 47 -R unagents/agent-messenger --json state,mergeable,headRefOid,closingIssuesReferences` で PR の状態を確かめる。
+4. sam へ未報告なら、PR #47・#37 のコメント・上の未実施を pull で報告する。
+5. sam の判断に従い、8f62fc5 の再レビュー、レビューの未対応分、merge のいずれかへ進む。push 先は必ず `HEAD:refs/heads/br/br-g-e2e-37` と明示する（追記 4 の事故を参照）。
+
+## 2026-12-27 JST 夜 追記 10（#37 子 branch の当時の記録。最新は上の追記 11）: #37 終了条件 3 の否定試験を実プロセスで追加（br/br-g-e2e-37）
+
+対象: worktree `wt-br-g-e2e-37`、branch `br/br-g-e2e-37`。この追記の直前の head は 4b390cf（GitHub へ push 済み）。この追記と試験ファイルの commit の push の有無は `git ls-remote` で確かめること。
+
+### 実施内容
+- `packages/client/test/negative-e2e.test.ts` を新規に追加した（11 件）。実装（src）は変えていない。既存試験の期待値も変えていない。
+- 構成: 実プロセスの broker（`packages/broker/dist/main.mjs`）と実プロセスの stdio host（`packages/client/dist/main.mjs`）。port は OS が選んだ空き port、state は試験ごとの一時 directory、loopback のみ。discovery は試験が持つ UDP socket を明示の送信先にした（broadcast なし）。autoStartBroker=false だけは stdio host に切替手段が無いため、library client（core）と実 broker で検査した。
+- 11 件の内訳: strict（既定）、preferred の対照、異 token（strict / preferred）、`/health` 401、`/health` 403、閉鎖 port、port 競合、autoStartBroker=false、stale discovery のみ、stale discovery と生きている broker の併存。
+
+### テスト・検証（4b390cf + 未 commit の試験ファイルで実行）
+- `packages/client` で `npx vitest run test/negative-e2e.test.ts`: 9 件の版を 1 回（9 件通過）、11 件の版を 4 回（4 回とも 11 件通過）。各回の後に `pgrep` で試験由来のプロセスが残っていないことを確かめた。
+- `packages/client` の `npm run typecheck` exit 0、ルートの `npm run typecheck` exit 0。
+- ルートの `npm test` を 1 回: exit 0。257・55・465・320・81・44 件が通過、失敗 0（client は 454 件から 465 件へ）。
+- 試験ファイルの追加後に `npm run build` はやり直していない（dist は 1e7da3b で build したもの。src は変えていない）。
+
+### 実測値（11 件の版 4 回の範囲）
+- strict: 指名した broker の停止後、観測した約 10.2〜12.0 秒の間 host は同じ broker に留まり、別の生きている broker へ登録しなかった。失敗する broker 起動コマンドの実行は計 2 回。broker の復帰後、同じ host が 80〜135 ms で再び使えた。
+- preferred の対照: 同じ場面で約 1.55〜1.58 秒で別の broker へ移った。起動 0 回。
+- 異 token（strict / preferred）: host は exit 1、83〜91 ms、起動 0 回。stderr は `/register` の 401 で、状態表示の符号は `UNKNOWN: Broker error (/register): 401`（`UNAUTHORIZED` ではない）。期待値はこの実測に合わせており、符号の妥当性は判断していない。
+- `/health` 401・403: host は exit 1、36〜40 ms、起動 0 回、偽 server への要求 1 回、stderr は `UNAUTHORIZED: named broker refused /health (401/403)`。
+- 閉鎖 port: exit 1、約 1.05 秒、起動コマンド 1 回、`BROKER_START_FAILED`。
+- port 競合: exit 1、約 1.06〜1.08 秒、起動コマンド 1 回、`port_in_use`。port を持つ別プログラムは残り、broker プロセスは残らない。
+- autoStartBroker=false: 接続失敗まで 1〜3 ms、起動 0 回。broker の復帰後 80〜93 ms で同じ client が再登録した。
+- stale discovery のみ: 停止済み broker を指す応答は `/health did not answer` で飛ばされ、起動コマンド 1 回の後 exit 1（約 1.35〜1.37 秒）、discovery の問い合わせ 1 回。
+- stale discovery と生きている broker: 408〜510 ms で生きている側へ登録、起動 0 回。
+
+### 未実施・未確認
+- 終了条件 3 のうち、実配布形態（native binary）・Web MCP・SDK / Nuxt での否定試験は未実施。今回は Node の stdio host と library client のみ。
+- 「閉鎖」は開始時に listener が無い場合だけを検査した。稼働中の接続を相手が閉じる場合は strict の件（broker 停止）で間接に通るだけで、個別の件は無い。
+- 異 token の 403（broker が 403 を返す経路）は実 broker に無いため、`/health` を 403 で返す偽 server でのみ検査した。
+- 終了条件 1・2・4 の残り、独立レビュー、#37 の PR 作成、Issue Development への紐付け、運用手順の差分の提出は追記 9 の「未実施・未確認」のまま（終了条件 3 の行だけがこの追記で古くなった）。
+- 親（sam）への成果報告は、この追記を書いた時点では未送信。
+
+### 再開手順
+1. `check_messages` で sam の指示を読む。
+2. `cd wt-br-g-e2e-37 && git status --short && git log --oneline -3` と `git ls-remote --heads https://github.com/unagents/agent-messenger.git br/br-g-e2e-37 int/broker-recovery-30` で、手元と GitHub の head を確かめる。
+3. `npm ci && npm run build`、`cd packages/client && npx vitest run test/negative-e2e.test.ts test/recovery-e2e.test.ts` で通過を再確認する。
+4. 終了条件 1（猶予・backoff の記録の整理）、2（Events 通知・ACK 世代の点検）、4（OS / Native 別実測、未確認項目の明記）へ進む。
+
+## 2026-12-27 JST 夜 追記 9（#37 子 branch の当時の記録。最新は上の追記 10）: #45（PR #46）の合流後に #37 の復旧 E2E を再試験して通過（br/br-g-e2e-37）
+
+対象: worktree `wt-br-g-e2e-37`、branch `br/br-g-e2e-37`。コードの head は merge commit 1e7da3b（その上はこの文書の commit）。この追記を書いた時点で GitHub の同 branch は c018ab7（未 push）。push の有無は `git ls-remote` で確かめること。
+
+### 実施内容
+- PR #46（head f01cc4e）を `int/broker-recovery-30` へ通常 merge した（merge commit 2ed2875、2026-12-27T12:55:29Z）。Issue #45 は CLOSED/COMPLETED、`closedByPRs` に 46:MERGED。master は 27c509c のまま。branch `br/br-d-dedupe-45` は消していない。
+- ローカルの `wt-br-int` を bf0d546 から 2ed2875 へ fast-forward した。
+- `br/br-g-e2e-37`（c018ab7）へ 2ed2875 を merge した（1e7da3b）。衝突は `docs/handoff.md` の 1 件だけで、両側の追記を残す形（`git merge-file --union`）で解決した。衝突印が無いこと、両側の空でない行がすべて結果に在ることを確かめてから commit した。union で本文の無い見出しが 1 行残ったので、この追記の commit で除いた。
+- 統合 branch 2ed2875 との差分は `docs/handoff.md` と `packages/client/test/recovery-e2e.test.ts` の 2 ファイルだけ。
+
+### テスト・検証（1e7da3b で実行）
+- `npm ci` exit 0、`npm run build` exit 0、`npm run typecheck` exit 0。
+- `packages/client` で `npx vitest run test/recovery-e2e.test.ts` を 3 回: 3 回とも 1 件中 1 件通過。期待値は変えていない（held の検査は 332 行・381 行とも `toBeLessThanOrEqual(1)` のまま）。3 回とも登録は a・b 各 5 回、再解決は各 4 回、fallback 起動は計 2（`fallbackStartLogLines` は回ごとに a1/b1、a2/b0、a0/b2）。障害中に失敗した送信 4 件（s1・s2・s3・s5）は後から届いていない。
+- ルートの `npm test` を 1 回: exit 0。257・55・454・320・81・44 件が通過、失敗 0。
+- 旧 broker（bf0d546 の dist、uid なし）× 新 core の対照（#45 の worktree で実施、追記 8 を参照）: 元の期待値では held が 2 回出て失敗する。旧 broker での重複は既知の制約で、#37 の合格には数えない。
+
+### 未実施・未確認
+- #37 終了条件 1: 猶予・backoff の記録の整理（起動回数・登録回数は上の実測のみ）。復旧時間の実測値はこの 3 回の log（`.jai-scratch/e2e37m-*.log`、リポジトリ外）から整理していない。
+- 終了条件 2: Events 通知、ACK 世代の整合の検証の点検。broker 側の ACK 記録は直接見ていない。
+- 終了条件 3: strict、autoStartBroker=false、異 token / 401 / 403、閉鎖、stale discovery、port 競合の否定試験。未着手。
+- 終了条件 4: OS / Native 別実測、mesh / Web 回帰の個別の確認、未確認項目の明記。未着手（`npm test` は上の 1 回のみ）。
+- Web MCP・SDK / Nuxt・実配布形態での復旧検査、独立レビュー、#37 の PR 作成、branch の Issue Development への紐付け、運用手順の差分の提出。
+- 別ホスト 2 台の構成（fallback の port と state file を共有しない構成）での検査。
+
+### 再開手順
+1. `check_messages` で sam の指示を読む。
+2. `cd wt-br-g-e2e-37 && git status --short && git log --oneline -3` と `git ls-remote --heads https://github.com/unagents/agent-messenger.git br/br-g-e2e-37 int/broker-recovery-30` で、手元と GitHub の head を確かめる。
+3. `npm ci && npm run build`、`cd packages/client && npx vitest run test/recovery-e2e.test.ts` で E2E の通過を再確認する。
+4. 終了条件 3 の否定試験を `packages/client/test` に追加する（既存の helper と既存試験を再利用し、期待値は緩めない）。
+5. PR を作る場合は base を `int/broker-recovery-30`、本文に `Closes #37`、Development の正式リンクを確かめる。push 先は必ず `HEAD:refs/heads/br/br-g-e2e-37` と明示する（追記 4 の事故を参照）。
+
+## 2026-12-27 JST 夜 追記（#37 子 branch の当時の記録。最新は上の追記 9）: #37 隔離 E2E の初版と、未読の重複 1 点（br/br-g-e2e-37）
+
+対象: worktree `wt-br-g-e2e-37`、branch `br/br-g-e2e-37`、HEAD bf0d546。この追記と試験ファイルは未 commit（push もしていない）。
+
+### 実施内容
+- `packages/client/test/recovery-e2e.test.ts` を新規作成した。stdio host 2 つ（rec-a・rec-b）を再起動せずに、常設 broker 稼働 → 瞬断 → 長期停止 → 全 broker 停止（fallback 起動）→ 復帰 → 再停止を通し、各段で一覧・protocol・push・pull・check を見る。結果は `RECOVERY_E2E_REPORT` の 1 行（JSON）で出す。
+- 失敗の調査用に、report へ `heldSeen`（どの check に出たか）、`fallbackStateAfterS4`、`fallbackStateInS5`（fallback の state file の中身）を足した。期待値は変えていない。
+- fallback の出力を wrapper で記録する診断は効かなかったので外した。
+- sam へ判断依頼を送った（agent-messenger、pull、返答待ちの登録あり）。
+
+### 確認できた事実
+- 試験は 1 点だけ失敗する: `expect(occurrences(everything, held)).toBeLessThanOrEqual(1)` が 2。少なくとも 4 回の実行ですべて同じ結果だった。そこまでの step 0〜5 の往復と「障害中に失敗した send が後から届かない」の判定は通っている。
+- fallback 上で受け付けた pull メッセージ `held-s3-a2b` が、rec-b の check に 2 回出る（check の 8 番目 = 常設 broker へ戻った後、11 番目 = 2 回目の fallback 上）。
+- step 4 の直後の fallback の state file（`local.json`）には、このメッセージ（id 4）が `delivered:1`・`acknowledged:0` で `messages` に残り、`held` は空、peer は 2 件だった。
+- step 5 の check の前には、同じ id 4 の `to_id` が rec-b の新しい peer id に変わっていた。peer は両 host の pid による新しい登録 2 件だけだった。
+- コードで読めたこと: client は broker の URL が変わると旧 broker の未 ACK 分を `carried` へ移し、旧 broker へは ACK しない（`packages/core/src/inbox.ts` 422〜432 行付近）。`relayUndelivered` が運ぶのは `delivered === 0` だけ。`removePeer` は名前の在る peer の未 ACK の pull・push を held へ移し、`register` の `deliverHeld` が同じ名前の次の登録へ渡す。
+- client は fallback を `<stateDir>/broker.log` へ出力をつないで起動する（`packages/core/src/broker-start.ts` の spawn）。
+- Issue #37 の本文に、重複 0 を明記した行は見つからなかった（項目 2 は「各送受信の受理と配送回数…を検証」「未配信の保存可否と回収結果を実測」）。
+
+### 推測（未確認）
+- 2 回目の fallback 上で古い登録が消えたきっかけが、同じ pid と hostname の再登録か失効かは区別していない。
+- 試験は両 host が同じ fallback の port と state file を使う構成。別ホスト 2 台で同じ重複が起きるかは確かめていない。
+
+### テスト・検証
+- `npm install` exit 0（`package-lock.json` が書き換わったので `git checkout -- package-lock.json` で戻した）、`npm run build` exit 0。
+- `npx vitest run test/recovery-e2e.test.ts`（`packages/client`）: 1 件中 1 件失敗（上の 1 点）。
+- 診断を外した後: `npm run typecheck` exit 0。同じ試験の再実行は 1 件中 1 件失敗（同じ 1 点、`heldSeen.checksB` は 8 と 11）。この回の実測は、瞬断から到達まで 593 ms、長期停止から代替 broker まで 7536 ms、全停止から fallback まで 8226 ms（fallback の起動 1 回）、復帰まで 8764 ms、再停止から fallback まで 8025 ms（猶予 6000 ms の設定）。
+- 未実施: ルートの `npm test`。
+
+### 未実施・残作業
+- 重複の扱いの決定（sam の返答待ち）。選択肢は A: 不具合として期待値を維持し修正は別 Issue、B: 既知の制約として実測を記録、C: #37 の中で修正。
+- #37 終了条件 1 の猶予・backoff・起動回数の記録の整理、項目 2 の Events 通知と ACK 世代の検証の点検、項目 3（strict、autoStartBroker=false、異 token / 401 / 403、閉鎖、stale discovery、port 競合の否定試験）、項目 4（build / typecheck / npm test、OS / Native 別実測、mesh / Web 回帰）。いずれも未着手または未点検。
+- Web MCP・SDK / Nuxt・実配布形態での検査、独立レビュー、commit、push、PR、branch の Issue Development への紐付け。
+
+### 再開手順
+1. `check_messages` で sam の返答を読む。返答が無ければ src と期待値は変えない。
+2. `cd wt-br-g-e2e-37 && git status --short` で、未 commit が試験ファイルとこの文書だけであることを確かめる。
+3. `cd packages/client && npx vitest run test/recovery-e2e.test.ts` を実行し、`RECOVERY_E2E_REPORT` の `heldSeen`・`fallbackStateAfterS4`・`fallbackStateInS5` を読む。
+4. sam の判断に従って試験を確定し、項目 3 の否定試験へ進む。
+
+## 2026-12-27 JST 夜 追記 8（#45 子 branch の最後の記録。その後 PR #46 は merge 済み、上の追記 9 を参照）: d3a992f の再レビューの指摘 2 件を修正 18a3392、(c) の試験 8a6e042、旧 broker の対照。PR #46 は merge 保留のまま
 
 対象: worktree `wt-br-d-dedupe-45`、branch `br/br-d-dedupe-45`、PR #46（base `int/broker-recovery-30` bf0d546）。コードの head は 18a3392（その上はこの文書 commit）。
 
