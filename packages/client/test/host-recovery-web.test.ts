@@ -144,7 +144,7 @@ async function setup() {
     AGENT_MESSENGER_WEB_STATE: join(dir, "events.json"),
     AGENT_MESSENGER_WEB_ALLOW_PRIVATE_CALLBACKS: "1",
   };
-  return { proc: first.proc, brokerEnv: { ...env0, AGENT_MESSENGER_PORT: String(PORT) }, webEnv, PORT };
+  return { dir, common, proc: first.proc, brokerEnv: { ...env0, AGENT_MESSENGER_PORT: String(PORT) }, webEnv, PORT };
 }
 
 describe("web host across a broker outage (#36)", () => {
@@ -293,4 +293,104 @@ describe("web host across a broker outage (#36)", () => {
     expect(inbox.map((m) => m.text)).toEqual(["before outage", "after outage"]);
     console.log("WEB_IDS", JSON.stringify({ samePeerId: webIdBefore === webIdAfter }));
   }, 120_000);
+
+  it("after a switch to an independent broker that gives the same message id, the same HTTP session and subscription get one event per message, each with its own event id", async () => {
+    const { dir, common, webEnv, PORT } = await setup();
+    // a second broker that shares nothing with the first: own state, own id, no discovery, no mesh config
+    const second = await startBrokerPort(
+      { ...common, AGENT_MESSENGER_DISCOVERY: "off", AGENT_MESSENGER_CONFIG: join(dir, "second-config.json"), AGENT_MESSENGER_PORT: "0", AGENT_MESSENGER_STATE: join(dir, "second.json"), AGENT_MESSENGER_BROKER_ID: "second" },
+      (p) => cleanups.push(() => stop(p)),
+    );
+    const poster = (port: number) => (path: string, body: unknown) =>
+      fetch(`http://127.0.0.1:${port}${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then((r) => r.json() as Promise<any>);
+    const postA = poster(PORT);
+    const postB = poster(second.port);
+    const idOn = async (post: typeof postA) => ((await post("/list-peers", { scope: "all", cwd: "/", hostname: "ghost-host" })) as { name: string; id: string }[]).find((p) => p.name === WEB_NAME)?.id;
+
+    const hook = receiver();
+    const base = await hook.listen();
+    cleanups.push(() => hook.close());
+    const fatals: string[] = [];
+    const web = await startWeb({ env: webEnv as never, port: 0, log: () => {}, hub: { retryMinMs: 40, retryMaxMs: 150 }, onFatal: (r) => void fatals.push(r) });
+    cleanups.push(() => web.close());
+
+    let rpcId = 1;
+    let initializes = 0;
+    let subscribes = 0;
+    async function http(body: unknown, session?: string) {
+      const headers: Record<string, string> = { authorization: `Bearer ${WEB_TOKEN}`, accept: "application/json, text/event-stream", "content-type": "application/json" };
+      if (session) headers["mcp-session-id"] = session;
+      const res = await fetch(`http://127.0.0.1:${web.port}/mcp`, { method: "POST", headers, body: JSON.stringify(body) });
+      const text = await res.text();
+      let json: any = undefined;
+      try {
+        json = text ? JSON.parse(text) : undefined;
+      } catch {
+        // not JSON
+      }
+      return { status: res.status, session: res.headers.get("mcp-session-id"), json };
+    }
+    initializes++;
+    const init = await http({ jsonrpc: "2.0", id: rpcId++, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "0" } } });
+    expect(init.status).toBe(200);
+    const session = init.session!;
+    expect(typeof session).toBe("string");
+    await http({ jsonrpc: "2.0", method: "notifications/initialized" }, session);
+    /** every later call goes through the one session opened above */
+    async function rpc(method: string, params?: unknown) {
+      const r = await http({ jsonrpc: "2.0", id: rpcId++, method, params }, session);
+      expect(r.status, `${method} http status`).toBe(200);
+      return r.json as { result?: any; error?: { code: number; message: string } };
+    }
+
+    subscribes++;
+    const subscribed = await rpc("events/subscribe", { name: EVENT_MESSAGE_RECEIVED, arguments: {}, delivery: { mode: "webhook", url: `${base}/all`, secret: SECRET } });
+    expect(subscribed.error).toBeUndefined();
+    expect(hook.verifications()).toBe(1);
+    const sessionsBefore = web.sessionCount();
+
+    // one message on the original broker
+    const webOnA = await idOn(postA);
+    expect(webOnA).toBeDefined();
+    const ghostA = (await postA("/register", { pid: 99999, hostname: "ghost-host", cwd: "/", name: "ghost" })).id as string;
+    const sentA = await postA("/send-message", { to: webOnA, from_id: ghostA, from_name: "ghost", text: "from original", mode: "push" });
+    expect(sentA.ok).toBe(true);
+    expect(await until(() => hook.attempts.length === 1, 10000)).toBe(true);
+
+    // switch on the same HTTP session: no web restart, no new initialize, no new subscribe
+    const sw = await rpc("tools/call", { name: "set_broker", arguments: { url: `http://127.0.0.1:${second.port}` } });
+    expect(sw.error).toBeUndefined();
+    expect(sw.result?.isError, JSON.stringify(sw.result?.content)).not.toBe(true);
+    let webOnB: string | undefined;
+    expect(await until(async () => (webOnB = await idOn(postB)) !== undefined, 15000)).toBe(true);
+
+    // one message on the second broker
+    const ghostB = (await postB("/register", { pid: 99999, hostname: "ghost-host", cwd: "/", name: "ghost" })).id as string;
+    const sentB = await postB("/send-message", { to: webOnB, from_id: ghostB, from_name: "ghost", text: "from second", mode: "push" });
+    expect(sentB.ok).toBe(true);
+    expect(await until(() => hook.attempts.length >= 2, 15000)).toBe(true);
+    await sleep(800);
+
+    console.log("WEB_SWITCH_EVENTS", JSON.stringify({ brokerMessageIds: [sentA.message_id, sentB.message_id], events: hook.attempts.map((a) => ({ eventId: a.id, path: a.path, message_id: a.body?.data?.message_id, from_id: a.body?.data?.from_id, to_id: a.body?.data?.to_id })) }));
+    // the collision was really there: both brokers gave the same message id
+    expect(sentA.message_id).toBeDefined();
+    expect(sentB.message_id).toBe(sentA.message_id);
+    // exactly one event per message, on the subscription made before the switch
+    expect(hook.attempts.length).toBe(2);
+    expect(hook.attempts.every((a) => a.signed && a.path === "/all")).toBe(true);
+    expect(hook.attempts.map((a) => a.body.data.message_id)).toEqual([sentA.message_id, sentB.message_id]);
+    expect(hook.attempts.map((a) => a.body.data.from_id)).toEqual([ghostA, ghostB]);
+    // the two events do not share an event id
+    expect(hook.attempts[0]!.id).not.toBe("");
+    expect(hook.attempts[1]!.id).not.toBe("");
+    expect(hook.attempts[1]!.id).not.toBe(hook.attempts[0]!.id);
+
+    // one initialize, one subscribe, one challenge; same session, same subscription, no fatal state
+    expect(initializes).toBe(1);
+    expect(subscribes).toBe(1);
+    expect(hook.verifications()).toBe(1);
+    expect(web.stats().subscriptions).toBe(1);
+    expect(web.sessionCount()).toBe(sessionsBefore);
+    expect(fatals).toEqual([]);
+  }, 90_000);
 });
