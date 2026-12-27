@@ -11,7 +11,7 @@
  * Isolation: 127.0.0.1 only, OS-picked ports, discovery off, temp HOME / config / state files. No token of a real
  * environment is used; the tokens below are test strings.
  */
-import type { ChildProcess } from "node:child_process";
+import { execFileSync, type ChildProcess } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer, type Server } from "node:http";
 import { createServer } from "node:net";
@@ -159,17 +159,41 @@ function brokerCmd(s: Scene, mode: "fail" | "broker") {
     }
   };
   cleanups.push(async () => {
-    for (const pid of pids()) {
+    // a recorded pid is signalled only while its command line still names this test's wrapper: a pid the OS has
+    // given to another process since is left alone (checked right before each signal; the gap in between is not closed)
+    const runsWrapper = (pid: string): boolean => {
       try {
-        process.kill(Number(pid), "SIGTERM");
-      } catch {
-        // already gone
+        return execFileSync("ps", ["-ww", "-o", "command=", "-p", pid], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).includes(file);
+      } catch (e) {
+        // ps exits 1 when there is no such process; any other failure leaves open whether the pid is ours
+        if ((e as { status?: number | null }).status !== 1) psFailed.add(pid);
+        return false;
       }
+    };
+    const psFailed = new Set<string>();
+    const ours = () => pids().filter((p) => !pidGone(p) && runsWrapper(p));
+    const signal = (sig: NodeJS.Signals) => {
+      for (const pid of ours()) {
+        try {
+          process.kill(Number(pid), sig);
+        } catch {
+          // not signalled (gone in between, or refused): what is still running is reported below
+        }
+      }
+    };
+    signal("SIGTERM");
+    let left: string[] = [];
+    if (!(await until(() => ours().length === 0, 5000))) {
+      signal("SIGKILL");
+      await until(() => ours().length === 0, 5000);
+      left = ours();
     }
-    if (!(await until(() => pids().every(pidGone), 5000))) {
-      for (const pid of pids().filter((p) => !pidGone(p))) process.kill(Number(pid), "SIGKILL");
-      await until(() => pids().every(pidGone), 2000);
-    }
+    const problems: string[] = [];
+    if (left.length) problems.push(`fallback broker ${left.join(", ")} is still running after SIGKILL and a 5 s wait`);
+    // a recorded pid that is alive while ps could not show its command line was not signalled: it is not counted as stopped
+    const unsure = Array.from(psFailed).filter((p) => !pidGone(p));
+    if (unsure.length) problems.push(`recorded pid ${unsure.join(", ")} is alive but ps could not show its command line: not signalled, not known to be stopped`);
+    if (problems.length) throw new Error(problems.join("; "));
   });
   return { cmd: `${process.execPath} ${file}`, pids };
 }

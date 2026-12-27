@@ -403,6 +403,9 @@ describe("acknowledgements, channel events and unknown-outcome sends at two stdi
       expect(liveNow.filter((p) => p.name === "ev-ghost").map((p) => p.id), "the live registration named ev-ghost").toEqual([ghost]);
       const ghostInbox = (await post("/poll-messages", { id: ghost })).messages as { text: string }[];
       expect(ghostInbox.map((m) => m.text), "messages at the third peer").toEqual([]);
+      // the poll shows undelivered messages only: what was delivered to that id and not acknowledged is asked for as well
+      const ghostBuffered = (await post("/get-buffered-messages", { id: ghost })).messages as { text: string }[];
+      expect(ghostBuffered.map((m) => m.text), "delivered but unacknowledged at the third peer").toEqual([]);
       // and the broker holds none of them any more (a state file written before the last send is not taken as proof)
       const lastSendAt = Math.max(...r.requests().filter((q) => q.path === "/send-message").map((q) => q.at));
       let leftInState: string[] | null = null;

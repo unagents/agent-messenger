@@ -158,10 +158,13 @@ async function setup() {
     const runsWrapper = (pid: string): boolean => {
       try {
         return execFileSync("ps", ["-ww", "-o", "command=", "-p", pid], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).includes(wrapper);
-      } catch {
-        return false; // no such process
+      } catch (e) {
+        // ps exits 1 when there is no such process; any other failure leaves open whether the pid is ours
+        if ((e as { status?: number | null }).status !== 1) psFailed.add(pid);
+        return false;
       }
     };
+    const psFailed = new Set<string>();
     const ours = () => pids.filter((p) => !pidGone(p) && runsWrapper(p));
     const signal = (sig: NodeJS.Signals) => {
       for (const pid of ours()) {
@@ -181,6 +184,9 @@ async function setup() {
     }
     const problems: string[] = [];
     if (left.length) problems.push(`fallback broker ${left.join(", ")} is still running after SIGKILL and a 5 s wait`);
+    // a recorded pid that is alive while ps could not show its command line was not signalled: it is not counted as stopped
+    const unsure = Array.from(psFailed).filter((p) => !pidGone(p));
+    if (unsure.length) problems.push(`recorded pid ${unsure.join(", ")} is alive but ps could not show its command line: not signalled, not known to be stopped`);
     try {
       rmSync(dir, { recursive: true, force: true });
     } catch (e) {
@@ -345,7 +351,16 @@ describe("broker outage story, two stdio hosts, no host restart (#37)", () => {
       // the port is the one the scenario expects for this step: both hosts are asked which broker they are on, so a host on another broker fails here
       for (const [who, c] of [["rec-a", a], ["rec-b", b]] as const) {
         const info = textOf(await c.callTool("get_broker"));
-        expect(new RegExp(`^broker: \\S*:${livePort}(/|\\s|$)`).test(info), `${step}: ${who} is on the broker on ${livePort}: ${info.split("\n")[0]}`).toBe(true);
+        const line0 = info.split("\n")[0]!;
+        const url = /^broker: (\S+)/.exec(line0)?.[1] ?? "";
+        let hostPort = url;
+        try {
+          hostPort = new URL(url).host;
+        } catch {
+          // not a url: compared as it is, and fails
+        }
+        // address and port both: the test's own questions go to exactly this address
+        expect(hostPort, `${step}: ${who} is on the broker the test asks (127.0.0.1:${livePort}): ${line0}`).toBe(`127.0.0.1:${livePort}`);
       }
       const listed = (await ask(livePort, "/list-peers", { scope: "all", cwd: "/", hostname: "rec-test" })) as { id: string; name: string }[];
       const regB = listed.filter((p) => p.name === "rec-b");
