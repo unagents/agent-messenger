@@ -109,6 +109,8 @@ export function createInbox(opts: {
   const switchListeners = new Set<() => void>();
   /** the broker the last fetch went to: a fetch from another one is a switch (set_broker or a re-resolve) */
   let fetchedUrl: string | null = null;
+  /** the peer id the last fetch used: a re-register on the same URL is the same boundary (message ids are per registration, #32) */
+  let fetchedPeerId: string | null = null;
   /** counts the switches (found in the fetch, or carryOver): a handler running across one does not acknowledge its (old) id */
   let switchCount = 0;
   /** buffered ids a handler left unread (KEEP_UNREAD): dispatch skips them; checkMessages takes them */
@@ -162,22 +164,29 @@ export function createInbox(opts: {
   }
   /** Acknowledge `ids` on the broker; a failure keeps them for the next fetch. */
   async function postAck(ids: number[]) {
+    const owner = peer.id;
+    if (!owner) return;
     for (let i = 0; i < ids.length; i++) markDone(ids[i]);
     try {
-      await broker.post("/acknowledge-messages", { id: peer.id as string, message_ids: ids });
+      await broker.post("/acknowledge-messages", { id: owner, message_ids: ids });
     } catch {
+      // a re-register replaced this id while the ack was in flight: do not hold it for the new registration (#32)
+      if (peer.id !== owner) return;
       holdAck(ids);
     }
   }
   /** Retry the held acknowledges (start of every fetch). Success: they stay only in `doneIds` as usual. */
   async function retryAcks() {
     if (ackPending.length === 0 || !peer.id) return;
+    const owner = peer.id;
     const ids = ackPending.slice();
     try {
-      await broker.post("/acknowledge-messages", { id: peer.id as string, message_ids: ids });
+      await broker.post("/acknowledge-messages", { id: owner, message_ids: ids });
     } catch {
       return;
     }
+    // the registration changed while this retry was in flight: those ids belong to the old one (#32)
+    if (peer.id !== owner) return;
     for (let i = 0; i < ids.length; i++) {
       const k = ackPending.indexOf(ids[i]);
       if (k !== -1) ackPending.splice(k, 1);
@@ -363,8 +372,11 @@ export function createInbox(opts: {
   async function pollOnce(push: boolean) {
     if (stopped || !peer.id) return;
     const url = broker.getUrl?.() ?? null;
-    if (url !== null && fetchedUrl !== null && url !== fetchedUrl) {
-      // message ids are per broker (like carryOver): the old broker's acknowledged / held ids must not drop the new one's
+    const peerId = peer.id;
+    const urlChanged = url !== null && fetchedUrl !== null && url !== fetchedUrl;
+    const idChanged = fetchedPeerId !== null && peerId !== fetchedPeerId;
+    if (urlChanged || idChanged) {
+      // message ids are per broker and per registration (like carryOver): the old one's acknowledged / held ids must not drop the new one's
       doneIds.clear();
       ackPending.length = 0;
       // the old broker's unacknowledged messages go to `carried` like the end of carryOverOnce (no poll / ack of the
@@ -387,6 +399,7 @@ export function createInbox(opts: {
       }
     }
     if (url !== null) fetchedUrl = url;
+    fetchedPeerId = peerId;
     await retryAcks();
     const result = await broker.post("/poll-messages", { id: peer.id });
     // channel-push (design 5.3, decision 2): a message the broker announced on /events is already "delivered",
