@@ -124,6 +124,8 @@ function scene(tag: string) {
   const common: Record<string, string | undefined> = {
     ...baseEnv(),
     HOME: dir,
+    // the client state file is inside the test's own directory too: nothing of this test is written outside it
+    AGENT_MESSENGER_CLIENT_STATE: join(dir, "client-state.json"),
     AGENT_MESSENGER_BIND: "127.0.0.1",
     AGENT_MESSENGER_DISCOVERY: "off",
     AGENT_MESSENGER_CONFIG: config,
@@ -134,8 +136,8 @@ type Scene = ReturnType<typeof scene>;
 
 async function brokerAt(s: Scene, id: string, extra: Record<string, string> = {}) {
   const env0 = { ...s.common, ...extra, AGENT_MESSENGER_PORT: "0", AGENT_MESSENGER_STATE: join(s.dir, `${id}.json`), AGENT_MESSENGER_BROKER_ID: id };
-  const b = await startBrokerPort(env0);
-  cleanups.push(() => stop(b.proc));
+  // the stop is registered when the broker is spawned, before the wait for its port
+  const b = await startBrokerPort(env0, (p) => cleanups.push(() => stop(p)));
   return { proc: b.proc, port: b.port, env: { ...env0, AGENT_MESSENGER_PORT: String(b.port) } };
 }
 
@@ -146,10 +148,14 @@ async function brokerAt(s: Scene, id: string, extra: Record<string, string> = {}
 function brokerCmd(s: Scene, mode: "fail" | "broker") {
   const pidFile = join(s.dir, "spawned.pid");
   const file = join(s.dir, "broker-wrapper.mjs");
+  const stopFile = join(s.dir, "spawned.stop");
+  // the wrapper ends by itself once the stop file exists (looked at before the broker is loaded and every 100 ms after):
+  // the cleanup needs no signal for a fallback broker that still obeys
+  const stopWatch = `import { existsSync } from "node:fs";\nconst stopNow = () => { if (existsSync(${JSON.stringify(stopFile)})) process.exit(0); };\nstopNow();\nsetInterval(stopNow, 100).unref();\n`;
   writeFileSync(
     file,
     `import { appendFileSync } from "node:fs";\nappendFileSync(${JSON.stringify(pidFile)}, process.pid + "\\n");\n` +
-      (mode === "fail" ? "process.exit(1);\n" : `await import(${JSON.stringify(BROKER_BIN)});\n`)
+      (mode === "fail" ? "process.exit(1);\n" : `${stopWatch}await import(${JSON.stringify(BROKER_BIN)});\n`)
   );
   const pids = (): string[] => {
     try {
@@ -181,7 +187,10 @@ function brokerCmd(s: Scene, mode: "fail" | "broker") {
         }
       }
     };
-    signal("SIGTERM");
+    // first the stop file: a wrapper that still obeys ends by itself and no pid is signalled. The pid file is read again
+    // on every look, so a wrapper started late is seen too (it finds the stop file before it loads the broker).
+    writeFileSync(stopFile, "stop\n");
+    if (!(await until(() => pids().every(pidGone), 3000))) signal("SIGTERM");
     let left: string[] = [];
     if (!(await until(() => ours().length === 0, 5000))) {
       signal("SIGKILL");
@@ -281,8 +290,7 @@ describe("negative cases, real processes (#37 end condition 3)", () => {
     expect(await until(() => w.pids().every(pidGone), 3000)).toBe(true);
 
     const t1 = Date.now();
-    const again = await startBrokerPort(a.env);
-    cleanups.push(() => stop(again.proc));
+    const again = await startBrokerPort(a.env, (p) => cleanups.push(() => stop(p)));
     expect(await until(async () => (await peersAt(a.port)) === 1, 40000)).toBe(true);
     const recoveredMs = Date.now() - t1;
     expect(await until(async () => (await c.callTool("list_peers")).isError !== true, 10000)).toBe(true);
@@ -428,8 +436,7 @@ describe("negative cases, real processes (#37 end condition 3)", () => {
     expect(logs2.some((l) => l.startsWith("Starting local broker"))).toBe(false);
     expect(await peersAt(a.port)).toBeNull();
     const t1 = Date.now();
-    const again = await startBrokerPort(a.env);
-    cleanups.push(() => stop(again.proc));
+    const again = await startBrokerPort(a.env, (p) => cleanups.push(() => stop(p)));
     expect(await until(async () => (await peersAt(a.port)) === 1, 40000)).toBe(true);
     metrics.push({ case: "autoStartBroker=false", connectFailMs, spawns: w.pids().length, recoveredMs: Date.now() - t1 });
     expect(w.pids().length).toBe(0);

@@ -28,6 +28,13 @@ export function baseEnv(): Record<string, string | undefined> {
 
 export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
+/** The names in a list_peers text, one per `Name: <name>` line, whole names: `rec-b` is not found in `rec-b2`. */
+export const peerNames = (listing: string): string[] =>
+  listing
+    .split("\n")
+    .map((l) => /^\s*Name: (.*)$/.exec(l)?.[1])
+    .filter((n): n is string => n !== undefined);
+
 export async function startBroker(env: Record<string, string | undefined>): Promise<ChildProcess> {
   const p = spawn(process.execPath, [BROKER_BIN], { env, stdio: ["ignore", "ignore", "pipe"] });
   p.stderr!.on("data", () => {});
@@ -49,10 +56,12 @@ export async function startBroker(env: Record<string, string | undefined>): Prom
  * file on the same port can never be mistaken for ours. `AGENT_MESSENGER_PORT` "0" (or unset) = the OS picks;
  * a fixed port (restart on the port this file already held) is retried briefly while it is still busy.
  */
-export async function startBrokerPort(env: Record<string, string | undefined>): Promise<{ proc: ChildProcess; port: number }> {
+export async function startBrokerPort(env: Record<string, string | undefined>, onSpawn?: (p: ChildProcess) => void): Promise<{ proc: ChildProcess; port: number }> {
   const fixed = env.AGENT_MESSENGER_PORT && env.AGENT_MESSENGER_PORT !== "0";
   for (let attempt = 0; attempt < (fixed ? 30 : 1); attempt++) {
     const p = spawn(process.execPath, [BROKER_BIN], { env: { ...env, AGENT_MESSENGER_PORT: env.AGENT_MESSENGER_PORT ?? "0", CONSOLA_LEVEL: "3" }, stdio: ["ignore", "ignore", "pipe"] });
+    // every spawned process (each attempt) is handed out before the wait for its port: the caller can register its stop even when the start fails
+    onSpawn?.(p);
     const port = await new Promise<number | null>((resolve) => {
       let buf = "";
       const timer = setTimeout(() => resolve(null), 10_000);

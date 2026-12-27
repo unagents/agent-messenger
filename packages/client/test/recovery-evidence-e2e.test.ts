@@ -20,7 +20,7 @@ import type { AddressInfo, Server, Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { baseEnv, listenFree, McpTestClient, sleep, startBrokerPort } from "./helpers.js";
+import { baseEnv, listenFree, McpTestClient, peerNames, sleep, startBrokerPort } from "./helpers.js";
 import type { JsonRpcNotification, ToolResult } from "./helpers.js";
 
 /** written here on purpose (not imported from src): the method a Claude Code channel listens on */
@@ -246,13 +246,14 @@ describe("acknowledgements, channel events and unknown-outcome sends at two stdi
     const common = {
       ...baseEnv(),
       HOME: dir,
+      // the client state file is inside the test's own directory too: nothing of this test is written outside it
+      AGENT_MESSENGER_CLIENT_STATE: join(dir, "client-state.json"),
       AGENT_MESSENGER_BIND: "127.0.0.1",
       AGENT_MESSENGER_DISCOVERY_PORT: String(await freeUdpPort()),
       AGENT_MESSENGER_DISCOVERY_ADDR: "127.0.0.1",
     };
     const stateFile = join(dir, "original.json");
-    const broker = await startBrokerPort({ ...common, AGENT_MESSENGER_CONFIG: join(dir, "broker-config.json"), AGENT_MESSENGER_PORT: "0", AGENT_MESSENGER_STATE: stateFile, AGENT_MESSENGER_BROKER_ID: "original" });
-    cleanups.push(() => stop(broker.proc));
+    const broker = await startBrokerPort({ ...common, AGENT_MESSENGER_CONFIG: join(dir, "broker-config.json"), AGENT_MESSENGER_PORT: "0", AGENT_MESSENGER_STATE: stateFile, AGENT_MESSENGER_BROKER_ID: "original" }, (p) => cleanups.push(() => stop(p)));
     const r = await relay(broker.port);
     const post = poster(broker.port); // the test's own calls go straight to the broker: they are not in the relay's record
     const config = join(dir, "config.json");
@@ -284,7 +285,7 @@ describe("acknowledgements, channel events and unknown-outcome sends at two stdi
     try {
       const sees = (c: McpTestClient, name: string) => async () => {
         const l = await c.callTool("list_peers");
-        return l.isError !== true && textOf(l).includes(`Name: ${name}`);
+        return l.isError !== true && peerNames(textOf(l)).includes(name);
       };
       expect(await until(sees(a, "ev-b"), 15000), "ev-a lists ev-b").toBe(true);
       expect(await until(sees(b, "ev-a"), 15000), "ev-b lists ev-a").toBe(true);
@@ -397,7 +398,7 @@ describe("acknowledgements, channel events and unknown-outcome sends at two stdi
       for (const t of [TEXT_OK, TEXT_DROP, TEXT_HOLD, TEXT_AFTER]) expect(atA.includes(t), `${t} shown to the sender`).toBe(false);
       expect(JSON.stringify(b.notifications).includes(TEXT_PUSH), "push text shown to its sender").toBe(false);
       // the third peer is a live registration at this moment (ev-a lists it): its empty inbox is not that of a peer the broker dropped
-      expect(textOf(await a.callTool("list_peers")).includes("Name: ev-ghost"), "the third peer is registered when its inbox is read").toBe(true);
+      expect(peerNames(textOf(await a.callTool("list_peers"))).includes("ev-ghost"), "the third peer is registered when its inbox is read").toBe(true);
       // and that live registration is the id whose inbox is read below, not another peer of the same name
       const liveNow = (await post("/list-peers", { scope: "all", cwd: "/", hostname: "ghost-host" })) as { name: string; id: string }[];
       expect(liveNow.filter((p) => p.name === "ev-ghost").map((p) => p.id), "the live registration named ev-ghost").toEqual([ghost]);

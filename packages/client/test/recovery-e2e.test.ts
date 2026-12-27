@@ -16,7 +16,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { baseEnv, BROKER_BIN, listenFree, McpTestClient, sleep, startBrokerPort } from "./helpers.js";
+import { baseEnv, BROKER_BIN, listenFree, McpTestClient, peerNames, sleep, startBrokerPort } from "./helpers.js";
 import type { ToolResult } from "./helpers.js";
 
 const GRACE_MS = 6000;
@@ -120,9 +120,13 @@ async function setup() {
   const LOCAL = await freeTcpPort();
   const pidFile = join(dir, "fallback.pid");
   const wrapper = join(dir, "broker-wrapper.mjs");
+  const stopFile = join(dir, "fallback.stop");
+  // the wrapper ends by itself once the stop file exists (looked at before the broker is loaded and every 100 ms after):
+  // the cleanup needs no signal for a fallback broker that still obeys
+  const stopWatch = `import { existsSync } from "node:fs";\nconst stopNow = () => { if (existsSync(${JSON.stringify(stopFile)})) process.exit(0); };\nstopNow();\nsetInterval(stopNow, 100).unref();\n`;
   writeFileSync(
     wrapper,
-    `import { appendFileSync } from "node:fs";\nappendFileSync(${JSON.stringify(pidFile)}, process.pid + "\\n");\nawait import(${JSON.stringify(BROKER_BIN)});\n`
+    `import { appendFileSync } from "node:fs";\nappendFileSync(${JSON.stringify(pidFile)}, process.pid + "\\n");\n${stopWatch}await import(${JSON.stringify(BROKER_BIN)});\n`
   );
   const fallbackPids = (): string[] => {
     try {
@@ -134,6 +138,8 @@ async function setup() {
   const common = {
     ...baseEnv(),
     HOME: dir,
+    // the client state file is inside the test's own directory too: nothing of this test is written outside it
+    AGENT_MESSENGER_CLIENT_STATE: join(dir, "client-state.json"),
     AGENT_MESSENGER_BIND: "127.0.0.1",
     AGENT_MESSENGER_DISCOVERY_PORT: String(DISCOVERY),
     AGENT_MESSENGER_DISCOVERY_ADDR: "127.0.0.1",
@@ -152,7 +158,6 @@ async function setup() {
     AGENT_MESSENGER_NAME: name,
   });
   cleanups.push(async () => {
-    const pids = fallbackPids();
     // a recorded pid is signalled only while its command line still names this test's wrapper: a pid the OS has
     // given to another process since is left alone (checked right before each signal; the gap in between is not closed)
     const runsWrapper = (pid: string): boolean => {
@@ -165,7 +170,7 @@ async function setup() {
       }
     };
     const psFailed = new Set<string>();
-    const ours = () => pids.filter((p) => !pidGone(p) && runsWrapper(p));
+    const ours = () => fallbackPids().filter((p) => !pidGone(p) && runsWrapper(p));
     const signal = (sig: NodeJS.Signals) => {
       for (const pid of ours()) {
         try {
@@ -175,7 +180,10 @@ async function setup() {
         }
       }
     };
-    signal("SIGTERM");
+    // first the stop file: a wrapper that still obeys ends by itself and no pid is signalled. The pid file is read again
+    // on every look, so a wrapper started late is seen too (it finds the stop file before it loads the broker).
+    writeFileSync(stopFile, "stop\n");
+    if (!(await until(() => fallbackPids().every(pidGone), 3000))) signal("SIGTERM");
     let left: string[] = [];
     if (!(await until(() => ours().length === 0, 5000))) {
       signal("SIGKILL");
@@ -195,13 +203,12 @@ async function setup() {
     if (problems.length) throw new Error(problems.join("; "));
   });
   const originalEnv0 = { ...common, AGENT_MESSENGER_PORT: "0", AGENT_MESSENGER_STATE: join(dir, "original.json"), AGENT_MESSENGER_BROKER_ID: "original" };
-  const first = await startBrokerPort(originalEnv0);
-  cleanups.push(() => stop(first.proc));
+  // the stop of each broker is registered when it is spawned, before the wait for its port
+  const first = await startBrokerPort(originalEnv0, (p) => cleanups.push(() => stop(p)));
   const ORIGINAL = first.port;
   const originalEnv = { ...originalEnv0, AGENT_MESSENGER_PORT: String(ORIGINAL) };
   // the alternate broker: its own state, no discovery socket (it is reached through the config file only)
-  const alt = await startBrokerPort({ ...common, AGENT_MESSENGER_PORT: "0", AGENT_MESSENGER_STATE: join(dir, "alt.json"), AGENT_MESSENGER_BROKER_ID: "alt", AGENT_MESSENGER_DISCOVERY: "off" });
-  cleanups.push(() => stop(alt.proc));
+  const alt = await startBrokerPort({ ...common, AGENT_MESSENGER_PORT: "0", AGENT_MESSENGER_STATE: join(dir, "alt.json"), AGENT_MESSENGER_BROKER_ID: "alt", AGENT_MESSENGER_DISCOVERY: "off" }, (p) => cleanups.push(() => stop(p)));
   const ALT = alt.port;
   writeFileSync(config, JSON.stringify({ brokers: [`http://127.0.0.1:${ORIGINAL}`, `http://127.0.0.1:${ALT}`] }));
   // a local protocol repo for set_protocol
@@ -301,21 +308,21 @@ describe("broker outage story, two stdio hosts, no host restart (#37)", () => {
       const t0 = Date.now();
       const sees = (c: McpTestClient, name: string) => async () => {
         const r = await c.callTool("list_peers");
-        return r.isError !== true && textOf(r).includes(`Name: ${name}`);
+        return r.isError !== true && peerNames(textOf(r)).includes(name);
       };
       expect(await until(sees(a, "rec-b"), 30000), `${step}: rec-a lists rec-b`).toBe(true);
       expect(await until(sees(b, "rec-a"), 30000), `${step}: rec-b lists rec-a`).toBe(true);
       const listMs = Date.now() - t0;
       // one entry per name: no leftover registration of the other host
-      expect(occurrences(textOf(await a.callTool("list_peers")), "Name: rec-b"), `${step}: one rec-b`).toBe(1);
-      expect(occurrences(textOf(await b.callTool("list_peers")), "Name: rec-a"), `${step}: one rec-a`).toBe(1);
+      expect(peerNames(textOf(await a.callTool("list_peers"))).filter((n) => n === "rec-b").length, `${step}: one rec-b`).toBe(1);
+      expect(peerNames(textOf(await b.callTool("list_peers"))).filter((n) => n === "rec-a").length, `${step}: one rec-a`).toBe(1);
 
       // protocol declared by rec-a before the first outage is still served
       let lp = "";
       expect(
         await until(async () => {
           lp = textOf(await b.callTool("list_peers", { protocol: "rec-proto" }));
-          return lp.includes("Name: rec-a") && lp.includes("Protocol: rec-proto@1.0.0");
+          return peerNames(lp).includes("rec-a") && lp.includes("Protocol: rec-proto@1.0.0");
         }, 15000),
         `${step}: protocol in list_peers: ${lp}`
       ).toBe(true);
@@ -429,8 +436,7 @@ describe("broker outage story, two stdio hosts, no host restart (#37)", () => {
       await stop(original);
       expect(await until(() => /unreachable/.test(a.stderrText()), 5000)).toBe(true);
       await sendLost("s1-flap");
-      original = (await startBrokerPort(s.originalEnv)).proc;
-      cleanups.push(() => stop(original));
+      original = (await startBrokerPort(s.originalEnv, (p) => cleanups.push(() => stop(p)))).proc;
       expect(await until(() => /reachable again/.test(a.stderrText()), 10000)).toBe(true);
       steps["s1-flap"] = { downToReachableMs: Date.now() - t };
       await round("s1-flap");
@@ -476,8 +482,7 @@ describe("broker outage story, two stdio hosts, no host restart (#37)", () => {
 
       // --- step 4: the standing broker is back: the fallback hands over and exits, both hosts return
       t = Date.now();
-      original = (await startBrokerPort(s.originalEnv)).proc;
-      cleanups.push(() => stop(original));
+      original = (await startBrokerPort(s.originalEnv, (p) => cleanups.push(() => stop(p)))).proc;
       expect(await until(async () => (await alive(LOCAL)) === null, 20000)).toBe(true);
       const back = new RegExp(`broker=http://127\\.0\\.0\\.1:${ORIGINAL} .*was http://127\\.0\\.0\\.1:${LOCAL}`);
       expect(await until(() => back.test(a.stderrText()) && back.test(b.stderrText()), 30000)).toBe(true);
