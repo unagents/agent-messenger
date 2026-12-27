@@ -60,3 +60,31 @@
 - 確かめる周期は間隔の 1/4（最長 15 秒）なので、依頼はその分まで遅れる。追跡は state の file の `receipts` に残り、再起動をまたぐ。`receipts` の無い古い file も読める。
 - 宛先なし（送る時）: `/send-message` の宛先（peer id・名前）に当たる peer が無い時、今まで通りの `ok: false` に加えて、送り手へ「宛先なし」を知らせる。名前が複数に当たる時（ambiguous）と ping は対象外。
 - 宛先なし（送った後）: 宛先が外れて未確認の message を捨てた時、送り手ごとに 1 通知らせる。名前の在る peer の pull・push は held に残る（上の節）ので、知らせるのは名前の無い peer 宛ての分。
+
+## broker の再起動と client の切替の違い（#37 の実測、0.14.5）
+
+隔離 E2E（`packages/client/test/recovery-e2e.test.ts`）で、再起動しない stdio host 2 つを相手に確かめた範囲を書く。
+
+- 再起動（同じ URL で、猶予 `AGENT_MESSENGER_GRACE_MS` の内に戻る）: client は同じ URL を再試行してつなぎ直す。別の broker へは移らず、ローカル broker も起動しない。実測では state file を引き継いだ再起動の後、peer の登録 id は停止前と同じだった。
+- 切替（猶予を過ぎても戻らない）: client は再解決して別の broker（発見した常設 broker、無ければローカルの fallback）へ登録し直す。登録 id は切替のたびに新しくなる。名前と protocol の宣言は引き継がれ、`list_peers` の同じ名前は 1 件だった。
+- 切替の後の ACK: `check_messages` の ACK は、その時点でつながっている broker の、現在の登録 id に対して行われる。各段階で、その broker に現在の id 宛ての未 ACK が `check_messages` の前に 1 件、後に 0 件であることを確かめた。
+- 停止中の送信: broker に届かなかった送信はエラーで返り、復帰後に届くことは無かった（再送しない）。送り直しは利用者の判断で行う。
+- fallback につながっている間に送られて未読のまま残った pull 1 件は、常設 broker の復帰後に受信側が `check_messages` で 1 回受け取った。
+- 戻り方: 常設 broker が復帰すると fallback は自己終了し、client は猶予の後に常設 broker へ登録し直す。復帰から戻るまでは、猶予の分だけ掛かる。
+
+実測値（2026-12-27 の 1 回、猶予 6000 ms、`AGENT_MESSENGER_FALLBACK_INTERVAL_MS` 300、`AGENT_MESSENGER_DISCOVERY_TIMEOUT_MS` 300。既定値での値ではない）:
+
+| 段階 | 値 |
+| --- | --- |
+| 短い停止から同じ broker に再びつながるまで | 599 ms |
+| 長い停止から別の常設 broker へ移るまで | 7529 ms |
+| 全 broker 停止からローカル fallback につながるまで | 8126 ms、8037 ms（fallback の起動は各 1 回） |
+| 常設 broker の復帰から戻るまで | 8877 ms |
+
+測定範囲と未実証:
+
+- 実測は Node の stdio host 2 つ、broker の実プロセス、開発機の Mac 1 台、`127.0.0.1` の空き port と一時 directory でのもの。本番の broker と既定の port は使っていない。
+- 「1 回だけ届く」は試験の観測窓の内での確認で、窓の後に来る重複までは見ていない（配信の重複は送信の後 0.7 秒、`peer_down` の重複は最初の 1 件から 1.5 秒）。
+- 送信の成否が分からない場合（`SEND_UNCONFIRMED`）と ACK の回数は `recovery-evidence-e2e.test.ts`、指定先が応答しない・認証で断られる場合は `negative-e2e.test.ts` にある。
+- 未実証: native binary（この作業ツリーの `packages/client-darwin-arm64` には binary が無く、build はしていない）、Windows / Linux、別の物理 host 2 台、既定値（猶予 30 秒、fallback の周期 10 秒）での所要時間。Web MCP は Issue #36 の範囲。SDK と Nuxt は、それぞれの既存の試験（`packages/core/test`、`packages/nuxt/test/host-recovery.test.ts`）の範囲で、この段階を通した E2E は行っていない。
+- 試験が空き port を取ってから使うまでの間に他のプロセスがその port を取る競合はあり得る。再現は無く、手当てしていない。

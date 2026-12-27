@@ -1,6 +1,41 @@
 # handoff
 
-## 2026-12-27 23 時台 JST 追記 12（#37 子 branch の最新）: 終了条件 2 の証拠試験を追加 0f9791a・ee68cb8（ACK の回数、channel の method と peer_down、成否不明の送信で再送 0）（br/br-g-e2e-37）
+## 2026-12-27 23 時台後半 JST 追記 13（#37 子 branch の最新）: 独立レビューの中 5 件に対応 6fd2b01（現在の登録 id への ACK の確認、接続先の照合、stop の後始末、後始末の失敗の報告）、運用文書に再起動と切替の違いを追記（br/br-g-e2e-37）
+
+対象: worktree `wt-br-g-e2e-37`、branch `br/br-g-e2e-37`。試験コードの head は 6fd2b01。この追記と `docs/broker-operations.md` の commit はその上に載る。この追記を書いた時点で GitHub の同 branch は 50ba414（6fd2b01 以降は未 push）。push の有無は `git ls-remote https://github.com/unagents/agent-messenger.git refs/heads/br/br-g-e2e-37` で確かめること。`origin` は Gitea の mirror なので push 先にしない。下の追記 12 以前は当時の記録で、食い違う箇所はこの節が最新。
+
+### 実施内容
+- 6fd2b01（試験 3 ファイルのみ。`packages/*/src` は変えていない）:
+  - `recovery-e2e.test.ts` の `round`: 各 step で、両 host に `get_broker` を呼び、筋書きの port（`portOf`）の broker につながっていることを確かめる。その broker の `/list-peers` で rec-b の登録が 1 件であることを確かめ、その id について `/get-buffered-messages` を呼ぶ。`check_messages` の前は本文が配信済み・未 ACK で 1 件、後は 0 件であることを確かめる。試験からの HTTP は status が ok でなければ error にする。
+  - 同ファイルの fallback broker の後始末: 記録した pid のうち、signal の直前に `ps` の command line が試験の wrapper の path を含むものだけに SIGTERM・SIGKILL を送る。残った pid と、一時 directory を消せなかった場合は error にする。
+  - `recovery-evidence-e2e.test.ts`: 第三の peer（ev-ghost）について、ev-a の `list_peers` に出ること、broker の `/list-peers` で同じ名前の id が poll する id と一致することを確かめてから、inbox が空であることを見る。対照として ev-ghost 宛ての pull 1 件が同じ poll で届くことを確かめる（最長 5 秒待つ）。
+  - 3 ファイル共通: `stop()` は SIGTERM、5 秒後に SIGKILL、さらに 5 秒後も残っていれば pid を書いた error で終わる。どの終わり方でも両方の timer と listener を外す。signal を送れなかった場合も error にする。afterEach は後始末を全部実行した後、失敗があれば error にする。
+- `docs/broker-operations.md`: 「broker の再起動と client の切替の違い（#37 の実測、0.14.5）」の節を追加した（再起動と切替の動き、切替後の ACK、停止中の送信、実測値の表、測定範囲と未実証）。
+- 独立レビュー（いずれも読むだけで、試験は実行していない）:
+  - run 15850: レビュー本文が返らず不成立。
+  - run 15928: 6fd2b01 にする前の差分（依頼文に貼った範囲）が対象。高 0、中 5、低 3。中 5 件（第三 peer の id 照合、対照の poll の待ち、`stop` の例外時の timer 残り、fallback pid の再利用、`portOf` と実接続先の照合）は 6fd2b01 で対応した。
+
+### 確認できた事実
+- 6fd2b01 と同じ内容の作業ツリー（commit の直前）で、`packages/client` の `npx vitest run test/negative-e2e.test.ts test/recovery-e2e.test.ts test/recovery-evidence-e2e.test.ts` を 3 回: 各回 13 件通過。
+- 同じ内容で `packages/client` の `npx vitest run`（client 全体）を 1 回: 57 ファイル 466 件通過。実行後、`broker-wrapper`・`am-recovery-e2e` を含むプロセスは 0。
+- commit の直前にルートの `npm run typecheck` exit 0。
+- 50ba414 から 6fd2b01 の差分は試験 3 ファイルのみ（194 行追加、41 行削除）。
+- broker の `/list-peers` と `/get-buffered-messages` の handler（`packages/broker/src/handlers.ts`）は絞り込んで返すだけで、配信・ACK の状態を書き換えないことを読んで確認した。
+
+### 未実施・未確認
+- 6fd2b01 の内容でのルートの `npm test`（全 package）は実行していない。実行したのは client の package だけ。
+- 中 5 件を直した後の版は、独立レビューを受けていない。
+- run 15928 の低のうち未対応: `check_messages` の直前にもう一度 1 件であることを見ていない（`until` が真になってから `check` までの間は見ていない）。afterEach の error は `String(e)` で、元の stack は残らない。fallback pid は command line の確認から signal までの間の再利用は防いでいない（コメントに明記）。
+- `docs/broker-operations.md` の実測値の表は、この節より前の 1 回の実行の値で、6fd2b01 では測り直していない。
+- 追記 12 の「未実施・未確認」のうち、native binary、Windows / Linux、別の物理 host 2 台、既定値での所要時間は引き続き未実証。
+
+### 次に再開する手順
+1. `git ls-remote https://github.com/unagents/agent-messenger.git refs/heads/br/br-g-e2e-37` で GitHub の head を見る。local の head と違えば、`git push https://github.com/unagents/agent-messenger.git br/br-g-e2e-37:br/br-g-e2e-37`（force なし）で送る。
+2. PR #47 の head が更新されたことを `gh pr view 47 -R unagents/agent-messenger --json headRefOid,state` で確かめ、sam へ結果を返す。
+3. ルートの `npm test` を 6fd2b01 以降の head で 1 回実行し、結果をこの文書に足す。
+4. 余力があれば、修正後の版の独立レビューと、上の低の未対応分を扱う。
+
+## 2026-12-27 23 時台 JST 追記 12（#37 子 branch の当時の記録。最新は上の追記 13）: 終了条件 2 の証拠試験を追加 0f9791a・ee68cb8（ACK の回数、channel の method と peer_down、成否不明の送信で再送 0）（br/br-g-e2e-37）
 
 対象: worktree `wt-br-g-e2e-37`、branch `br/br-g-e2e-37`。試験コードの head は ee68cb8。この追記の commit はその上に載る。この追記を書いた時点で GitHub の同 branch は 9b3cc81（0f9791a・ee68cb8 は未 push）。push の有無は `git ls-remote` で確かめること。下の追記 11 以前は当時の記録で、食い違う箇所はこの節が最新。
 
