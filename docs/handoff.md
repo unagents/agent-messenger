@@ -1,6 +1,37 @@
 # handoff
 
-## 2026-12-27 JST 夜 追記（#37 子 branch の最新。統合 branch の最新は下の節）: #37 隔離 E2E の初版と、未読の重複 1 点（br/br-g-e2e-37）
+## 2026-12-27 JST 夜 追記 9（#37 子 branch の最新）: #45（PR #46）の合流後に #37 の復旧 E2E を再試験して通過（br/br-g-e2e-37）
+
+対象: worktree `wt-br-g-e2e-37`、branch `br/br-g-e2e-37`。コードの head は merge commit 1e7da3b（その上はこの文書の commit）。この追記を書いた時点で GitHub の同 branch は c018ab7（未 push）。push の有無は `git ls-remote` で確かめること。
+
+### 実施内容
+- PR #46（head f01cc4e）を `int/broker-recovery-30` へ通常 merge した（merge commit 2ed2875、2026-12-27T12:55:29Z）。Issue #45 は CLOSED/COMPLETED、`closedByPRs` に 46:MERGED。master は 27c509c のまま。branch `br/br-d-dedupe-45` は消していない。
+- ローカルの `wt-br-int` を bf0d546 から 2ed2875 へ fast-forward した。
+- `br/br-g-e2e-37`（c018ab7）へ 2ed2875 を merge した（1e7da3b）。衝突は `docs/handoff.md` の 1 件だけで、両側の追記を残す形（`git merge-file --union`）で解決した。衝突印が無いこと、両側の空でない行がすべて結果に在ることを確かめてから commit した。union で本文の無い見出しが 1 行残ったので、この追記の commit で除いた。
+- 統合 branch 2ed2875 との差分は `docs/handoff.md` と `packages/client/test/recovery-e2e.test.ts` の 2 ファイルだけ。
+
+### テスト・検証（1e7da3b で実行）
+- `npm ci` exit 0、`npm run build` exit 0、`npm run typecheck` exit 0。
+- `packages/client` で `npx vitest run test/recovery-e2e.test.ts` を 3 回: 3 回とも 1 件中 1 件通過。期待値は変えていない（held の検査は 332 行・381 行とも `toBeLessThanOrEqual(1)` のまま）。3 回とも登録は a・b 各 5 回、再解決は各 4 回、fallback 起動は計 2（`fallbackStartLogLines` は回ごとに a1/b1、a2/b0、a0/b2）。障害中に失敗した送信 4 件（s1・s2・s3・s5）は後から届いていない。
+- ルートの `npm test` を 1 回: exit 0。257・55・454・320・81・44 件が通過、失敗 0。
+- 旧 broker（bf0d546 の dist、uid なし）× 新 core の対照（#45 の worktree で実施、追記 8 を参照）: 元の期待値では held が 2 回出て失敗する。旧 broker での重複は既知の制約で、#37 の合格には数えない。
+
+### 未実施・未確認
+- #37 終了条件 1: 猶予・backoff の記録の整理（起動回数・登録回数は上の実測のみ）。復旧時間の実測値はこの 3 回の log（`.jai-scratch/e2e37m-*.log`、リポジトリ外）から整理していない。
+- 終了条件 2: Events 通知、ACK 世代の整合の検証の点検。broker 側の ACK 記録は直接見ていない。
+- 終了条件 3: strict、autoStartBroker=false、異 token / 401 / 403、閉鎖、stale discovery、port 競合の否定試験。未着手。
+- 終了条件 4: OS / Native 別実測、mesh / Web 回帰の個別の確認、未確認項目の明記。未着手（`npm test` は上の 1 回のみ）。
+- Web MCP・SDK / Nuxt・実配布形態での復旧検査、独立レビュー、#37 の PR 作成、branch の Issue Development への紐付け、運用手順の差分の提出。
+- 別ホスト 2 台の構成（fallback の port と state file を共有しない構成）での検査。
+
+### 再開手順
+1. `check_messages` で sam の指示を読む。
+2. `cd wt-br-g-e2e-37 && git status --short && git log --oneline -3` と `git ls-remote --heads https://github.com/unagents/agent-messenger.git br/br-g-e2e-37 int/broker-recovery-30` で、手元と GitHub の head を確かめる。
+3. `npm ci && npm run build`、`cd packages/client && npx vitest run test/recovery-e2e.test.ts` で E2E の通過を再確認する。
+4. 終了条件 3 の否定試験を `packages/client/test` に追加する（既存の helper と既存試験を再利用し、期待値は緩めない）。
+5. PR を作る場合は base を `int/broker-recovery-30`、本文に `Closes #37`、Development の正式リンクを確かめる。push 先は必ず `HEAD:refs/heads/br/br-g-e2e-37` と明示する（追記 4 の事故を参照）。
+
+## 2026-12-27 JST 夜 追記（#37 子 branch の当時の記録。最新は上の追記 9）: #37 隔離 E2E の初版と、未読の重複 1 点（br/br-g-e2e-37）
 
 対象: worktree `wt-br-g-e2e-37`、branch `br/br-g-e2e-37`、HEAD bf0d546。この追記と試験ファイルは未 commit（push もしていない）。
 
@@ -40,8 +71,7 @@
 3. `cd packages/client && npx vitest run test/recovery-e2e.test.ts` を実行し、`RECOVERY_E2E_REPORT` の `heldSeen`・`fallbackStateAfterS4`・`fallbackStateInS5` を読む。
 4. sam の判断に従って試験を確定し、項目 3 の否定試験へ進む。
 
-## 2026-12-27 JST 夜 追記（統合 branch の最新。#37 子 branch の最新は上の節）: #36 を PR #44 で int/broker-recovery-30 へ合流
-## 2026-12-27 JST 夜 追記 8（最新）: d3a992f の再レビューの指摘 2 件を修正 18a3392、(c) の試験 8a6e042、旧 broker の対照。PR #46 は merge 保留のまま
+## 2026-12-27 JST 夜 追記 8（#45 子 branch の最後の記録。その後 PR #46 は merge 済み、上の追記 9 を参照）: d3a992f の再レビューの指摘 2 件を修正 18a3392、(c) の試験 8a6e042、旧 broker の対照。PR #46 は merge 保留のまま
 
 対象: worktree `wt-br-d-dedupe-45`、branch `br/br-d-dedupe-45`、PR #46（base `int/broker-recovery-30` bf0d546）。コードの head は 18a3392（その上はこの文書 commit）。
 
