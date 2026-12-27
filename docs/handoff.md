@@ -1,5 +1,37 @@
 # handoff
 
+## 2026-12-27 JST 夜 追記（#36 子 branch の最新）: Issue #36 送信の未受付と受付結果不明の区別（br/br-f-core-36）
+
+対象: worktree `wt-br-f-core-36`、branch `br/br-f-core-36`。基点は親 `int/broker-recovery-30` の 34f89b0。統合 branch の最新は下の節。
+
+### 実施内容（34f89b0 からの commit 順）
+- 08fda87: 試験。stdio と SDK/Nuxt が broker 停止をまたいで同じ session を保つ。
+- 50f87e8: 要求を出した後に応答を得られなかった送信を `SEND_UNCONFIRMED` とし、再送しない（`broker.ts` の `requestSent`、`constants.ts`、`messenger.ts`、`tools/defs.ts`）。
+- 8ea1efa: 試験。stdio ホストの実プロセスで、名前競合・broker の拒否・応答喪失・未送信・明示 close・起動失敗を区別する。
+- d4c7a7b: core README に `SEND_UNCONFIRMED` を追記。
+- a3f7d69: 再レビュー指摘 2 件。宣言した Content-Length より短い応答は例外（`truncated HTTP response`）にする。`written` は `sock.write` の後で立てる。
+- 2f2661f: close 後の 0.14.x 互換 `send`・`ping` が `#ready()` を通らず broker へ届いていたため、`sendMode` の先頭で `CLOSED` にした。Nuxt 経路の区別試験 `packages/nuxt/test/host-distinct.test.ts` を追加。
+- 4ae4be4: `docs/usage.md`、core README、Nuxt README に送信失敗の区別と close 後の送信を追記。
+
+### 確認できた事実
+- 短い応答の回帰試験は、修正前の `broker.ts` では失敗し（`expected a rejection`）、修正後は `send-unconfirmed.test.ts` が 2 回 exit 0（13 件）。
+- Nuxt 区別試験は 2f2661f の修正前に 1 件失敗（close 後の SDK `m.send` が成功し `message_id: 7` が返った）。修正後は 2 回 exit 0（2 件）で、close 後は `CLOSED: client closed`。
+- Nuxt の工具（`toMcpToolDefinitions`）と SDK の結果: 名前競合 `NAME_TAKEN`、拒否 `Failed to send: Peer ... not found` / `REQUEST_FAILED`、応答喪失 `SEND_UNCONFIRMED`、未送信 `ECONNREFUSED`（SDK の code は `UNKNOWN`）、close 後 `CLOSED`。
+- 2f2661f の内容（その後は文書だけの変更）で `npm run build` exit 0、`npm run typecheck` exit 0、ルート `npm test` exit 0。vitest 集計は 20 ファイル 249 件、3 ファイル 36 件、54 ファイル 453 件、24 ファイル 205 件、10 ファイル 81 件、4 ファイル 44 件。試験後の残留プロセスなし。
+
+### 未実施・未確認
+- この追記の時点で GitHub へ未 push、子 PR 未作成。この worktree の `origin` は Gitea で、GitHub の remote は無い（push は URL を直接指定する）。
+- Web ホスト経路の検証。この branch に Web ホストの package は無い。PR #21（`feature/web-http-events-resume` → master、OPEN）側の Web 専用差分の分離も未着手。
+- `written` の位置の変更（a3f7d69）には試験が無い。
+- `tsc --noEmit -p packages/nuxt` は `host-distinct.test.ts` に 4 件のエラーを出す（import の拡張子 1 件、暗黙の any 3 件）。直していない。ルートの `npm run typecheck` の対象外。
+- a3f7d69 と 2f2661f の独立した再レビュー。4ae4be4 の checkout 上での build・試験（文書だけの変更）。
+- 実 broker・別ホスト 2 台、Perry native build、Node 配布物での確認。親への合流、#37、親の最終検証。
+
+### 再開手順
+1. `git ls-remote --heads https://github.com/unagents/agent-messenger.git br/br-f-core-36` で GitHub 側の SHA を確かめ、無ければ `git push https://github.com/unagents/agent-messenger.git br/br-f-core-36:refs/heads/br/br-f-core-36`。
+2. base `int/broker-recovery-30` の子 PR を作り、本文に `Closes #36` を書いて Development リンクを確かめる。
+3. 再レビューの後に親へ合流し、#37 へ進む。親の最終検証は全部そろってから 1 回。
+
 ## 2026-12-27 JST 夜 追記（統合 branch の最新。この節が最新）: #32 追加指摘の修正 1ec9662 を PR #43 で int/broker-recovery-30 へ合流
 
 対象: worktree `wt-br-int`、branch `int/broker-recovery-30`。
