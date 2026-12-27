@@ -1,6 +1,52 @@
 # handoff
 
-## 2026-12-27 JST 夜 追記 10（#37 子 branch の最新）: #37 終了条件 3 の否定試験を実プロセスで追加（br/br-g-e2e-37）
+## 2026-12-27 22:41 JST 追記 11（#37 子 branch の最新）: レビュー対応 8f62fc5、PR #47 を作成して Issue #37 に紐付け、分類差を #37 に記録（br/br-g-e2e-37）
+
+対象: worktree `wt-br-g-e2e-37`、branch `br/br-g-e2e-37`。試験コードの head は 8f62fc5（GitHub へ push 済み、`git ls-remote` で確認）。この追記の commit はその上に載る。push の有無は `git ls-remote` で確かめること。下の追記 10・9 は当時の記録で、食い違う箇所はこの節が最新。
+
+### 受けた指示（agent-messenger、sam-http）
+- 異 token の否定試験は、401 の拒否・host の終了・他 broker へ登録しない・broker 起動なしを必須にする。`UNKNOWN` という分類の表示は仕様として固定しない。分類差は #37 に記録する。
+- 原文はこの文書に写していない。セッション履歴（2026-12-27T13:18Z ごろの check_messages の結果）にある。
+
+### 実施内容（6a94d10 からの commit 順）
+- 62e2d4e: 異 token の 2 件に stderr の `(/register): 401 ` の検査を足した。復旧 E2E に、再試行の時刻の記録（report の `timeline`・`stepStartsMs`）と、各 step の後に broker の state file の未 ACK が 0 件であることの検査を足した。
+- 独立レビュー（run 13504、62e2d4e の試験 2 ファイルを読むだけ、試験は実行していない）: 高 2・中 5・低 3。
+- 8f62fc5: レビューのうち 4 件に対応した。
+  - 高: 全停止中に保存されたメッセージは、受信側（rec-b）が 1 回回収することを必須にした（以前は 0 回でも合格）。
+  - 高: 未 ACK 0 の検査は、最後の送信より後に書かれた state file だけを見る（以前は古いファイルで合格しうる）。
+  - 中: `/health` 401・403 の 2 件で、偽 server に要求が届いたことを必須にした。
+  - 中: fallback の起動回数に上限の expect を置いた。
+- PR #47 を作成した（`br/br-g-e2e-37` → `int/broker-recovery-30`、https://github.com/unagents/agent-messenger/pull/47 ）。merge はしていない。
+- PR #47 を Issue #37 に GraphQL `addCloseIssueReferences` で紐付けた（取り消しは `removeCloseIssueReferences`）。本文の `Closes #37` だけでは紐付かなかった。
+- Issue #37 に、`/register` の 401 と `/health` の 401 / 403 で分類の表示が違うことを 1 件コメントした（https://github.com/unagents/agent-messenger/issues/37#issuecomment-8121700845 ）。
+
+### 確認できた事実
+- 8f62fc5 でルートの `npm run typecheck` exit 0、ルートの `npm test` exit 0（257・55・465・320・81・44 件が通過、失敗 0）。実行後、試験由来のプロセスは 0、作業ツリーは clean。
+- 62e2d4e でもルートの `npm test` exit 0（同じ件数）。
+- 統合 branch 2ed2875 との差分は `docs/handoff.md`・`negative-e2e.test.ts`・`recovery-e2e.test.ts` の 3 ファイル。`packages/*/src` の変更は 0 ファイル。8f62fc5 は 2ed2875 より 6 commit 先、遅れ 0。
+- 紐付けの後の読み取りで、PR #47 は OPEN、MERGEABLE、`closingIssuesReferences` は [37]。Issue #37 は OPEN、コメント 1 件、`closedByPullRequestsReferences` は [47]、`linkedBranches` は空。
+- 8f62fc5 の `npm test` の出力で、異 token の stderr は `UNKNOWN: Broker error (/register): 401`（2 回）、偽 server の `/health` 401 / 403 は `UNAUTHORIZED: named broker refused /health (401/403)`。
+- 62e2d4e での復旧 E2E の 1 回の実行で、再試行の間隔は約 0.5 → 1 → 2 → 4 秒、猶予 6000 ms の経過後に再解決した。間隔は記録だけで expect していない。
+- 各 step の復旧時間の実測値は PR #47 の本文に書いた。この文書には写していない。
+
+### 未実施・未確認
+- 8f62fc5 の修正に対する再レビュー。
+- レビューの未対応分。中: ACK は未 ACK の残り 0 だけで、送信数と ACK 数の一致は見ていない。中: 通知は push / `unread` だけで、method 名と `peer_down` などの障害通知は見ていない。中: 自動再送 0 は即エラーになった送信だけが対象で、timeout で成否が曖昧な送信は作っていない。低: 空き port を取ってから使うまでの競合、復旧 E2E の `stop` に timeout が無い、client state の path が後始末の対象外。
+- `/register` の 401 が `UNKNOWN` と表示される原因は、`core/src/broker.ts:227` と `protocol-error.ts` の `toCoded` の fallback からの推定で、呼び出し経路は追っていない。`UNAUTHORIZED` に分類するかは未決（実装の変更になるため、この branch では行っていない）。
+- branch `br/br-g-e2e-37` 自体の Development リンク（紐付けは PR #47 経由のものだけ）。
+- 実配布形態（native binary）、Web MCP、SDK / Nuxt での復旧・否定試験。OS 別の実測（実行は開発機の Mac 1 台のみ）。別ホスト 2 台の構成。稼働中の接続を相手が閉じる場合の個別の件。運用手順の差分の提出。
+- PR #47 の merge、Issue #37 の close、親の最終検証。
+- 試験ファイルの追加後に `npm run build` はやり直していない（src は変えていない）。
+- sam への成果報告は、この追記を書いた時点では未送信。
+
+### 再開手順
+1. `check_messages` で sam の指示を読む。
+2. `cd wt-br-g-e2e-37 && git status --short && git log --oneline -3` と `git ls-remote --heads https://github.com/unagents/agent-messenger.git br/br-g-e2e-37 int/broker-recovery-30` で、手元と GitHub の head を確かめる。
+3. `gh pr view 47 -R unagents/agent-messenger --json state,mergeable,headRefOid,closingIssuesReferences` で PR の状態を確かめる。
+4. sam へ未報告なら、PR #47・#37 のコメント・上の未実施を pull で報告する。
+5. sam の判断に従い、8f62fc5 の再レビュー、レビューの未対応分、merge のいずれかへ進む。push 先は必ず `HEAD:refs/heads/br/br-g-e2e-37` と明示する（追記 4 の事故を参照）。
+
+## 2026-12-27 JST 夜 追記 10（#37 子 branch の当時の記録。最新は上の追記 11）: #37 終了条件 3 の否定試験を実プロセスで追加（br/br-g-e2e-37）
 
 対象: worktree `wt-br-g-e2e-37`、branch `br/br-g-e2e-37`。この追記の直前の head は 4b390cf（GitHub へ push 済み）。この追記と試験ファイルの commit の push の有無は `git ls-remote` で確かめること。
 
