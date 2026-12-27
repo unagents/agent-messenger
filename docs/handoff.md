@@ -1,6 +1,33 @@
 # handoff
 
-## 2026-12-27 Issue #31 [BR-E] fallback broker の再合流（完了・ローカルコミット済み）
+## 2026-12-27 JST 夕方 追記（この節が最新）: Issue #31 レビュー修正 e05adc9（子 PR #41）
+
+対象: worktree `wt-br-e-rejoin-31`、branch `br/br-e-rejoin-31`。
+
+### 実施内容
+- e05adc9: pending 行に broker 内だけの `relay_id` を持たせて保存する。handover の再試行で同じ `mesh_key` を送り、受理が確認できた行だけを消す。`relay_id` の無い古い保存ファイルは `load` で採番し、全項目を読み終えた後に 1 回だけ保存する。
+- 変更ファイル（530da5f との差分、205 行追加 13 行削除）: `packages/broker/src/handlers.ts`、`packages/broker/src/relay.ts`、`packages/broker/src/state.ts`、`packages/broker/test/rejoin.test.ts`。
+- 追加した試験は `rejoin.test.ts` の 6 番台（同内容の別行、POST 待ち中に届いた同内容の行、受理応答の喪失後の再試行、`items` の無い旧 broker の部分受理と非 2xx、`relay_id` の再読込での維持）。
+
+### テスト・検証（e05adc9 の内容で実行）
+- `npm run typecheck` exit 0、`npm run build` exit 0。
+- `packages/broker` の vitest: 20 ファイル 249 件通過（`rejoin.test.ts` は 16 件）。`rejoin.test.ts` 単独を 3 回、すべて exit 0。
+- ルート `npm test` exit 0。vitest 集計は 20 ファイル 249 件、3 ファイル 36 件、52 ファイル 439 件、16 ファイル 113 件、8 ファイル 78 件、4 ファイル 44 件。
+- 試験後の残留プロセスなし（pgrep で確認）。
+
+### 未実施・未確認
+- e05adc9 の独立した再レビュー。
+- 別ホスト 2 台の実機での確認、Perry native build、Node 配布物での実行。
+- 統合 branch への合流（e05adc9 は統合 branch に入っていない）。
+
+### 互換性の制約（変更なし）
+- 応答に `items` を返さない旧 broker、404 で `/send-message` へ迂回する相手では重複防止を保証しない。exactly-once は主張しない。
+
+### 再開手順
+1. `git ls-remote --heads` で `br/br-e-rejoin-31` の GitHub 側 SHA がローカル HEAD と一致するか確かめる。
+2. sam-http の指示に従い、#32 の修正がそろってから統合 branch へ合流する。合流後に build・typecheck・`npm test` を実行する。
+
+## 2026-12-27 Issue #31 [BR-E] fallback broker の再合流（完了・ローカルコミット済み）（当時の記録。上の節が最新）
 
 - 対象: worktree `wt-br-e-rejoin-31`、branch `br/br-e-rejoin-31`。
 - 基点: `27c509c`（Merge branch `release/0.14.5`）。
