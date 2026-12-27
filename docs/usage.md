@@ -19,6 +19,14 @@
 | `watch_peer` | `to`（名前または id）からの返答を待っていると broker に登録する。相手が落ちる（broker への接続が切れる / heartbeat が途絶える / 登録を解除する）と、peer down の着信 `<channel … kind="peer_down" peer_name peer_id reason>` が届く（読む本文・返信は不要、`check_messages` でも読める）。相手から通常の message（ping を除く）が届く・`unwatch_peer`・自分が落ちる、のどれかで登録は消える。`/watch` を持たない古い broker では error を返す |
 | `unwatch_peer` | `to` の待受の登録を外す（知らせは出ない） |
 
+送信（`send_message`・`send_ping`）の失敗の区別（Issue #36。0.14.5 の後の変更で、未公開）:
+
+- broker が断った: `Failed to send: <broker の error>`（ライブラリは `REQUEST_FAILED`、または broker の返した code）。届いていない。
+- 要求を出した後、応答を得られなかった（接続が切れた、timeout、応答が読めない・宣言した長さより短い）: `Failed to send: SEND_UNCONFIRMED: …`（ライブラリは `CodedError` の code `SEND_UNCONFIRMED`）。broker が受け付けたかどうかは分からない。自動では再送しない。再送するかどうかは呼ぶ側が決める（再送すると 2 通届く場合がある）。
+- 要求を出せなかった（例: `ECONNREFUSED`）: `SEND_UNCONFIRMED` にはならず、元のエラーのまま。届いていない。
+- `close()` の後: `CLOSED`。何も送らない（ライブラリの 0.14.x 互換の `send`・`ping` も同じ）。
+- 既存の code・型・工具の一覧・認証は変えていない。追加は code `SEND_UNCONFIRMED` だけ。
+
 ## CLI
 
 ```bash

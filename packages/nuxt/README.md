@@ -99,6 +99,10 @@ itself; watch `on('state', ...)`). When the start fails (for example `BROKER_UNR
 After close (the Nitro `close` hook or `useMessenger().close()`), `useMessenger()` throws a `CodedError` with code `CLOSED`,
 the methods of a messenger you still hold reject with `CLOSED` (core), and the MCP tools answer `CLOSED: ...`.
 
+A send (`send_message`, `send_ping`) whose request left and got no answer is `SEND_UNCONFIRMED` (a `CodedError` from
+the methods, `Failed to send: SEND_UNCONFIRMED: …` from the MCP tools): the broker may or may not have accepted it, and
+it is not resent. A send that never left and a broker refusal keep their own errors (see the core README).
+
 Brokers: `messenger.brokers` is core's `options.brokers`; the order is the one of core. `AGENT_MESSENGER_HOST` (with
 `AGENT_MESSENGER_PORT`) comes first; when it is set and does not answer, the start fails with `BROKER_UNREACHABLE`
 (`brokers` is not tried). Then, when `brokers` is not empty, the first of them that answers `/health` is used,

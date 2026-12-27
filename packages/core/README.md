@@ -120,7 +120,8 @@ All errors the public methods throw are `CodedError`; a wrong argument is `INVAL
 or that failed is `REQUEST_FAILED`. A send (`send_message`, `send_ping`) whose request left and got no answer (the
 connection closed, the timeout passed, or the answer could not be read) is `SEND_UNCONFIRMED`: the broker may or may
 not have accepted it, and it is not resent. The MCP tools answer `Failed to send: SEND_UNCONFIRMED: …` in that case. A
-send that never left (for example `ECONNREFUSED`) and a broker refusal keep their own errors.
+send that never left (for example `ECONNREFUSED`) and a broker refusal keep their own errors. After `close()` a send
+is `CLOSED` and nothing is sent, also through the 0.14.x copies `send` and `ping`.
 A second `connect()` while the first is still starting returns the same Promise;
 `close()` while `connect()` is running ends `connect()` with `ABORTED`.
 
