@@ -489,6 +489,9 @@ export function createInbox(opts: {
       // acknowledge here (the id is the old registration's); the live one gets it again and acknowledges it (#45)
       const uid = uidOf(m);
       if (uid !== null && handedOut.has(uid)) continue;
+      // still unread in `carried` (moved there by an earlier switch) and given again by its broker: the carried copy is
+      // the one read, a second copy would be shown twice. No acknowledge here (#45)
+      if (uid !== null && carried.some((c) => uidOf(c) === uid)) continue;
       pushBuffer({ ...m, from_hostname: m.from_hostname ?? "", from_summary: "", from_cwd: "" });
     }
   }
@@ -669,6 +672,17 @@ export function createInbox(opts: {
       if (b.mode === "ping") await acknowledge(b.id, b);
     }
     if (localBuffer.length === 0 && carried.length === 0) return [];
+    if (carried.length >= MAX_BUFFER) {
+      // `carried` is at its limit (only `restore` takes it there or over): this read gives the carried ones alone. The
+      // buffered ones are not acknowledged and wait for the next read, so a read that is cancelled and put back again
+      // and again does not grow `carried` by what arrived meanwhile (#45)
+      for (const m of carried) noteHanded(m);
+      const first = carried.slice();
+      carried.length = 0;
+      carriedNotified = false;
+      notifiedIds.clear();
+      return first;
+    }
     const ids = localBuffer.map((m) => m.id);
     if (ids.length > 0) await postAck(ids);
     // what is handed out is remembered by uid: its acknowledge may not have reached its broker (carried: never sent;
