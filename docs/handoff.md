@@ -18,19 +18,23 @@
 - 追記 14 に書いた `resolve.test.ts` の失敗は、711dc00 での `npm test` 1 回では出ていない。
 
 ### 未実施・未確認
-- レビューの中 2・5 と低 4 件は未対応。その本文はこの追記に転記していない（レビュー本文は jai-tui の session 履歴のサブ実行 16259 に在る）。
+- レビューの中 2・5 と低 4 件は未対応。要旨は次のとおり（PR #47 の本文の「追加: 6fd2b01 の独立レビューと 711dc00」にも同じ内容を書いた。レビュー本文の全文は jai-tui の session 履歴のサブ実行 16259 に在る）。
+  - 中 2: command line の確認から signal までの間に pid が再利用される隙間は閉じていない。生きている fallback の command line に wrapper の path が出ない場合は signal を送らない。レビューの案は process group で止める形。
+  - 中 5: cleanup の登録より前に起動したプロセス（helper が handle を返す前に失敗した場合）と、pidFile に書く前の fallback broker は、残っても error にならない。
+  - 低: `stop()` の `done` に再入ガードが無く、`p.kill` の戻り値 false を見ていない。`list_peers` の名前検査が部分一致（直後の id の完全一致が本体）。一時 directory の外に書かれる state は確かめていない。コメントの文言が検査より強い箇所（「Only this pid is signalled」など）。
 - 711dc00 の差分は独立レビューを受けていない。
 - `ps` が exit 1 以外で失敗する経路は、実際に起こして試していない（コードを書いただけ）。
 - `ps` で command line を確かめてから signal を送るまでの間の pid の再利用は防いでいない（コメントに明記）。
 - `resolve.test.ts` の失敗の原因は引き続き未確定。手当てはしていない。
 - 追記 14 の「未実施・未確認」のうち、実測値の表を測り直していないこと、native binary、Windows / Linux、別の物理 host 2 台、既定値での所要時間は引き続きそのまま。
-- この追記を書いた時点で、PR #47 の本文は 711dc00 を反映していない。sam へ 711dc00 の報告は送っていない。
+- （後から更新）711dc00 とこの追記の最初の commit 60fafff は GitHub へ push 済み（force なし）。その後の `gh pr view 47` は OPEN、head=60fafff、MERGEABLE / CLEAN。PR #47 の本文に「追加: 6fd2b01 の独立レビューと 711dc00」の節を「未実施・未確認」の直前へ足し、読み戻しで節が在ることを確かめた（更新前の本文は開発機の `/tmp/br-g-37-pr47-body.before-711.md`。再起動で消え得る）。merge はしていない。
+- この行を書いた時点で、sam へ 711dc00 の報告は送っていない。
 
 ### 次に再開する手順
 1. `git ls-remote https://github.com/unagents/agent-messenger.git refs/heads/br/br-g-e2e-37` と `git rev-parse HEAD` を比べる。GitHub が古ければ `git push https://github.com/unagents/agent-messenger.git br/br-g-e2e-37:br/br-g-e2e-37`（force なし）で送る。
-2. `gh pr view 47 --repo unagents/agent-messenger` で head を確かめ、PR 本文に 711dc00 の節（対応した中 4 件、実行結果、未対応の中 2・5 と低 4 件、711dc00 は未レビュー）を足す。
-3. sam (agent-messenger) へ 711dc00 の結果を pull で 1 回報告する。merge は sam が判断するので、こちらでは merge しない。
-4. 中 2・5 と低 4 件の本文を session 履歴から読み、対応するか sam に相談する。
+2. PR #47 の本文への 711dc00 の節の追加は済み（上の「後から更新」の行）。やり直さない。
+3. sam (agent-messenger) へ 711dc00 の結果を pull で 1 回報告する。この節に「送信済み」の記載が無ければ未送信。merge は sam が判断するので、こちらでは merge しない。
+4. 中 2・5 と低 4 件（要旨は上の「未実施・未確認」）に対応するかを sam に相談する。
 
 ## 2026-12-28 0 時台 JST 追記 14（#37 子 branch の当時の記録。最新は上の追記 15）: bf836c7 を GitHub へ push 済み、PR #47 に反映、ルートの npm test を 2 回実行（1 回目は resolve.test.ts の 1 件が失敗、2 回目は全通過）（br/br-g-e2e-37）
 
