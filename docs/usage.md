@@ -22,7 +22,7 @@
 送信（`send_message`・`send_ping`）の失敗の区別（Issue #36。0.14.5 の後の変更で、未公開）:
 
 - broker が断った: `Failed to send: <broker の error>`（ライブラリは `REQUEST_FAILED`、または broker の返した code）。届いていない。
-- 要求を出した後、応答を得られなかった（接続が切れた、timeout、応答が読めない・宣言した長さより短い）: `Failed to send: SEND_UNCONFIRMED: …`（ライブラリは `CodedError` の code `SEND_UNCONFIRMED`）。broker が受け付けたかどうかは分からない。自動では再送しない。再送するかどうかは呼ぶ側が決める（再送すると 2 通届く場合がある）。
+- 要求を出した後、応答を得られなかった（接続が切れた、timeout、応答が読めない・宣言した長さより短い、broker が 5xx を返した、2xx だが protocol の応答の形でない）: `Failed to send: SEND_UNCONFIRMED: …`（ライブラリは `CodedError` の code `SEND_UNCONFIRMED`）。broker が受け付けたかどうかは分からない。自動では再送しない。再送するかどうかは呼ぶ側が決める（再送すると 2 通届く場合がある）。
 - 要求を出せなかった（例: `ECONNREFUSED`）: `SEND_UNCONFIRMED` にはならず、元のエラーのまま。届いていない。
 - `close()` の後: `CLOSED`。何も送らない（ライブラリの 0.14.x 互換の `send`・`ping` も同じ）。
 - 既存の code・型・工具の一覧・認証は変えていない。追加は code `SEND_UNCONFIRMED` だけ。

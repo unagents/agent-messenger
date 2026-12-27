@@ -1,6 +1,42 @@
 # handoff
 
-## 2026-12-27 JST 夜 追記その 2（#36 子 branch の最新。この節が最新）: 再レビュー指摘の修正 2470f93・c6be63b・dc86d1e（br/br-f-core-36）
+## 2026-12-27 JST 夜 追記その 3（#36 子 branch の最新。この節が最新）: sam の判断 3 点への対応 6359c5c（br/br-f-core-36）
+
+対象: worktree `wt-br-f-core-36`、branch `br/br-f-core-36`。子 PR #44（base `int/broker-recovery-30`）。下の「追記その 2」は当時の記録。
+
+### sam の判断（agent-messenger、2026-12-27 18:43 JST 受信）
+- ① Content-Length も chunked も無い応答（接続 close まで読む）は既存互換で受ける。send は、正常 close かつ期待する broker 応答の形を満たすときだけ成功。異常 close・不完全・解釈不能は不明扱い。
+- ② 宣言長を超える余剰 byte は捨てる（現状維持）。
+- ③ 5xx は受理前を保証しないので、post 後の send / ping は `SEND_UNCONFIRMED`、自動再送なし。401/403 と broker が明示的に拒絶した 4xx は従来どおり。非 2xx 全部を未送信とはしない。post 後の 5xx と確実な拒否の対照試験を足す。
+- 汎用 HTTP パーサの全面改築は不要。Nuxt の tsc エラーは基準との差で今回の新規 0 件を示せば完了扱い。PR の紐付けは維持し、branch のリンクは公式に可能な経路だけ（既存 branch の作り直し・削除はしない）。再レビュー後に親へ合流し、Web / #37 を続ける。#36 は Web 検証がそろうまで close しない。
+
+### 実施内容
+- 6359c5c: 5xx の応答と、2xx だが protocol の応答の形でないものを、send と ping で `SEND_UNCONFIRMED` にした。4xx は拒否のまま。変更は `packages/core/src/broker.ts`・`constants.ts`・`messenger.ts`・`tools/defs.ts`、試験 `packages/core/test/send-unconfirmed.test.ts`、`packages/client/test/peer-watch.test.ts`（偽 broker の send 応答に `message_id` を足した）。
+- この追記と同じ commit: `docs/usage.md` と `packages/core/README.md` に 5xx と応答の形の扱いを追記。
+
+### 確認できた事実
+- `send-unconfirmed.test.ts` は修正後 2 回 exit 0（31 件）。`packages/core/src` を 6ac5496 の内容に戻した対照では 15 件失敗・16 件合格（5xx 3 件、4xx 3 件、形の合わない 2xx など）。
+- 修正直後のルート `npm test` は exit 1 だった。`peer-watch.test.ts` の 2 件で、偽 broker の send 応答に `message_id` が無かったため。`message_id` を足した後、`peer-watch.test.ts` は 2 回 exit 0（12 件）。v0.4.0 の `src/broker.js` の send 応答は `message_id` を返している（204 行目）。
+- その後の作業ツリー（コードは 6359c5c と同じ内容）で `npm run build` exit 0、`npm run typecheck` exit 0、ルート `npm test` exit 0。vitest 集計は 20 ファイル 249 件、3 ファイル 36 件、54 ファイル 453 件、27 ファイル 256 件、10 ファイル 81 件、4 ファイル 44 件。
+- `tsc --noEmit -p packages/nuxt` のエラーは 6359c5c で 61 件、基点 34f89b0 で 61 件。行・列番号を除いて比べた差は新規 0 件、消滅 0 件。
+- 2026-12-27 19 時台 JST の `git ls-remote` で、GitHub の `br/br-f-core-36` は 6ac5496、`int/broker-recovery-30` は 34f89b0。
+
+### 未実施・未確認
+- dc86d1e の独立した再レビューは依頼済みで、この追記の時点で結果は届いていない。6359c5c の再レビューは未依頼。
+- 6359c5c とこの追記の commit の push。結果は再開手順 1 で確かめる。
+- 6359c5c の commit 後の checkout 上での build・試験のやり直し（上の結果は commit 前の作業ツリーのもの）。
+- GitHub の `int/broker-recovery-30` が 34f89b0 と表示される件。下の統合 branch の節は c46a287 と記録しており、食い違いの原因は未確認。親へ合流する前に確かめる。
+- 既存 branch `br/br-f-core-36` 自体の Development リンク（紐付けは PR #44 経由のものだけ）。
+- 共用の `post`（register・poll・heartbeat）で、以前は読めた不正な応答が失敗に変わることの各呼び出し側への影響。実 `net.Socket` で `write()` が同期 throw する条件。
+- Web ホスト経路の検証（#21 側）、親への合流、#37、親の最終検証。
+
+### 再開手順
+1. `git ls-remote --heads https://github.com/unagents/agent-messenger.git br/br-f-core-36 int/broker-recovery-30` で GitHub 側の SHA を読み、手元の HEAD と比べる。
+2. dc86d1e の再レビュー結果を読む。6359c5c の再レビューを依頼する。「必ず直す」があれば直し、build・typecheck・`npm test` をやり直す。
+3. 親の SHA の食い違い（34f89b0 / c46a287）を確かめてから、PR #44 を親へ合流する。#36 は close しない。
+4. `check_messages` で sam の返答を読み、Web / #37 を続ける。
+
+## 2026-12-27 JST 夜 追記その 2（当時の記録。上の節が最新）: 再レビュー指摘の修正 2470f93・c6be63b・dc86d1e（br/br-f-core-36）
 
 対象: worktree `wt-br-f-core-36`、branch `br/br-f-core-36`。下の「#36 子 branch」の節は当時の記録で、食い違う箇所はこの節が最新。
 
