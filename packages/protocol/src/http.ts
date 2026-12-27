@@ -112,6 +112,14 @@ export interface Message {
   acknowledged: 0 | 1;
   /** Mesh only: `<sender broker id>:<id there>` of a message forwarded by another broker (duplicate guard). */
   mesh_key?: string;
+  /**
+   * Made by the broker that stores the message (random, 32 hex characters); never taken from a request. It names one
+   * message for as long as that broker stores it: unchanged when the broker holds the message for a name and gives it
+   * to the next registration (where `id` alone, per registration, does not tell a message given again from a new
+   * one). A broker that takes the message over (relay / mesh) makes its own. Missing from an older broker: the
+   * receiver then has no duplicate check (#45).
+   */
+  uid?: string;
   /** Protocol tag given to `/send-message`; returned by `/poll-messages` and kept across relay / mesh forwarding. */
   meta?: MessageMeta;
   /** Envelope given to `/send-message` (0.14.0); returned as is and kept across relay / mesh forwarding. */
