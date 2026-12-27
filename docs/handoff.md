@@ -1,5 +1,142 @@
 # handoff
 
+## 2026-12-28 01 時台 JST 追記 20（#36 Web の最新）: 独立した 2 broker が同じ message id を出す場合の Web Events の試験を 1 件追加 bc5eefd8（br/br-f-web-36-min）
+
+対象: worktree `wt-br-f-web-36`、branch `br/br-f-web-36-min`、PR #48（base `int/broker-recovery-30`）。この追記は bc5eefd8 の次の文書 commit に入っている。
+
+### 実施内容
+- sam-http の指示を受け、`packages/client/test/host-recovery-web.test.ts` に試験を 1 件追加した（b717b94a → bc5eefd8）。変更は試験ファイル 1 件だけで、src は変えていない。
+- 試験の内容: 状態・broker id・config を共有しない 2 つ目の broker を起動し、Web host を同じ MCP HTTP session のまま `set_broker` で切り替える。切替の前後で 1 通ずつ push のメッセージを送り、webhook の受信側で数える。
+- `setup()` の戻り値に `dir` と `common` を足した（2 つ目の broker の起動に使う）。
+- bc5eefd8 を GitHub の `br/br-f-web-36-min` へ push した（force なし）。
+
+### 確認できた事実
+- 試験の実測（`WEB_SWITCH_EVENTS`）: 2 つの broker が返した message id は 1 と 1。受信した event は 2 件、どちらも署名付きで path は `/all`、`webhook-id` は互いに異なる。`from_id` は各 broker で登録した送信者の id と一致した。
+- 同じ試験で、initialize 1 回、subscribe 1 回、verification の challenge 1 回、購読数 1、session 数は切替前と同じ、`onFatal` の呼び出し 0 回だった。
+- push 前の GitHub の branch は b717b94a、push 後は bc5eefd8。直後の PR #48 は OPEN、head bc5eefd8、mergeable / mergeStateStatus は UNKNOWN（push 直後の値）。
+- （後から追記）文書 commit e8795154 の push 後に読み直した PR #48 は OPEN、head e8795154、MERGEABLE / CLEAN、CI の check 0 件、closingIssuesReferences に #36。Issue #36 は OPEN、GitHub の `int/broker-recovery-30` は 8cebb139 のまま。
+- （後から追記）上の結果を agent-messenger で sam（wlkcok91）へ pull で送信した（送信の応答は `Message sent to sam (wlkcok91)`）。送信文で伝えた head は e8795154。この行を含む文書 commit はその後のもので、sam の返答は未着。
+
+### テスト・検証
+- bc5eefd8 の checkout で `npm run typecheck` exit 0、ルート `npm test` exit 0。vitest 集計は 21 ファイル 257 件、4 ファイル 55 件、66 ファイル 579 件、35 ファイル 320 件、10 ファイル 81 件、4 ファイル 44 件。
+- `host-recovery-web.test.ts` 単体は 2 件通過。試験後の残留プロセス 0、一時 directory（`am-neg-*`・`am-recovery-*`・`am-ev-*`・`am-host-*`）0、作業ツリーの変更 0。
+
+### 未実施・未確認
+- この追記の文書 commit を含む head での試験の再実行（文書だけの差分のため行っていない）。
+- push 後に PR #48 の mergeable が確定した値の読み直し、PR #48 に CI の check が報告されるか。
+- 追加した試験の独立レビュー。
+- 独立レビュー（run 17927）の低 3 件は、sam-http の指示により別範囲として触っていない。
+- 同じ broker id を名乗る 2 つの broker が同じ message id を出す場合は試験していない（今回の 2 broker は id が `original` と `second`）。
+- 親 `int/broker-recovery-30` への merge（sam-http が判断する）、merge 後の親での build・typecheck・`npm test` の一体回帰。
+- 実 broker・別ホスト 2 台での確認、master・develop・release・配布・本番への反映（指示により行わない）。
+
+### 再開手順
+1. `git ls-remote https://github.com/unagents/agent-messenger.git refs/heads/br/br-f-web-36-min` で GitHub 側の SHA を読み、ローカル `wt-br-f-web-36` の HEAD と比べる。
+2. `gh pr view 48 -R unagents/agent-messenger --json state,mergeable,mergeStateStatus,headRefOid` で PR の状態を読む。
+3. `check_messages` で sam-http の判定を読み、その指示に従う。親へ merge された後は `wt-br-int` で build・typecheck・`npm test` を 1 回実行して sam へ報告する。
+
+## 2026-12-28 01 時台 JST 追記 19（#36 Web の当時の記録。最新は上の追記 20）: 終了条件 3 の試験の対照と、Web 移植差分の独立レビュー（高 0・中 0）。追加実装なし（br/br-f-web-36-min）
+
+対象: worktree `wt-br-f-web-36`、branch `br/br-f-web-36-min`。コードと試験の head は 62760fcf のまま。この追記は 20dbe63a の上に載る文書だけの commit。下の追記 18 は当時の記録で、食い違う箇所はこの節が最新。
+
+### 受けた指示（agent-messenger、sam-http、2026-12-27T16:06:23Z）
+- merge 前に、#36 終了条件 3 の既存試験名と実際の対照（通知 ID 衝突・曖昧送信・未登録・明示 close・名前競合）を列挙する。
+- Web 移植差分に関係する箇所だけ独立レビューを 1 回（高 / 中の実害、既存 src の core 経路 / 認証、既存 Web 候補と同一か）。
+- 追加実装は実害がある場合のみ。#36 の新規仕様・PR #21 全体の merge はしない。短い最終結果で sam が判定する。
+
+### 実施内容
+- 終了条件 3 の試験を読み取りで対照した（下の「確認できた事実」）。
+- 独立レビューを委任した。1 回目（run 17897）は報告を出さずに終わったので未完了として扱い、同じ範囲で再実行した（run 17927）。読み取りのみで、試験は実行していない。
+- レビューが未読とした 3 点を読み取りで確認した。
+- src・試験は変えていない。
+
+### 確認できた事実
+- 終了条件 3 の試験（どちらも 62760fcf のルート `npm test` exit 0 に含まれる）:
+  - stdio `packages/client/test/host-distinct-stdio.test.ts`
+    - 154 行 `name conflict, broker refusal, lost answer, request never sent and explicit close are different results on one session`（名前競合、曖昧送信、明示 close）
+    - 234 行 `a start that cannot register ends the host: no MCP session, no tool result that reads as a send failure`（未登録）
+    - 253 行 `a pushed notice whose message id repeats on the broker switched to is delivered too`（通知 ID 衝突）
+  - Nuxt / SDK `packages/nuxt/test/host-distinct.test.ts`
+    - 170 行 `name conflict, broker refusal, lost answer, request never sent, not started and explicit close are different results`（名前競合 `NAME_TAKEN`、曖昧送信 `SEND_UNCONFIRMED`、未送信 `ECONNREFUSED`、未登録 `NOT_CONNECTED`、明示 close `CLOSED`）
+    - 287 行 `a pushed message whose id repeats on the broker switched to is delivered too`（通知 ID 衝突）
+  - Web host: 区別の試験は無い。Web の試験 9 ファイルに `NAME_TAKEN`・`SEND_UNCONFIRMED`・`BROKER_START_FAILED` の語は 0 件。あるのは `host-recovery-web.test.ts` の、停止中の tool が `ECONNREFUSED` を返すことと、障害の前後で配信 id が重複しないことの検査。`hosts/web.ts` 154 行は event の key を `${broker.id || broker.url}:${m.id}` にしている。Web host で broker を切り替えたときの同じ message id の試験があるかは確認していない。
+- 独立レビュー（run 17927）: 高 該当なし、中 該当なし。
+  - 移した src 6 ファイル（`hosts/web.ts`、`web.ts`、`web/{events,http,webhook}.ts`、`mcp.ts`）は 6d5ca0b・f3950d48 と blob が一致。
+  - `mcp.ts` は dispatcher の抽出。register / poll / heartbeat / send / 復旧 / 未読は `mcp.ts` に無い。
+  - `build.config.ts` は `src/web` の追加のみ、`package.json` は `./web` の追加のみ、`core/src/index.ts` は `KEEP_UNREAD` の再 export のみ。
+  - 移した src の import に mesh snap・cli・`peer.ts` は無い。
+  - 認証は各 MCP リクエストの dispatch 前（`http.ts` 213–220 行）で、broker の生死はこの分岐に入らない。
+  - 低: `package.json` の `./web` に `types` が無い。`/health` は認証前に 200 を返す（6d5ca0b と同一）。stdio の不正 JSON-RPC の `onError` が同期から microtask になる。
+- レビューが未読とした点の確認（読み取り）:
+  - 親 8cebb139 の `packages/core/src/broker-info.ts` の `BrokerInfo` に `url` と `id` がある。
+  - `packages/client/src/main.ts` と `src/hosts/*.ts` に `onError` の語は grep で 0 件。
+  - `startBrokerPort` の `onSpawn` は port を待つ前に、試行ごとに呼ばれる（`test/helpers.ts` 59–64 行）。
+- 2026-12-28 01:12 JST の読み取りで、PR #48 は OPEN・MERGEABLE・CLEAN、head 20dbe63a、`closingIssuesReferences` は [36]。Issue #36 は OPEN。GitHub の `int/broker-recovery-30` は 8cebb139。
+
+### テスト・検証
+- この追記の範囲では試験を実行していない。最後の実行は追記 18 の 62760fcf（`npm run typecheck` exit 0、ルート `npm test` exit 0）。
+
+### 未実施・未確認
+- Web host 上での名前競合・曖昧送信・未登録・明示 close の区別の試験、Web host での broker 切替時の同じ message id の試験。追加していない（指示は「追加実装は実害がある場合のみ」）。要否は sam の判断。
+- レビューが未読のまま残した点: query token と webhook の試験ファイルの中身。
+- 低の 3 件は対応していない。
+- 追記 18 の「未実施・未確認」（Native、親での一体回帰、復旧時間の複数回計測、実 broker・別ホスト、PR #21 の残りの扱い、master・develop・release・本番）はそのまま残っている。
+
+### 再開手順
+1. `git ls-remote https://github.com/unagents/agent-messenger.git refs/heads/br/br-f-web-36-min refs/heads/int/broker-recovery-30` で GitHub 側の SHA を読み、local `wt-br-f-web-36` の HEAD と比べる。
+2. `check_messages` で sam の返答を読む。この追記の最終結果（試験の対照、レビュー結果、最終 SHA f382fdcf、未実証・判断待ち）は、2026-12-28 01:14 JST に sam（agent-messenger、wlkcok91）へ pull で送信済み。再送しない。この行を書いた時点で返答は届いていない。送信後の読み取りで PR #48 は OPEN・MERGEABLE・CLEAN、head f382fdcf、`closingIssuesReferences` は [36]、Issue #36 は OPEN。この行を直した文書だけの commit が f382fdcf の上に載るので、PR #48 の head は報告した f382fdcf より 1 commit 進んでいる（コードと試験は 62760fcf のまま）。
+3. merge は sam が判断する。こちらでは merge しない。merge された後は、親で build・typecheck・`npm test` の一体回帰を 1 回実行して報告する。
+
+## 2026-12-28 01 時台 JST 追記 18（#36 Web の当時の記録。最新は上の追記 19）: Web MCP host を復旧済みの親へ最小差分で移し、broker 障害復旧を検証、PR #48 を作成（br/br-f-web-36-min）
+
+対象: worktree `wt-br-f-web-36`、branch `br/br-f-web-36-min`。コードと試験の head は 62760fcf（親 8cebb139 の上に e191b1c1・62760fcf の 2 commit）。この追記の commit はその上に載る文書だけの commit。push の有無は `git ls-remote https://github.com/unagents/agent-messenger.git refs/heads/br/br-f-web-36-min` で確かめること。`origin` は Gitea の mirror なので push 先にしない。下の追記 17 以前は当時の記録で、#36 の Web について食い違う箇所はこの節が最新。
+
+### 受けた指示（agent-messenger、sam-http、2026-12-27T15:43:28Z）
+- #37 は PR #47（943713a）を親 `int/broker-recovery-30` に merge 済み（8cebb139）、#37 は close 済み。自分の #37 の枝・worktree は祖先確認後だけ片付ける。
+- 残る #36 Web MCP を進める。以前の Web 候補 `br/br-f-host-36` f3950d48 と PR #21 6d5ca0b は比較対象で、全体を親に丸ごと merge しない。
+- 親 8cebb139 を基点に、Web HTTP initialize → Events 通知 → auth / verification callback、broker 障害復旧の実経路を最小差分で接合・検証する。既存の Web 仕様・認証は変えない。
+- 修正が要るなら #36 の既存範囲のみ、正式 Development と `Closes #36` の PR。Native / SDK / Nuxt は既存入口があれば親 #30 で最終一体回帰、未実証は報告。
+- main / master / develop、配布、本番は変えない。終了条件の実測と最終 SHA を提出し、親への merge は sam が判断する。
+
+### 実施内容
+- 親 8cebb139 から `br/br-f-web-36-min` を作り、PR #21 の head 6d5ca0b（local の検証 branch `br/br-f-web-36` b05d5f9e に merge 済みのもの）から 18 ファイルだけを移した（e191b1c1）。
+  - 移したもの: `packages/client/src/hosts/web.ts`、`src/web.ts`、`src/web/{events,http,webhook}.ts`、`src/mcp.ts`、`packages/core/src/index.ts`（`KEEP_UNREAD` の export）、`packages/client/build.config.ts`、`packages/client/package.json`、Web の試験 9 ファイル。
+  - 移していないもの: mesh snap（broker・protocol）、cli、`peer.ts` の git timeout とその試験（`web-git-hang`）、docs、scripts。
+- 試験 `packages/client/test/host-recovery-web.test.ts` の 2 点を #37 の決めごとにそろえた（62760fcf）。client state を試験の一時 directory の中に置く（`AGENT_MESSENGER_CLIENT_STATE`）。broker の停止を spawn の時点で登録する（`startBrokerPort` の第 2 引数）。src は変えていない。
+- `br/br-f-web-36-min` を GitHub へ push し、PR #48 を作成した（base `int/broker-recovery-30`、https://github.com/unagents/agent-messenger/pull/48 ）。merge はしていない。
+- PR #48 を Issue #36 に GraphQL `addCloseIssueReferences`（入力は `issueId` と `pullRequestIds`）で紐付けた。取り消しは `removeCloseIssueReferences`。本文の `Closes #36` だけでは紐付かなかった。1 回目は入力名を誤って失敗し（何も変わらず）、2 回目で成功した。
+
+### 確認できた事実
+- 親との差分は 18 ファイル、5221 行追加・51 行削除。merge-base は 8cebb139。
+- `hosts/web.ts`、`web.ts`、`web/`、`mcp.ts` は 6d5ca0b と差分 0。
+- `host-recovery-web.test.ts` は 1 つの MCP HTTP session で次を通る: Bearer token 付きの `initialize`（200、`mcp-session-id`）、`events/subscribe`（webhook）と署名付き verification callback（challenge を返す、1 回）、停止前の `list_peers`・`send_message`・Events 配信・`check_messages`、broker 停止中の tool が `Error (<tool>): ... ECONNREFUSED` を返し session 数・購読数が変わらず `events/list`・`tools/list` が応答し fatal 0、同じ port と state での broker 再起動後に Web host の再起動・`initialize`・`events/subscribe` のやり直しなしで tool が成功に戻る、復旧後の pull・push が停止前に購読した callback へ署名付きで届く（配信 id の重複なし、`check_messages` で pull の本文は 1 回）、全体で `initialize` 1・`events/subscribe` 1・verification 1。
+- 紐付けの後の読み取りで、PR #48 は OPEN、MERGEABLE、CLEAN、head 62760fcf、`closingIssuesReferences` は [36]。Issue #36 は OPEN、`closedByPullRequestsReferences` は [44, 48]。PR #48 に CI の check は報告されていない（0 件）。
+- 2026-12-28 01:02 JST の読み取りで、local に branch `br/br-g-e2e-37` は無く、GitHub の `refs/heads/br/br-g-e2e-37` も無く、directory `wt-br-g-e2e-37` も無い。
+- local だけの検証 branch `br/br-f-web-36`（b05d5f9e、PR #21 を丸ごと merge した構成）は残っている。push していない。
+
+### テスト・検証（62760fcf）
+- `npm run typecheck` exit 0。
+- ルート `npm test` exit 0: broker 21 ファイル 257 件、messenger 4 ファイル 55 件、client 66 ファイル 578 件、core 35 ファイル 320 件、nuxt 10 ファイル 81 件、protocol 4 ファイル 44 件。
+- Web の 6 試験ファイルだけの実行（`host-recovery-web`、`web-e2e`、`web-events`、`web-http`、`web-webhook`、`web-reconnect`）: 78 件通過。
+- 1 回の実測で、再起動から tool の成功まで 94 ms（`WEB_RECOVERED_MS`）、復旧の前後で peer id は同じ。
+- 試験後の残留プロセス 0、一時 directory 0。
+- この追記の commit（文書だけ）の後は試験を再実行していない。
+
+### 未実施・未確認
+- Native: `packages/client-darwin-arm64`・`packages/client-linux-x64` は `package.json` だけで試験の入口がない。未実証。
+- SDK・Nuxt は `packages/nuxt/test/host-recovery.test.ts`、stdio は `packages/client/test/host-recovery-stdio.test.ts` が上の `npm test` に含まれる。PR #48 を親へ merge した後の親での一体回帰は未実施。
+- 復旧時間の複数回の計測（94 ms は 1 回の値）。
+- 独立レビュー。
+- 実 broker・別ホストでの確認、Perry native build、Node 配布物での実行。
+- 移さなかった PR #21 の部分（mesh snap、cli、`peer.ts` の git timeout、docs、scripts）の扱い。PR #21 は OPEN のまま。
+- master・develop・release・本番への反映（指示により行わない）。
+
+### 再開手順
+1. `git ls-remote https://github.com/unagents/agent-messenger.git refs/heads/br/br-f-web-36-min refs/heads/int/broker-recovery-30` で GitHub 側の SHA を読み、local `wt-br-f-web-36` の HEAD と比べる。
+2. `gh pr view 48 -R unagents/agent-messenger --json state,mergeable,mergeStateStatus,headRefOid,closingIssuesReferences` で PR の状態を読む。
+3. `check_messages` で sam の返答を読む。完了報告（最終 SHA 972b7ceb、PR #48、Development、実測、未実証）は 2026-12-28 01:05 JST に sam（agent-messenger、wlkcok91）へ pull で送信済み。この行を書いた時点で返答は届いていない。再送しない。この行を直した文書だけの commit が 972b7ceb の上に載るので、PR #48 の head は報告した 972b7ceb より 1 commit 進んでいる（コードと試験は 62760fcf のまま）。
+4. merge は sam が判断する。こちらでは merge しない。merge された後は、親で build・typecheck・`npm test` の一体回帰を 1 回実行して報告する。
+
 ## 2026-12-28 0 時台後半 JST 追記 17（#37 子 branch の最新）: fallback broker の後始末から pid への signal を削除し、stop file だけにした dd513cb（br/br-g-e2e-37）
 
 対象: worktree `wt-br-g-e2e-37`、branch `br/br-g-e2e-37`。試験コードの head は dd513cb（d287aab の上）。この追記の commit はその上に載る。この追記を書いた時点で GitHub の同 branch と PR #47 の head は d287aab（dd513cb 以降は未 push）。push の有無は `git ls-remote https://github.com/unagents/agent-messenger.git refs/heads/br/br-g-e2e-37` で確かめること。`origin` は Gitea の mirror なので push 先にしない。下の追記 16 以前は当時の記録で、食い違う箇所はこの節が最新。
