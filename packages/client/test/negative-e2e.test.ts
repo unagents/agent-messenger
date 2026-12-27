@@ -29,7 +29,13 @@ const GRACE_MS = 1500;
 
 const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
-  while (cleanups.length) await cleanups.pop()!();
+  while (cleanups.length) {
+    try {
+      await cleanups.pop()!();
+    } catch {
+      // a failed cleanup must not keep the later ones (processes, temp directory) from running
+    }
+  }
 });
 
 /** measured values of each case (Issue #37: record times and counts) */
@@ -57,7 +63,12 @@ async function until(pred: () => boolean | Promise<boolean>, ms: number): Promis
 function stop(p: ChildProcess): Promise<void> {
   return new Promise((resolve) => {
     if (p.exitCode !== null || p.signalCode !== null) return resolve();
-    p.once("exit", () => resolve());
+    // SIGKILL when it is still there after 5 s: a cleanup never waits for ever
+    const timer = setTimeout(() => p.kill("SIGKILL"), 5000);
+    p.once("exit", () => {
+      clearTimeout(timer);
+      resolve();
+    });
     p.kill("SIGTERM");
   });
 }

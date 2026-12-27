@@ -37,7 +37,13 @@ async function freeUdpPort(): Promise<number> {
 
 const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
-  while (cleanups.length) await cleanups.pop()!();
+  while (cleanups.length) {
+    try {
+      await cleanups.pop()!();
+    } catch {
+      // a failed cleanup must not keep the later ones (processes, temp directory) from running
+    }
+  }
 });
 
 const alive = (port: number) =>
@@ -57,8 +63,13 @@ async function until(pred: () => boolean | Promise<boolean>, ms: number): Promis
 
 function stop(p: ChildProcess): Promise<void> {
   return new Promise((resolve) => {
-    if (p.exitCode !== null) return resolve();
-    p.once("exit", () => resolve());
+    if (p.exitCode !== null || p.signalCode !== null) return resolve();
+    // SIGKILL when it is still there after 5 s: a cleanup never waits for ever
+    const timer = setTimeout(() => p.kill("SIGKILL"), 5000);
+    p.once("exit", () => {
+      clearTimeout(timer);
+      resolve();
+    });
     p.kill("SIGTERM");
   });
 }
@@ -205,8 +216,9 @@ describe("broker outage story, two stdio hosts, no host restart (#37)", () => {
     };
     const unacked = (file: string): string[] | null => {
       try {
-        const st = JSON.parse(readFileSync(file, "utf8")) as { messages?: { acknowledged?: number }[] };
-        return (st.messages ?? []).filter((m) => m.acknowledged === 0).map((m) => JSON.stringify(m).slice(0, 240));
+        const st = JSON.parse(readFileSync(file, "utf8")) as { messages?: { acknowledged?: number }[]; held?: { message?: unknown }[] };
+        // a message moved to `held` (kept for a name) is not acknowledged either: it counts as left
+        return [...(st.messages ?? []).filter((m) => m.acknowledged === 0), ...(st.held ?? [])].map((m) => JSON.stringify(m).slice(0, 240));
       } catch {
         return null;
       }
@@ -281,6 +293,12 @@ describe("broker outage story, two stdio hosts, no host restart (#37)", () => {
         expect(againA.includes(t), `${step}: ${t} again at rec-a`).toBe(false);
         expect(againB.includes(t), `${step}: ${t} again at rec-b`).toBe(false);
       }
+      // nothing went to the wrong host: a sender never got its own text, by check_messages or as a notice
+      expect(checksA.join("\n").includes(pullAB), `${step}: ${pullAB} shown to its sender`).toBe(false);
+      expect(checksA.join("\n").includes(pushText), `${step}: ${pushText} read by its sender`).toBe(false);
+      expect(checksB.join("\n").includes(pullBA), `${step}: ${pullBA} shown to its sender`).toBe(false);
+      expect(noticesWith(a, pushText) + noticesWith(a, pullAB), `${step}: rec-a's own texts in its notices`).toBe(0);
+      expect(noticesWith(b, pullBA), `${step}: rec-b's own text in its notices`).toBe(0);
       // every message of this round was acknowledged on the live registration: the broker holds nothing unacknowledged
       // (the state file is written 200 ms after a change: a snapshot older than this round's last send is not taken as proof)
       let left: string[] | null = null;
