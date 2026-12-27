@@ -81,7 +81,8 @@ export interface MessageMeta {
   version: string;
 }
 
-export type MessageMode = "pull" | "push" | "ping";
+/** `"peer_down"`: broker-made notice that a watched peer left (see `/watch`); `text` is a JSON `PeerDownNotice`. */
+export type MessageMode = "pull" | "push" | "ping" | "peer_down";
 
 /** A message as stored and returned by the broker. */
 export interface Message {
@@ -90,6 +91,11 @@ export interface Message {
   /** Sender peer id, or `"cli"` when sent from the CLI. */
   from_id: string;
   from_name: string;
+  /**
+   * Host of the sender, kept by the broker when the message was sent by a registered peer (0.14.3): the receiver
+   * shows it even after the sender has unregistered. Missing for the CLI, an older broker, or a relayed message.
+   */
+  from_hostname?: string;
   to_id: string;
   text: string;
   /**
@@ -106,9 +112,50 @@ export interface Message {
   acknowledged: 0 | 1;
   /** Mesh only: `<sender broker id>:<id there>` of a message forwarded by another broker (duplicate guard). */
   mesh_key?: string;
+  /**
+   * Made by the broker that stores the message (random, 32 hex characters); never taken from a request. It names one
+   * message for as long as that broker stores it: unchanged when the broker holds the message for a name and gives it
+   * to the next registration (where `id` alone, per registration, does not tell a message given again from a new
+   * one). A broker that takes the message over (relay / mesh) makes its own. Missing from an older broker: the
+   * receiver then has no duplicate check (#45).
+   */
+  uid?: string;
   /** Protocol tag given to `/send-message`; returned by `/poll-messages` and kept across relay / mesh forwarding. */
   meta?: MessageMeta;
+  /** Envelope given to `/send-message` (0.14.0); returned as is and kept across relay / mesh forwarding. */
+  envelope?: Envelope;
 }
+
+// --- Envelope (0.14.0) ---
+
+/** Envelope of a protocol message (list / call / event). Checked by the broker; unknown keys are dropped. */
+export interface Envelope {
+  /** Envelope version (`ENVELOPE_VERSION`). */
+  v: 1;
+  kind: "list" | "list_result" | "call" | "call_result" | "event";
+  /** Set by the sending core. `ENVELOPE_ID_PATTERN`. */
+  id: string;
+  /** On a reply, the id of the request. `ENVELOPE_ID_PATTERN`. Required for `list_result` and `call_result`. */
+  reply_to?: string;
+  /** Protocol name. `PROTOCOL_NAME_PATTERN`. */
+  protocol: string;
+  /** semver, at most `PROTOCOL_META_MAX_LENGTH` characters. */
+  version?: string;
+  /** Tool name for `call` / `call_result` (required there). `ENVELOPE_TOOL_PATTERN`. */
+  tool?: string;
+  /** Present (`true`) only when a `call_result` is an error. */
+  error?: true;
+}
+
+export const ENVELOPE_VERSION = 1;
+export const ENVELOPE_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+export const ENVELOPE_TOOL_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+/** Max size of the envelope as JSON (UTF-8 bytes). */
+export const ENVELOPE_MAX_BYTES = 1024;
+/** `features` entry in `/health` of a broker that carries envelopes. */
+export const FEATURE_ENVELOPE = "envelope";
+/** Error `code` when `/send-message` has a bad envelope. */
+export const INVALID_ENVELOPE = "INVALID_ENVELOPE" as const;
 
 /** `/list-peers` scope filter. Unknown values behave as `"all"`. */
 export type PeerScope = "all" | "host" | "directory" | "repo";
@@ -137,6 +184,8 @@ export interface HealthResponse {
   fallback?: true;
   /** Present (`true`) only when the broker takes part in the mesh (0.11.0). */
   mesh?: true;
+  /** Optional features (channel-push). A broker without `"events"` (`FEATURE_EVENTS`) here has no `/events` route. */
+  features?: string[];
 }
 
 // --- POST /register ---
@@ -153,14 +202,28 @@ export interface RegisterRequest {
   protocols?: ProtocolDecl[];
 }
 
-export interface RegisterResponse {
-  id: string;
-}
+export type RegisterResponse =
+  | { id: string }
+  | NameConflict;
+
+/**
+ * The name is held by a live peer (0.14.0, design 00 chapter 7). `NAME_PENDING`: wait `retry_after_ms`
+ * and send the same request again. `NAME_TAKEN`: the holder was alive (final).
+ */
+export type NameConflict =
+  | { ok: false; error: string; code: "NAME_PENDING"; retry_after_ms: number }
+  | { ok: false; error: string; code: "NAME_TAKEN" };
 
 // --- POST /heartbeat ---
 
 export interface HeartbeatRequest {
   id: string;
+  /**
+   * The registering process's `pid` / `hostname`, as sent to `/register` (design 形82). When given and they differ from
+   * the registration, the broker answers unknown peer. Clients that omit them are checked by id only.
+   */
+  pid?: number;
+  hostname?: string;
   /** Every protocol the peer currently serves (hash only), sent on each heartbeat. */
   protocols?: ProtocolDecl[];
 }
@@ -188,7 +251,8 @@ export interface SetNameRequest {
   name?: string;
 }
 
-export type SetNameResponse = OkResult;
+/** `id` is present only when the retry took over the previous holder's registration (use it from now on). */
+export type SetNameResponse = OkResult | { ok: true; id: string } | NameConflict;
 
 // --- POST /list-peers ---
 
@@ -223,11 +287,13 @@ export interface SendMessageRequest {
   mode?: MessageMode;
   /** Protocol tag. Both fields must be strings of at most `PROTOCOL_META_MAX_LENGTH` characters. */
   meta?: MessageMeta;
+  /** Envelope (0.14.0). Checked by the broker; a bad one is refused with `INVALID_ENVELOPE`. Not allowed with `mode: "push"`. */
+  envelope?: Envelope;
 }
 
 export type SendMessageResponse =
   | { ok: true; to_id: string; to_name: string; message_id: number }
-  | { ok: false; error: string };
+  | { ok: false; error: string; code?: "PUSH_BODY_TOO_LONG" | "INVALID_ENVELOPE" };
 
 // --- POST /poll-messages ---
 
@@ -282,18 +348,33 @@ export interface RelayedMessage {
   mode?: MessageMode;
   sent_at: string;
   meta?: MessageMeta;
+  envelope?: Envelope;
+  /**
+   * `<sending broker id>:<message id there>`, same shape as `Message.mesh_key`.
+   * Optional. A receiver that understands it accepts a repeat as a duplicate (no second delivery).
+   * Older brokers ignore the field. A 404 target reached via `/send-message` never sees it, so a
+   * lost response on that path can duplicate on retry. That is not exactly-once.
+   */
+  mesh_key?: string;
 }
 
 export interface RelayMessagesRequest {
   messages: RelayedMessage[];
 }
 
-/** `delivered` = queued for a registered peer, `queued` = held until a peer of that name registers, `dropped` = no usable name. */
+/** Per-item outcome, same order as the request. `duplicate` was already accepted; the sender may drop it. */
+export type RelayItemStatus = "delivered" | "queued" | "dropped" | "duplicate";
+
+/**
+ * `delivered` = queued for a registered peer, `queued` = held until a peer of that name registers, `dropped` = no usable name.
+ * `items` is optional and absent on older brokers. Without it, counts alone cannot say which item was dropped.
+ */
 export interface RelayMessagesResponse {
   ok: true;
   delivered: number;
   queued: number;
   dropped: number;
+  items?: RelayItemStatus[];
 }
 
 /** Extra POST route served by the TypeScript broker. Not in `BROKER_POST_ROUTES` (that table mirrors the legacy broker). */
@@ -357,6 +438,39 @@ export interface ProtocolRouteMap {
   "/get-protocol": { request: GetProtocolRequest; response: GetProtocolResponse };
 }
 
+// --- Peer watch (wait ledger) ---
+
+/** POST /watch — `id` (the waiting peer) waits for a reply from `target` (peer id or unique name). */
+export interface WatchRequest {
+  id: string;
+  target: string;
+}
+
+export type WatchResponse = { ok: true; target_id: string; target_name: string } | { ok: false; error: string };
+
+/** POST /unwatch — `id` stops waiting for `target` (peer id or name). */
+export interface UnwatchRequest {
+  id: string;
+  target: string;
+}
+
+export type UnwatchResponse = { ok: true; removed: number } | { ok: false; error: string };
+
+/** JSON body (`text`) of a `"peer_down"` message. */
+export interface PeerDownNotice {
+  reason: "timeout" | "unregistered";
+  target_id: string;
+  target_name: string;
+  /** ISO 8601 `last_seen` of the target when it was removed. */
+  last_seen: string;
+}
+
+/** Request / response pair per wait-ledger route. */
+export interface WatchRouteMap {
+  "/watch": { request: WatchRequest; response: WatchResponse };
+  "/unwatch": { request: UnwatchRequest; response: UnwatchResponse };
+}
+
 // --- Route table ---
 
 /** The only GET route. */
@@ -413,6 +527,17 @@ export interface MeshSyncRequest {
   messages: Message[];
   /** Definitions declared by the sender's direct peers. Absent from 0.9.x brokers. */
   protocols?: StoredProtocol[];
+  /** Design 形88: ids a name takeover on the sender dropped, and where they moved. Absent from older brokers. */
+  moved?: MeshMove[];
+  /** Design 形88: when a name takeover gave a peer in `peers` its current process (id -> ISO time). Absent from older brokers. */
+  taken_at?: Record<string, string>;
+}
+
+/** Design 形88: on the broker that sends it, the process registered as `from` took over `to` at `at` (ISO). */
+export interface MeshMove {
+  from: string;
+  to: string;
+  at: string;
 }
 
 export interface MeshSyncResponse {
@@ -424,4 +549,8 @@ export interface MeshSyncResponse {
   accepted: number[];
   /** Definitions declared by the receiver's direct peers. Absent from 0.9.x brokers. */
   protocols?: StoredProtocol[];
+  /** Design 形88: as in `MeshSyncRequest`, for the receiver's takeovers. */
+  moved?: MeshMove[];
+  /** Design 形88: as in `MeshSyncRequest`, for the receiver's direct peers. */
+  taken_at?: Record<string, string>;
 }

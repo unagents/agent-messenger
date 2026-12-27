@@ -2,6 +2,7 @@ import {
   createApp,
   createRouter,
   defineEventHandler,
+  getQuery,
   getRequestHeader,
   readRawBody,
   send,
@@ -9,9 +10,10 @@ import {
   type App,
   type H3Event,
 } from "h3";
-import type { BrokerErrorResponse, BrokerPostRoute, HealthResponse, ProtocolRoute, RelayMessagesRequest } from "@unagents/messenger-protocol";
-import { BROKER_POST_ROUTES, HEALTH_ROUTE, MESH_SYNC_ROUTE, PROTOCOL_ROUTES, RELAY_ROUTE } from "@unagents/messenger-protocol";
+import type { BrokerErrorResponse, BrokerPostRoute, HealthResponse, ProtocolRoute, RelayMessagesRequest, WatchRoute } from "@unagents/messenger-protocol";
+import { BROKER_POST_ROUTES, EVENTS_ROUTE, FEATURE_ENVELOPE, FEATURE_EVENTS, HEALTH_ROUTE, MESH_SYNC_ROUTE, PROTOCOL_ROUTES, RELAY_ROUTE, WATCH_ROUTES } from "@unagents/messenger-protocol";
 import { BadRequestError } from "./handlers.js";
+import type { EventHub } from "./events.js";
 import type { BrokerHandlers } from "./handlers.js";
 
 export interface HttpAppOptions {
@@ -25,6 +27,8 @@ export interface HttpAppOptions {
   fallback?: boolean;
   /** Answer `POST /mesh/sync`; when false the route does not exist (404), like on a 0.6.x broker. */
   mesh?: boolean;
+  /** channel-push: serve `GET /events` with this hub and report `features: ["events"]` in `/health`. */
+  events?: EventHub;
 }
 
 /**
@@ -39,6 +43,7 @@ export interface HttpAppOptions {
 export function createBrokerApp(opts: HttpAppOptions): App {
   const routes = opts.handlers.routes();
   const protocolRoutes = opts.handlers.protocolRoutes();
+  const watchRoutes = opts.handlers.watchRoutes();
   const router = createRouter();
 
   router.get(HEALTH_ROUTE, defineEventHandler((): HealthResponse => ({
@@ -49,7 +54,29 @@ export function createBrokerApp(opts: HttpAppOptions): App {
     peers: opts.handlers.alivePeerCount(),
     ...(opts.fallback ? { fallback: true as const } : {}),
     ...(opts.mesh ? { mesh: true as const } : {}),
+    // envelope (0.14.0) is always carried; events only when the hub is on
+    features: opts.events ? [FEATURE_EVENTS, FEATURE_ENVELOPE] : [FEATURE_ENVELOPE],
   })));
+
+  if (opts.events) {
+    const hub = opts.events;
+    router.get(EVENTS_ROUTE, defineEventHandler(async (event) => {
+      if (!authorized(event, opts.token)) return unauthorized(event);
+      const q = getQuery(event);
+      const id = String(q.id ?? "");
+      // design 形82: pid / hostname of the registering process, when the client sends them
+      const pid = q.pid === undefined || q.pid === "" ? undefined : Number(q.pid);
+      const hostname = q.hostname === undefined ? undefined : String(q.hostname);
+      if (!id || (pid !== undefined && !Number.isInteger(pid)) || !opts.handlers.streamOpened(id, pid, hostname)) {
+        setResponseStatus(event, 404);
+        return { error: "unknown peer (re-register)" } satisfies BrokerErrorResponse;
+      }
+      const res = event.node.res;
+      hub.open(id, res);
+      // the stream lives until the socket closes; h3 sees the response as handled (headers sent)
+      await new Promise<void>((resolve) => res.on("close", () => resolve()));
+    }));
+  }
 
   const post = (route: string, run: (body: unknown) => unknown) =>
     router.post(route, defineEventHandler(async (event) => {
@@ -65,6 +92,7 @@ export function createBrokerApp(opts: HttpAppOptions): App {
   for (const route of BROKER_POST_ROUTES) post(route, (body) => routes[route as BrokerPostRoute](body as never));
   post(RELAY_ROUTE, (body) => opts.handlers.relayMessages(body as RelayMessagesRequest));
   for (const route of PROTOCOL_ROUTES) post(route, (body) => protocolRoutes[route as ProtocolRoute](body as never));
+  for (const route of WATCH_ROUTES) post(route, (body) => watchRoutes[route as WatchRoute](body as never));
 
   if (opts.mesh) post(MESH_SYNC_ROUTE, (body) => opts.handlers.meshSync(body as never));
 

@@ -31,7 +31,7 @@
 | reply（拡張） | 全 broker | 既存 + `mesh?: true` + `mac?: string`。`mac` は probe に `n` があり、かつ自分がメッシュ対象の時だけ付ける。 |
 | announce（新設） | メッシュ broker のみ | `{"agent-messenger":"announce", id, port, version, mesh:true, ts, mac}`。`ts` = 送信時刻（ms）。 |
 
-`mesh: true` は client 向け表示（`get_broker`）にも使う。fallback broker は `mesh` を付けない（合意済み 7）。
+`mesh: true` は client 向け表示（`get_broker`）にも使う。fallback broker も mesh に参加するので `mesh` を付ける（0.14.0 の形55。合意済み 7 の「付けない」を改めた）。
 
 ### 2.2 token の照合（token を UDP に流さない）
 

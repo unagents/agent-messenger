@@ -12,7 +12,6 @@ import {
   ENV,
   HEARTBEAT_INTERVAL_MS,
   HEARTBEAT_TIMEOUT_MS,
-  POLL_INTERVAL_MS,
   PROTOCOL_DOC_MAX_BYTES,
   PROTOCOL_ERROR_CODES,
   PROTOCOL_MANIFEST_MAX_BYTES,
@@ -44,11 +43,16 @@ describe("constants match legacy/src/config.js", () => {
     expect(cfg.DISCOVERY_TIMEOUT_MS).toBe(DEFAULT_DISCOVERY_TIMEOUT_MS);
     expect(cfg.HEARTBEAT_INTERVAL_MS).toBe(HEARTBEAT_INTERVAL_MS);
     expect(cfg.HEARTBEAT_TIMEOUT_MS).toBe(HEARTBEAT_TIMEOUT_MS);
-    expect(cfg.POLL_INTERVAL_MS).toBe(POLL_INTERVAL_MS);
+    // dropped on purpose: the client fetches on /events instead of polling (design channel-push)
+    expect(cfg.POLL_INTERVAL_MS).toBe(1000);
+    expect(Object.keys(await import("../src/index.js"))).not.toContain("POLL_INTERVAL_MS");
   });
 
   it("env names", () => {
-    const legacy = new Set([...envNamesIn("config.js"), ...envNamesIn("server.js")]);
+    // dropped on purpose: the delivery switch went away with the socket (design channel-push)
+    const removed = new Set(["AGENT_MESSENGER_DELIVERY"]);
+    const legacy = new Set([...envNamesIn("config.js"), ...envNamesIn("server.js")].filter((n) => !removed.has(n)));
+    for (const n of removed) expect(Object.values(ENV)).not.toContain(n);
     expect(new Set(Object.values(ENV))).toEqual(legacy);
   });
 });

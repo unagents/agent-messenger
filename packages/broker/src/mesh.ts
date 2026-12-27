@@ -110,6 +110,7 @@ export class Mesh {
       peers: handlers.meshLocalPeers(),
       messages: origin ? handlers.meshOutbox(origin) : [],
       ...(protocols.length ? { protocols } : {}),
+      ...handlers.meshTakeovers(),
     };
     let res: MeshSyncResponse;
     try {
@@ -126,7 +127,7 @@ export class Mesh {
     if (res.id === id) return this.setLink(url, "self");
     const learned = this.origins.get(url) !== res.id;
     this.origins.set(url, res.id);
-    handlers.meshApplyPeers(res.id, res.peers ?? []);
+    handlers.meshApplyPeers(res.id, res.peers ?? [], res.moved, res.taken_at);
     handlers.meshApplyProtocols(res.id, res.protocols ?? []);
     handlers.meshDrop(res.accepted ?? []);
     // first answer from this broker: messages queued for its peers can go now

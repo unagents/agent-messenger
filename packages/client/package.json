@@ -1,6 +1,6 @@
 {
   "name": "@unagents/messenger-client",
-  "version": "0.12.2",
+  "version": "0.14.5",
   "description": "agent-messenger client: stdio MCP server for one Claude Code session. Node built-in APIs only, zero runtime dependencies.",
   "type": "module",
   "license": "MIT",
@@ -14,6 +14,7 @@
       "types": "./dist/index.d.mts",
       "import": "./dist/index.mjs"
     },
+    "./web": "./dist/web.mjs",
     "./tools": {
       "types": "./dist/tools/index.d.mts",
       "import": "./dist/tools/index.mjs"
@@ -32,6 +33,7 @@
   },
   "dependencies": {},
   "devDependencies": {
-    "@unagents/messenger-protocol": "0.12.2"
+    "@unagents/messenger-core": "0.14.5",
+    "@unagents/messenger-protocol": "0.14.5"
   }
 }

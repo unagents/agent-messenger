@@ -5,8 +5,8 @@
 import { createHash } from "node:crypto";
 import * as protocol from "@unagents/messenger-protocol";
 import { describe, expect, it } from "vitest";
-import * as local from "../src/constants.js";
-import { canonicalJSON, protocolHash } from "../src/hash.js";
+import * as local from "../../core/src/constants.js";
+import { canonicalJSON, protocolHash } from "../../core/src/hash.js";
 
 describe("client protocol constants match @unagents/messenger-protocol", () => {
   it("limits and name pattern", () => {
@@ -16,6 +16,10 @@ describe("client protocol constants match @unagents/messenger-protocol", () => {
     expect(local.PROTOCOL_META_MAX_LENGTH).toBe(protocol.PROTOCOL_META_MAX_LENGTH);
     expect(local.PROTOCOL_NAME_PATTERN.source).toBe(protocol.PROTOCOL_NAME_PATTERN.source);
     expect(local.PROTOCOL_NAME_PATTERN.flags).toBe(protocol.PROTOCOL_NAME_PATTERN.flags);
+  });
+
+  it("peer watch mode", () => {
+    expect(local.PEER_DOWN_MODE).toBe(protocol.PEER_DOWN_MODE);
   });
 });
 

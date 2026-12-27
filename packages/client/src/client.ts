@@ -1,8 +1,6 @@
-import { loadConfig } from "./config.js";
-import type { Env } from "./config.js";
+import { createMessengerClient, loadConfig } from "@unagents/messenger-core";
+import type { Env, Logger } from "@unagents/messenger-core";
 import { createStdioHost } from "./hosts/stdio.js";
-import { createMessengerClient } from "./messenger.js";
-import type { Logger } from "./resolve.js";
 
 /**
  * agent-messenger client (stdio MCP server, one per Claude Code session).
@@ -24,7 +22,7 @@ export interface StartClientOptions {
 export async function startClient(options: StartClientOptions = {}): Promise<void> {
   const env: Env = options.env ?? (process.env as Env);
   const log: Logger = options.log ?? ((msg: string) => console.error(`[agent-messenger] ${msg}`));
-  const cfg = loadConfig(env);
+  const cfg = loadConfig(env, options.log); // 形97 (5): the caller's log, else stderr
   let cleaningUp = false;
 
   const host = createStdioHost({
@@ -33,18 +31,36 @@ export async function startClient(options: StartClientOptions = {}): Promise<voi
     onClose: () => {
       cleanup();
     },
+    onGiveUp: (reason) => {
+      log(reason);
+      cleanup(3);
+    },
   });
-  const client = createMessengerClient({ env, log, config: cfg, autoStartBroker: true, notifier: host.notifier });
+  const client = createMessengerClient({
+    env,
+    log,
+    config: cfg,
+    autoStartBroker: true,
+    // AGENT_MESSENGER_HOST=127.0.0.1 not answering: start the local broker as before (design UC5)
+    startEnvLocalBroker: true,
+    notifier: host.notifier,
+    // receiver state → the gate: tools answer BROKER_TOO_OLD while the broker has no /events (design 5.3)
+    streamHandlers: { onStreamState: (state, error) => host.gate.onStreamState(state, error) },
+    // the automatic re-registration lost the name (NAME_TAKEN): stop like a failed start (exit 1), no retry
+    onState: (e) => {
+      if (e.state === "failed") cleanup(1);
+    },
+  });
   await client.connect();
   host.attach(client.registry);
   host.connect();
   log("MCP connected");
 
-  async function cleanup() {
+  async function cleanup(code = 0) {
     if (cleaningUp) return;
     cleaningUp = true;
     await client.close();
-    process.exit(0);
+    process.exit(code);
   }
   process.on("SIGINT", () => {
     cleanup();

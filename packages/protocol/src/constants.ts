@@ -24,9 +24,6 @@ export const HEARTBEAT_INTERVAL_MS = 15_000;
 /** Broker drops a peer whose `last_seen` is older than this. Not configurable. */
 export const HEARTBEAT_TIMEOUT_MS = 60_000;
 
-/** Client `/poll-messages` interval. Not configurable. */
-export const POLL_INTERVAL_MS = 1000;
-
 /** Loopback hosts treated as "local broker" by the client resolver. */
 export const LOCAL_HOSTS = ["127.0.0.1", "localhost", "::1"] as const;
 
@@ -61,8 +58,6 @@ export const ENV = {
   DISCOVERY_TIMEOUT_MS: "AGENT_MESSENGER_DISCOVERY_TIMEOUT_MS",
   /** Client heartbeat interval in ms. */
   HEARTBEAT_MS: "AGENT_MESSENGER_HEARTBEAT_MS",
-  /** Inbound delivery mode: `"auto"` (default) / `"socket"` / `"channel"`. */
-  DELIVERY: "AGENT_MESSENGER_DELIVERY",
 } as const;
 
 export type EnvName = (typeof ENV)[keyof typeof ENV];
@@ -127,3 +122,56 @@ export const CLIENT_STATE_ENV = "AGENT_MESSENGER_CLIENT_STATE";
 
 /** Mesh announce interval in ms (default 10000). */
 export const MESH_ANNOUNCE_ENV = "AGENT_MESSENGER_MESH_ANNOUNCE_MS";
+
+// --- Peer watch (wait ledger) ---
+
+/**
+ * POST routes of the wait ledger. Like `PROTOCOL_ROUTES`, not part of `BROKER_POST_ROUTES`;
+ * request / response shapes are `WatchRouteMap` in `http.ts`.
+ */
+export const WATCH_ROUTES = ["/watch", "/unwatch"] as const;
+
+export type WatchRoute = (typeof WATCH_ROUTES)[number];
+
+/** `mode` of the notice a watcher gets when the peer it waits for leaves the peer list. */
+export const PEER_DOWN_MODE = "peer_down" as const;
+
+/** Why the watched peer left: heartbeat timed out and it was swept / it unregistered itself / its `/events` stream closed. */
+export const PEER_DOWN_REASONS = ["timeout", "unregistered"] as const;
+
+export type PeerDownReason = (typeof PEER_DOWN_REASONS)[number];
+
+// --- Push body limit (0.13.1) ---
+
+/** Max length of a `mode: "push"` message text, in Unicode code points (`[...text].length`). Pull has no limit. */
+export const PUSH_BODY_MAX_CHARS = 50;
+
+/** Error `code` when a push text is longer than `PUSH_BODY_MAX_CHARS`. */
+export const PUSH_BODY_TOO_LONG = "PUSH_BODY_TOO_LONG" as const;
+
+// --- Name uniqueness (0.14.0, design 00 chapter 7) ---
+
+/** Error `code` from `/register` / `/set-name` while the same name is held: wait `retry_after_ms` and retry. */
+export const NAME_PENDING = "NAME_PENDING" as const;
+
+/** Error `code` when the name is held by a live peer after the retry. */
+export const NAME_TAKEN = "NAME_TAKEN" as const;
+
+/** `retry_after_ms` given with `NAME_PENDING`: the heartbeat interval (15 s) plus a margin. */
+export const NAME_PENDING_RETRY_MS = 20_000;
+
+/** Length of a text in Unicode code points (a surrogate-pair emoji counts as 1). */
+export function countChars(text: string): number {
+  return [...text].length;
+}
+
+/**
+ * Error text when a push body is too long, or `undefined` when it is within the limit (or not a push).
+ * Shared by the broker and the client so both refuse with the same words.
+ */
+export function pushBodyError(mode: string | undefined, text: string | undefined): string | undefined {
+  if (mode !== "push" || typeof text !== "string") return undefined;
+  const n = countChars(text);
+  if (n <= PUSH_BODY_MAX_CHARS) return undefined;
+  return `${PUSH_BODY_TOO_LONG}: push body is ${n} characters, over the limit of ${PUSH_BODY_MAX_CHARS}. Send it with delivery "pull", or shorten it to ${PUSH_BODY_MAX_CHARS} characters or less.`;
+}

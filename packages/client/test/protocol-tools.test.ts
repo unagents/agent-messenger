@@ -6,12 +6,12 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { createInbox } from "../src/inbox.js";
-import type { InboundMessage, Notifier } from "../src/inbox.js";
-import { createPeerState } from "../src/peer.js";
-import { createProtocolState, planOutgoing, recordSeen } from "../src/protocols.js";
-import { protocolHash } from "../src/hash.js";
-import { createToolRegistry } from "../src/tools/registry.js";
+import { createInbox } from "../../core/src/inbox.js";
+import type { InboundMessage, Notifier } from "../../core/src/inbox.js";
+import { createPeerState } from "../../core/src/peer.js";
+import { createProtocolState, planOutgoing, recordSeen } from "../../core/src/protocols.js";
+import { protocolHash } from "../../core/src/hash.js";
+import { createToolRegistry } from "../../core/src/tools/registry.js";
 
 const dir = mkdtempSync(join(tmpdir(), "am-ptools-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -83,7 +83,7 @@ describe("set_protocol", () => {
 
   it("requires registration", async () => {
     const { registry, calls } = setup({}, { registered: false });
-    expect(await registry.call("set_protocol", { repo: "x" })).toEqual(err("Not registered with broker yet"));
+    expect(await registry.call("set_protocol", { repo: "x" })).toEqual(err("NOT_CONNECTED: not registered with the broker yet"));
     expect(calls).toHaveLength(0);
   });
 
@@ -188,7 +188,7 @@ describe("unset_protocol", () => {
 
   it("requires registration", async () => {
     const { registry } = setup({}, { registered: false });
-    expect(await registry.call("unset_protocol", {})).toEqual(err("Not registered with broker yet"));
+    expect(await registry.call("unset_protocol", {})).toEqual(err("NOT_CONNECTED: not registered with the broker yet"));
   });
 });
 
@@ -395,6 +395,8 @@ describe("received messages: Protocol line and mismatch marks", () => {
           return { messages: [{ ...msg(1, { protocol: "demo-proto", version: "1.0.0" }), mode: "push" }, msg(2, { protocol: "demo-proto", version: "1.0.0" }, "peer-2")] };
         }
         if (path === "/list-peers") return [];
+        // channel-push: poll also takes delivered-but-unacknowledged messages (none here)
+        if (path === "/get-buffered-messages") return { messages: [] };
         return { ok: true };
       },
     };

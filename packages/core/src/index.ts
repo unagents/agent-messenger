@@ -1,0 +1,34 @@
+export { loadConfig, isLocalHost } from "./config.js";
+export * from "./constants.js";
+export type { ClientConfig, Env } from "./config.js";
+export { createBrokerClient } from "./broker.js";
+export type { BrokerClient } from "./broker.js";
+export { resolveBroker, discoverBrokers, readConfigBrokers, normalizeBrokerUrl, rankBrokers } from "./resolve.js";
+export type { ResolvedBroker, DiscoveredBroker, BrokerKind, Logger } from "./resolve.js";
+export { readSavedBroker, writeSavedBroker } from "./saved-broker.js";
+export { VERSION } from "./version.js";
+export { createMessengerClient, BROKER_START_FAILED, BROKER_TOO_OLD, BROKER_UNREACHABLE, CLOSED, NOT_CONNECTED, PROTOCOL_LOAD_FAILED, SEND_UNCONFIRMED } from "./messenger.js";
+export { AgentMessenger } from "./agent-messenger.js";
+export { loadProtocol } from "./load.js";
+export type { LoadedDefinition, LoadProtocolOptions } from "./load.js";
+export type { AgentMessengerOptions, ProtocolArg, SendMessageResult, UnwatchResult, WatchResult } from "./agent-messenger.js";
+export type { DefaultEventAction, MessageEventHandler, MessageEventName, MessengerEventName, StateEventHandler } from "./agent-messenger.js";
+export type { BrokerInfo } from "./broker-info.js";
+export type { LinkState, LinkStateEvent, MessengerClient, MessengerClientOptions, SendResult } from "./messenger.js";
+export type { PeerProtocolFilter, ProtocolDetail, ProtocolInfo, ProtocolPeer } from "./protocols.js";
+export type { InboundMessage, MessageHandler, Notifier } from "./inbox.js";
+/** @internal (the web host's events): a message handler that resolves with this leaves the message unread. */
+export { KEEP_UNREAD } from "./inbox.js";
+export type { PeerState } from "./peer.js";
+export { ABORTED, CodedError } from "./peer.js";
+export { BROKER_TOO_OLD_MESSAGE } from "./event-stream.js";
+export type { StreamError, StreamEvent, StreamHandlers, StreamState } from "@unagents/messenger-protocol";
+export type { MessageMeta, MessageMode, Peer, PeerScope, ProtocolDecl, ProtocolDefinition } from "@unagents/messenger-protocol";
+// named by MessengerClient.watchPeer / unwatchPeer: public, so a user's declaration emit can name them (form 114 (8))
+export type { UnwatchResponse, WatchResponse } from "@unagents/messenger-protocol";
+export { MCP_ALREADY_CONNECTED, ALREADY_ATTACHED, LIST_CHANGED_METHOD } from "./attach.js";
+export type { McpServerLike, AttachOptions } from "./attach.js";
+export { CALL_CANCELLED } from "./tools/toolset.js";
+export type { ToolSet } from "./tools/toolset.js";
+export { CHANNEL_UNCONFIRMED } from "./channel.js";
+export type { ToolRegistry } from "./tools/types.js";

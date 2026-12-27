@@ -4,7 +4,7 @@
  */
 import * as protocol from "@unagents/messenger-protocol";
 import { describe, expect, it } from "vitest";
-import * as local from "../src/constants.js";
+import * as local from "../../core/src/constants.js";
 
 describe("client constants match @unagents/messenger-protocol", () => {
   it("numbers", () => {
@@ -12,14 +12,11 @@ describe("client constants match @unagents/messenger-protocol", () => {
     expect(local.DEFAULT_DISCOVERY_PORT).toBe(protocol.DEFAULT_DISCOVERY_PORT);
     expect(local.DEFAULT_DISCOVERY_TIMEOUT_MS).toBe(protocol.DEFAULT_DISCOVERY_TIMEOUT_MS);
     expect(local.HEARTBEAT_INTERVAL_MS).toBe(protocol.HEARTBEAT_INTERVAL_MS);
-    expect(local.POLL_INTERVAL_MS).toBe(protocol.POLL_INTERVAL_MS);
   });
 
   it("strings and tables", () => {
     expect(local.LOCAL_HOSTS).toEqual([...protocol.LOCAL_HOSTS]);
     expect(local.ENV).toEqual(protocol.ENV);
-    expect(local.SESSION_SOCKET_ENV).toBe(protocol.SESSION_SOCKET_ENV);
-    expect(local.SESSION_TOKEN_ENV).toBe(protocol.SESSION_TOKEN_ENV);
     expect(local.HEALTH_ROUTE).toBe(protocol.HEALTH_ROUTE);
     expect(local.DISCOVERY_KEY).toBe(protocol.DISCOVERY_KEY);
     expect(local.DISCOVERY_PROBE_VALUE).toBe(protocol.DISCOVERY_PROBE_VALUE);

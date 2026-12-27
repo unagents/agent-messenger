@@ -3,12 +3,12 @@
  * before the handler. A failing call is an isError result and never reaches the broker.
  */
 import { describe, expect, it } from "vitest";
-import { createInbox } from "../src/inbox.js";
-import { createPeerState } from "../src/peer.js";
-import { TOOL_DEFS } from "../src/tools/defs.js";
-import { createToolRegistry } from "../src/tools/registry.js";
-import type { JsonPropertySchema } from "../src/tools/types.js";
-import { validateArgs } from "../src/tools/validate.js";
+import { createInbox } from "../../core/src/inbox.js";
+import { createPeerState } from "../../core/src/peer.js";
+import { TOOL_DEFS } from "../../core/src/tools/defs.js";
+import { createToolRegistry } from "../../core/src/tools/registry.js";
+import type { JsonPropertySchema } from "../../core/src/tools/types.js";
+import { validateArgs } from "../../core/src/tools/validate.js";
 
 function setup() {
   const calls: { path: string; body: Record<string, unknown> }[] = [];

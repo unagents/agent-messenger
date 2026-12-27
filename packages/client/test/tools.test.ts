@@ -6,10 +6,10 @@ import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { CAPABILITIES } from "../src/hosts/stdio.js";
-import { createInbox } from "../src/inbox.js";
-import { createPeerState } from "../src/peer.js";
-import { INSTRUCTIONS } from "../src/tools/defs.js";
-import { createToolRegistry, toolDescriptors } from "../src/tools/registry.js";
+import { createInbox } from "../../core/src/inbox.js";
+import { createPeerState } from "../../core/src/peer.js";
+import { INSTRUCTIONS } from "../../core/src/tools/defs.js";
+import { createToolRegistry, toolDescriptors } from "../../core/src/tools/registry.js";
 import { VERSION } from "../src/version.js";
 
 type Handler = (body: Record<string, unknown>) => unknown;
@@ -77,6 +77,8 @@ describe("tool registry", () => {
       "get_protocol",
       "get_broker",
       "set_broker",
+      "watch_peer",
+      "unwatch_peer",
     ]);
     for (const t of list) {
       expect(Object.keys(t)).toEqual(["name", "description", "inputSchema", "annotations"]);
@@ -85,8 +87,8 @@ describe("tool registry", () => {
 
   it("not registered: guards everything but list_peers (also unknown tools)", async () => {
     const { registry, calls } = setup({ "/list-peers": () => [] }, false);
-    expect(await registry.call("send_message", { to: "x", message: "m" })).toEqual(err("Not registered with broker yet"));
-    expect(await registry.call("unknown_x", {})).toEqual(err("Not registered with broker yet"));
+    expect(await registry.call("send_message", { to: "x", message: "m" })).toEqual(err("NOT_CONNECTED: not registered with the broker yet"));
+    expect(await registry.call("unknown_x", {})).toEqual(err("NOT_CONNECTED: not registered with the broker yet"));
     expect(await registry.call("list_peers", undefined)).toEqual(ok("No other sessions found (scope: all)."));
     expect(calls).toHaveLength(1);
     expect(calls[0].body.exclude_id).toBeUndefined();
@@ -156,10 +158,16 @@ describe("tool registry", () => {
       sent_at: "t",
       mode,
     });
+    // like the broker: an acknowledged message is no longer buffered (poll also reads the buffer since channel-push)
+    let held = [msg(1, "ping", "subject"), msg(2, "pull", "hello")];
     const { registry, calls } = setup({
       "/poll-messages": () => ({ messages: [] }),
-      "/get-buffered-messages": () => ({ messages: [msg(1, "ping", "subject"), msg(2, "pull", "hello")] }),
-      "/acknowledge-messages": () => ({ ok: true }),
+      "/get-buffered-messages": () => ({ messages: held }),
+      "/acknowledge-messages": (b) => {
+        const ids = b.message_ids as number[];
+        held = held.filter((m) => !ids.includes(m.id));
+        return { ok: true };
+      },
     });
     expect(await registry.call("check_messages", {})).toEqual(ok("1 message(s):\n\nFrom fn (f) at t:\nhello"));
     const acks = calls.filter((c) => c.path === "/acknowledge-messages").map((c) => c.body.message_ids);

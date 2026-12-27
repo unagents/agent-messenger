@@ -12,33 +12,17 @@ import type { ChildProcess } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
 import type { Server } from "node:http";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { protocolHash } from "../src/hash.js";
-import type { InboundMessage } from "../src/inbox.js";
-import { createMessengerClient } from "../src/messenger.js";
-import type { MessengerClient } from "../src/messenger.js";
-import { baseEnv, sleep, startBroker, startClientProcess } from "./helpers.js";
+import { loadConfig } from "../../core/src/config.js";
+import { protocolHash } from "../../core/src/hash.js";
+import type { InboundMessage } from "../../core/src/inbox.js";
+import { createMessengerClient } from "../../core/src/messenger.js";
+import type { MessengerClient } from "../../core/src/messenger.js";
+import { baseEnv, sleep, listenFree, startBrokerPort, startClientProcess } from "./helpers.js";
 
 const TOKEN = "proto-flow-token";
-
-function canListen(port: number): Promise<boolean> {
-  return new Promise((resolve) => {
-    const s = createServer();
-    s.once("error", () => resolve(false));
-    s.listen(port, "127.0.0.1", () => s.close(() => resolve(true)));
-  });
-}
-
-async function freePort(): Promise<number> {
-  for (let i = 0; i < 60; i++) {
-    const p = 19300 + Math.floor(Math.random() * 100);
-    if (await canListen(p)) return p;
-  }
-  throw new Error("no free port in 19300-19399");
-}
 
 async function until(pred: () => boolean | Promise<boolean>, ms: number): Promise<boolean> {
   const end = Date.now() + ms;
@@ -121,8 +105,8 @@ beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "am-pflow-"));
   origHome = process.env.HOME;
   process.env.HOME = dir;
-  port = await freePort();
-  broker = await startBroker(brokerEnv(port, join(dir, "broker.json")));
+  port = 0;
+  ({ proc: broker, port } = await startBrokerPort(brokerEnv(0, join(dir, "broker.json"))));
 });
 
 afterAll(async () => {
@@ -253,9 +237,10 @@ describe("library API as a caller", () => {
 
 describe("library API as a server: re-sending definitions", () => {
   it("heartbeat resend: a restarted broker that lost the bodies gets them back", async () => {
-    const p = await freePort();
+    let p = 0;
     const state = join(dir, "resend-broker.json");
-    let b = await startBroker(brokerEnv(p, state));
+    let b: ChildProcess;
+    ({ proc: b, port: p } = await startBrokerPort(brokerEnv(0, state)));
     const logs: string[] = [];
     const c = createMessengerClient({ env: envFor(p, "resend-srv", { AGENT_MESSENGER_HEARTBEAT_MS: "300" }), log: (m) => logs.push(m) });
     try {
@@ -269,7 +254,7 @@ describe("library API as a server: re-sending definitions", () => {
       expect(Array.isArray(saved.protocols)).toBe(true);
       delete saved.protocols;
       writeFileSync(state, JSON.stringify(saved));
-      b = await startBroker(brokerEnv(p, state));
+      b = (await startBrokerPort(brokerEnv(p, state))).proc;
       expect(await until(async () => (await raw("/get-protocol", { name: "resend-proto" }, p)).ok === true, 8000)).toBe(true);
       expect(logs.some((m) => m === "Protocol resend-proto@1.0.0 re-sent to the broker")).toBe(true);
       expect((await raw("/get-protocol", { name: "resend-proto" }, p)).protocol.hash).toBe(info.hash);
@@ -280,8 +265,9 @@ describe("library API as a server: re-sending definitions", () => {
   });
 
   it("re-register: a broker that forgot the peer gets the declaration and the body again", async () => {
-    const p = await freePort();
-    let b = await startBroker(brokerEnv(p, join(dir, "rereg-broker-1.json")));
+    let p = 0;
+    let b: ChildProcess;
+    ({ proc: b, port: p } = await startBrokerPort(brokerEnv(0, join(dir, "rereg-broker-1.json"))));
     const logs: string[] = [];
     const c = createMessengerClient({ env: envFor(p, "rereg-srv", { AGENT_MESSENGER_HEARTBEAT_MS: "300" }), log: (m) => logs.push(m) });
     try {
@@ -290,12 +276,13 @@ describe("library API as a server: re-sending definitions", () => {
       const oldId = c.peer.id;
       // a new broker with an empty state on the same port
       await stop(b);
-      b = await startBroker(brokerEnv(p, join(dir, "rereg-broker-2.json")));
+      b = (await startBrokerPort(brokerEnv(p, join(dir, "rereg-broker-2.json")))).proc;
       expect(await until(async () => (await raw("/get-protocol", { name: "rereg-proto" }, p)).ok === true, 10000)).toBe(true);
       expect(c.peer.id).not.toBe(oldId);
       const peers = await raw<{ name: string; protocols?: { name: string; hash: string }[] }[]>("/list-peers", { scope: "all", cwd: "/", git_root: null, protocol: "rereg-proto" }, p);
       expect(peers.map((x) => [x.name, x.protocols?.[0]?.hash])).toEqual([["rereg-srv", info.hash]]);
-      expect(logs.some((m) => m.includes("re-registering"))).toBe(true);
+      // whichever notices the forgotten peer first re-registers: the /events reconnect (unknown peer) or the heartbeat
+      expect(logs.some((m) => m.includes("re-registering") || m.includes("Re-resolving broker (events: unknown peer)"))).toBe(true);
     } finally {
       await c.close().catch(() => {});
       await stop(b);
@@ -303,10 +290,14 @@ describe("library API as a server: re-sending definitions", () => {
   });
 
   it("set_protocol that meets 'unknown peer' re-registers, re-sends what was declared, and then succeeds", async () => {
-    const p = await freePort();
-    const b = await startBroker(brokerEnv(p, join(dir, "unk-broker.json")));
-    // no heartbeat within the test: only the explicit re-send after register can bring the first definition back
-    const c = createMessengerClient({ env: envFor(p, "unk-srv", { AGENT_MESSENGER_HEARTBEAT_MS: "60000" }), log: () => {} });
+    // OS-picked port
+    const { proc: b, port: p } = await startBrokerPort(brokerEnv(0, join(dir, "unk-broker.json")));
+    // no heartbeat within the test: only the explicit re-send after register can bring the first definition back.
+    // The env cap (形87, 15 s) does not reach a config set directly.
+    const env = envFor(p, "unk-srv");
+    const cfg = loadConfig(env);
+    cfg.heartbeatIntervalMs = 60_000;
+    const c = createMessengerClient({ env, config: cfg, log: () => {} });
     try {
       await c.connect();
       await c.setProtocol(repo("unk0", "1.0.0", "first doc", "unk-first"));
@@ -331,7 +322,7 @@ describe("a 0.9 broker (no protocol routes)", () => {
   const seen: { path: string; body: any }[] = [];
 
   beforeAll(async () => {
-    p = await freePort();
+    p = 0;
     server = createHttpServer((req, res) => {
       const chunks: Buffer[] = [];
       req.on("data", (d: Buffer) => chunks.push(d));
@@ -362,7 +353,7 @@ describe("a 0.9 broker (no protocol routes)", () => {
         }
       });
     });
-    await new Promise<void>((r) => server.listen(p, "127.0.0.1", () => r()));
+    p = await listenFree(server);
   });
 
   afterAll(async () => {
@@ -386,7 +377,7 @@ describe("a 0.9 broker (no protocol routes)", () => {
 
       await sleep(700); // a few heartbeats
       expect(seen.some((s) => s.path === "/heartbeat")).toBe(true);
-      for (const s of seen.filter((x) => x.path === "/heartbeat")) expect(s.body).toEqual({ id: "old-me" });
+      for (const s of seen.filter((x) => x.path === "/heartbeat")) expect(s.body).toEqual({ id: "old-me", pid: process.pid, hostname: expect.any(String) }); // pid@hostname: design 形82
       expect("protocols" in seen.filter((x) => x.path === "/register")[0].body).toBe(false);
       // the unfiltered listPeers() keeps the old request
       expect("protocol" in seen.filter((x) => x.path === "/list-peers").pop()!.body).toBe(false);
@@ -403,6 +394,10 @@ describe("stdio clients over JSON-RPC", () => {
     try {
       await srv.initialize();
       await caller.initialize();
+      await srv.confirm();
+      await caller.confirm();
+      // the confirm events are not part of what this test checks: count the notices from here
+      srv.notifications.length = 0;
 
       const d = repo("stdio1", "1.2.0", "# stdio doc\nspeak JSON", "stdio-proto");
       const hash = protocolHash({ name: "stdio-proto", version: "1.2.0", description: "flow 1.2.0", messages: { req: { type: "object" } } }, "# stdio doc\nspeak JSON");
@@ -424,17 +419,24 @@ describe("stdio clients over JSON-RPC", () => {
       expect(bad.isError).toBe(true);
       expect(bad.content[0].text).toMatch(/^INVALID_META: /);
 
-      // push: the channel content starts with the Protocol line
+      // push: the body as is; the protocol and the version mismatch are meta attributes (design 3.4)
       await caller.callTool("send_message", { to: "p-srv", message: "pushed", delivery: "push", meta: { protocol: "stdio-proto", version: "1.1.0" } });
       await srv.waitFor(() => srv.notifications.length >= 1, 5000);
-      const pushed = srv.notifications[0].params as { content: string };
-      expect(pushed.content).toBe("Protocol: stdio-proto@1.1.0 (this server: 1.2.0, mismatch)\npushed");
+      const pushed = srv.notifications[0].params as { content: string; meta: Record<string, string> };
+      expect(pushed.content).toBe("pushed");
+      expect(pushed.meta).toMatchObject({
+        kind: "message",
+        protocol: "stdio-proto",
+        protocol_warning: "version mismatch: sent stdio-proto@1.1.0, this server serves stdio-proto@1.2.0",
+      });
 
-      // pull: the unread notice carries the Protocol line of the latest message
+      // pull: the unread notice carries the protocol as a meta attribute; same version, so no warning
       await caller.callTool("send_message", { to: "p-srv", message: "pulled", meta: { protocol: "stdio-proto", version: "1.2.0" } });
       await srv.waitFor(() => srv.notifications.length >= 2, 5000);
-      const notice = (srv.notifications[1].params as { content: string }).content;
-      expect(notice).toMatch(/^\[agent-messenger\] 未読 1 件（from p-caller@.*）。check_messages で受信してください\nProtocol: stdio-proto@1\.2\.0$/);
+      const notice = srv.notifications[1].params as { content: string; meta: Record<string, string> };
+      expect(notice.content).toMatch(/^未読 1 件（最新 #\d+・.+・通知 \d+）。check_messages で読む$/);
+      expect(notice.meta).toMatchObject({ kind: "unread", count: "1", from_name: "p-caller", protocol: "stdio-proto" });
+      expect(notice.meta.protocol_warning).toBeUndefined();
 
       const cm = await srv.callTool("check_messages", {});
       expect(cm.content[0].text).toMatch(/^1 message\(s\):\n\nFrom p-caller \(\w+\)@\S+ at .*:\nProtocol: stdio-proto@1\.2\.0\npulled$/s);
@@ -465,6 +467,7 @@ describe("stdio client: hash parity with the broker", () => {
     const c = await startClientProcess(envFor(port, "p-hash"));
     try {
       await c.initialize();
+      await c.confirm();
       const d = join(dir, "tricky");
       mkdirSync(d, { recursive: true });
       const doc = "# 見出し\r\n\t\"quoted\" \\ back/slash <tag> & \u0001 \u001f \u007f     😀 é ｱ\n末尾";

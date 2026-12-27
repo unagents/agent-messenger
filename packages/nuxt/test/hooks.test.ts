@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createHooks } from 'hookable'
-import { listenerCount } from '../src/runtime/server/lib/lifecycle'
 
-// Assumptions about hookable 5.x that the module relies on (hook mode ack semantics, D3 listener count).
+// Assumptions about hookable 5.x that the module relies on (hook ack semantics; public callHookWith).
 
 describe('hookable 5.x', () => {
   it('callHook runs listeners serially; a throwing listener rejects and skips the rest', async () => {
@@ -27,12 +26,13 @@ describe('hookable 5.x', () => {
     await expect(hooks.callHook('m')).resolves.toBeUndefined()
   })
 
-  it('listenerCount reads 0 / 1 / 0 after removal', () => {
+  it('callHookWith hands the caller a copy of the listeners (0 / 1 / 0 after removal)', () => {
     const hooks = createHooks<{ m: () => void }>()
-    expect(listenerCount(hooks, 'm')).toBe(0)
+    const count = () => hooks.callHookWith((list) => list.length, 'm')
+    expect(count()).toBe(0)
     const off = hooks.hook('m', () => {})
-    expect(listenerCount(hooks, 'm')).toBe(1)
+    expect(count()).toBe(1)
     off()
-    expect(listenerCount(hooks, 'm')).toBe(0)
+    expect(count()).toBe(0)
   })
 })

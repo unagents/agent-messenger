@@ -12,31 +12,41 @@ import { connect as netConnect, createServer } from "node:net";
 import type { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { InboundMessage } from "../src/inbox.js";
-import { createMessengerClient } from "../src/messenger.js";
-import type { MessengerClient } from "../src/messenger.js";
-import { baseEnv, sleep, startBroker } from "./helpers.js";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import type { InboundMessage } from "../../core/src/inbox.js";
+import { createMessengerClient } from "../../core/src/messenger.js";
+import type { MessengerClient } from "../../core/src/messenger.js";
+import { baseEnv, sleep, startBrokerPort, listenFree } from "./helpers.js";
+
+/** Paths the library POSTs to the broker (the broker client is wrapped as is, only to record them). */
+const posted = vi.hoisted(() => [] as string[]);
+vi.mock("../../core/src/broker.js", async (importOriginal) => {
+  const orig = await importOriginal<typeof import("../../core/src/broker.js")>();
+  return {
+    ...orig,
+    createBrokerClient: (token: string) => {
+      const c = orig.createBrokerClient(token);
+      const post = c.post.bind(c);
+      c.post = ((path: string, ...rest: unknown[]) => {
+        posted.push(path);
+        return (post as (...a: unknown[]) => unknown)(path, ...rest);
+      }) as typeof c.post;
+      return c;
+    },
+  };
+});
 
 const TOKEN = "lib-test-token";
-const PORTS = [17944, 17945, 17946, 17947, 17948, 17949];
-
-function canListen(port: number): Promise<boolean> {
-  return new Promise((resolve) => {
-    const s = createServer();
-    s.once("error", () => resolve(false));
-    s.listen(port, "127.0.0.1", () => s.close(() => resolve(true)));
-  });
-}
-
-async function freePorts(n: number): Promise<number[]> {
-  const out: number[] = [];
-  for (const p of PORTS) {
-    if (out.length === n) break;
-    if (await canListen(p)) out.push(p);
-  }
-  if (out.length < n) throw new Error("no free port in 17944-17949");
-  return out;
+/**
+ * A port no broker answers on (for the unreachable-broker case). It stays held by a server that drops every connection
+ * (health fails like an unreachable broker): a released port could be taken by another file's broker in a full run,
+ * and connect would then reach it (401 on /register instead of "autoStartBroker is off").
+ */
+let spareServer: ReturnType<typeof createServer> | null = null;
+async function holdDeadPort(): Promise<number> {
+  const s = createServer((c) => c.destroy());
+  spareServer = s;
+  return listenFree(s);
 }
 
 async function until(pred: () => boolean | Promise<boolean>, ms: number): Promise<boolean> {
@@ -80,7 +90,7 @@ function healthHoldingProxy(listenPort: number, targetPort: number) {
   return {
     state,
     arm,
-    listen: () => new Promise<void>((r) => server.listen(listenPort, "127.0.0.1", () => r())),
+    listen: () => listenFree(server, listenPort),
     stop: () => {
       for (const k of sockets) k.destroy();
       return new Promise<void>((r) => server.close(() => r()));
@@ -91,7 +101,6 @@ function healthHoldingProxy(listenPort: number, targetPort: number) {
 let dir: string;
 let port: number;
 let spare: number;
-let proxyPort: number;
 let broker: ChildProcess;
 let origHome: string | undefined;
 let fakeB: string;
@@ -127,17 +136,17 @@ beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "am-lib-"));
   origHome = process.env.HOME;
   process.env.HOME = dir;
-  [port, spare, proxyPort] = await freePorts(3);
-  broker = await startBroker({
+  spare = await holdDeadPort();
+  ({ proc: broker, port } = await startBrokerPort({
     ...baseEnv(),
     HOME: dir,
-    AGENT_MESSENGER_PORT: String(port),
+    AGENT_MESSENGER_PORT: "0",
     AGENT_MESSENGER_BIND: "127.0.0.1",
     AGENT_MESSENGER_TOKEN: TOKEN,
     AGENT_MESSENGER_STATE: join(dir, "broker.json"),
     AGENT_MESSENGER_DISCOVERY: "off",
     AGENT_MESSENGER_CONFIG: join(dir, "no-config.json"),
-  });
+  }));
   const reg = await raw<{ id: string }>("/register", {
     pid: 99999,
     hostname: "fake-host",
@@ -152,6 +161,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await a?.close().catch(() => {});
+  if (spareServer) await new Promise((r) => spareServer?.close(r));
   if (broker && broker.exitCode === null) {
     await new Promise<void>((resolve) => {
       broker.once("exit", () => resolve());
@@ -200,6 +210,21 @@ describe("createMessengerClient", () => {
     expect(await a.checkMessages()).toEqual([]);
   });
 
+  it("send(): a push over 50 characters is refused with PUSH_BODY_TOO_LONG and nothing is queued (0.13.1)", async () => {
+    const sendsBefore = posted.filter((p) => p === "/send-message").length;
+    const err = await a.send("fake-b", "a".repeat(51), "push").catch((e: Error & { code?: string }) => e);
+    expect(err).toBeInstanceOf(Error);
+    // refused by the library before sending: nothing was posted to the broker
+    expect(posted.filter((p) => p === "/send-message").length).toBe(sendsBefore);
+    expect(sendsBefore).toBeGreaterThan(0);
+    expect((err as Error & { code?: string }).code).toBe("PUSH_BODY_TOO_LONG");
+    expect((err as Error).message).toMatch(/^Failed to send: PUSH_BODY_TOO_LONG: push body is 51 characters/);
+    expect((await raw<{ messages: unknown[] }>("/poll-messages", { id: fakeB })).messages).toEqual([]);
+    await a.send("fake-b", "あ".repeat(50), "push");
+    const ok = await raw<{ messages: { text: string; mode: string }[] }>("/poll-messages", { id: fakeB });
+    expect(ok.messages.map((m) => [m.mode, m.text])).toEqual([["push", "あ".repeat(50)]]);
+  });
+
   it("send() / ping(): a body that is not a non-empty string is refused and nothing is queued (issue #2)", async () => {
     for (const bad of [undefined, null, 5, {}, ""]) {
       await expect(a.send("fake-b", bad as never)).rejects.toThrow(/^message body must (be a string|not be empty)/);
@@ -233,6 +258,9 @@ describe("createMessengerClient", () => {
       if (calls === 1) throw new Error("first attempt fails");
     });
     await raw("/send-message", { to: "lib-a2", from_id: "cli", from_name: "tester", text: "in2" });
+    // channel-push: no retry timer; the next fetch (here: the next message event) retries the failed one first
+    expect(await until(() => ids.length >= 1, 5000)).toBe(true);
+    await raw("/send-message", { to: "lib-a2", from_id: "cli", from_name: "tester", text: "in2-next" });
     expect(await until(() => ids.length >= 2, 8000)).toBe(true);
     expect(ids[0]).toBe(ids[1]);
     expect(await until(async () => (await buffered(a.peer.id as string)).messages.length === 0, 5000)).toBe(true);
@@ -279,8 +307,8 @@ describe("createMessengerClient", () => {
   });
 
   it("close() during a re-resolution: the re-resolution does not register after close", async () => {
-    const proxy = healthHoldingProxy(proxyPort, port);
-    await proxy.listen();
+    const proxy = healthHoldingProxy(0, port);
+    const proxyPort = await proxy.listen();
     const dlogs: string[] = [];
     const env = { ...libEnv(proxyPort, "lib-d"), AGENT_MESSENGER_HEARTBEAT_MS: "300" };
     const d = createMessengerClient({ env, log: (m) => dlogs.push(m) });
@@ -289,10 +317,12 @@ describe("createMessengerClient", () => {
       expect(dlogs.filter((m) => m.startsWith("Registered as peer"))).toHaveLength(1);
       proxy.arm();
       proxy.state.hold = true;
-      // the broker forgets the peer: the next heartbeat is rejected and starts a re-resolution that parks on GET /health
+      // the broker forgets the peer: whichever notices first (/events answering unknown peer on the reconnect, or the
+      // rejected heartbeat) starts a re-resolution that parks on GET /health
       await raw("/unregister", { id: d.peer.id });
+      // the stream's own reconnect also asks GET /health, so wait for the re-resolution itself, then for its parked call
+      expect(await until(() => dlogs.some((m) => /Re-resolving broker \((events: unknown peer|heartbeat rejected)\)/.test(m)), 5000)).toBe(true);
       expect(await until(() => proxy.state.held > 0, 5000)).toBe(true);
-      expect(dlogs.some((m) => m.includes("Re-resolving broker (heartbeat rejected)"))).toBe(true);
       const closing = d.close();
       proxy.state.hold = false;
       proxy.state.release();

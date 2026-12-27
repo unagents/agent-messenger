@@ -42,7 +42,7 @@ export interface BrokerOptions {
   onSupersede?: (url: string) => void;
   /**
    * Join the permanent-broker mesh (`AGENT_MESSENGER_MESH`, `"on"` enables; default off).
-   * Fallback brokers must leave this off: only brokers started with it take part.
+   * A fallback broker (`AGENT_MESSENGER_FALLBACK=1`) always has it on (0.14.0).
    */
   mesh?: boolean;
   /**
@@ -56,6 +56,14 @@ export interface BrokerOptions {
   meshIntervalMs?: number;
   /** Replicated peers disappear this long after their origin stopped syncing (`AGENT_MESSENGER_MESH_PEER_TTL_MS`, default 300000). */
   meshPeerTtlMs?: number;
+  /** How long unacked messages of a departed named peer are kept for its name (`AGENT_MESSENGER_HELD_TTL_MS`, default 43200000 = 12 h). */
+  heldTtlMs?: number;
+  /** Max held messages per name (`AGENT_MESSENGER_HELD_MAX_PER_NAME`, default 200). */
+  heldMaxPerName?: number;
+  /** Max total text bytes held per name (`AGENT_MESSENGER_HELD_MAX_BYTES_PER_NAME`, default 1048576). */
+  heldMaxBytesPerName?: number;
+  /** Max held messages in total (`AGENT_MESSENGER_HELD_MAX_TOTAL`, default 1000). */
+  heldMaxTotal?: number;
   /**
    * Read receipt: an unopened pull message makes the broker ask its recipient to open it once per this many ms
    * (`AGENT_MESSENGER_RECEIPT_INTERVAL_MS`, default 60000). `0` turns the read receipt off.
@@ -85,6 +93,14 @@ export const MESH_ENV = {
   PEER_TTL_MS: "AGENT_MESSENGER_MESH_PEER_TTL_MS",
 } as const;
 
+/** Held-message environment variables (0.14.2). Broker-private. */
+export const HELD_ENV = {
+  TTL_MS: "AGENT_MESSENGER_HELD_TTL_MS",
+  MAX_PER_NAME: "AGENT_MESSENGER_HELD_MAX_PER_NAME",
+  MAX_BYTES_PER_NAME: "AGENT_MESSENGER_HELD_MAX_BYTES_PER_NAME",
+  MAX_TOTAL: "AGENT_MESSENGER_HELD_MAX_TOTAL",
+} as const;
+
 /** Read receipt environment variables. Broker-private. */
 export const RECEIPT_ENV = {
   INTERVAL_MS: "AGENT_MESSENGER_RECEIPT_INTERVAL_MS",
@@ -103,7 +119,8 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): BrokerConfi
     port: parseInt(env[ENV.PORT] ?? String(DEFAULT_HTTP_PORT), 10),
     bind: env[ENV.BIND] ?? DEFAULT_BIND,
     token: env[ENV.TOKEN] ?? "",
-    id: env[ENV.BROKER_ID] ?? hostname(),
+    // an empty value is the default too: an empty id gives relayed messages no stable key (#31 review)
+    id: env[ENV.BROKER_ID] || hostname(),
     stateFile: env[ENV.STATE] ?? DEFAULT_STATE_FILE,
     discovery: (env[ENV.DISCOVERY] ?? "on").toLowerCase() !== "off",
     discoveryPort: parseInt(env[ENV.DISCOVERY_PORT] ?? String(DEFAULT_DISCOVERY_PORT), 10),
@@ -111,11 +128,18 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): BrokerConfi
     discoveryTargets: (env[DISCOVERY_TARGETS_ENV] ?? "").split(",").map((s) => s.trim()).filter(Boolean),
     fallback: ["1", "true", "on", "yes"].includes((env[FALLBACK_ENV] ?? "").toLowerCase()),
     fallbackIntervalMs: parseInt(env[FALLBACK_INTERVAL_ENV] ?? String(DEFAULT_FALLBACK_INTERVAL_MS), 10),
-    mesh: (env[MESH_ENV.MESH] ?? "off").toLowerCase() === "on",
+    // a fallback broker always joins the mesh (0.14.0, design 5.17 form 55), whatever AGENT_MESSENGER_MESH says
+    mesh:
+      ["1", "true", "on", "yes"].includes((env[FALLBACK_ENV] ?? "").toLowerCase()) ||
+      (env[MESH_ENV.MESH] ?? "off").toLowerCase() === "on",
     meshBrokers: [],
     meshAnnounceMs: parseInt(env[MESH_ANNOUNCE_ENV] ?? "10000", 10),
     meshIntervalMs: parseInt(env[MESH_ENV.INTERVAL_MS] ?? "5000", 10),
     meshPeerTtlMs: parseInt(env[MESH_ENV.PEER_TTL_MS] ?? "300000", 10),
+    heldTtlMs: parseInt(env[HELD_ENV.TTL_MS] ?? "43200000", 10),
+    heldMaxPerName: parseInt(env[HELD_ENV.MAX_PER_NAME] ?? "200", 10),
+    heldMaxBytesPerName: parseInt(env[HELD_ENV.MAX_BYTES_PER_NAME] ?? "1048576", 10),
+    heldMaxTotal: parseInt(env[HELD_ENV.MAX_TOTAL] ?? "1000", 10),
     receiptIntervalMs: intEnv(env[RECEIPT_ENV.INTERVAL_MS], 60_000),
     receiptMaxReminders: Math.max(0, intEnv(env[RECEIPT_ENV.MAX], 5)),
   };
@@ -123,5 +147,10 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): BrokerConfi
 
 /** `options` over environment over built-in defaults. */
 export function resolveConfig(options: BrokerOptions = {}): BrokerConfig {
-  return defu(options, configFromEnv()) as BrokerConfig;
+  const cfg = defu(options, configFromEnv()) as BrokerConfig;
+  // a fallback broker always joins the mesh (0.14.0, design 5.17 form 55), also when `fallback` comes as an option
+  if (cfg.fallback) cfg.mesh = true;
+  // an empty `id` option is the default (hostname), like an empty AGENT_MESSENGER_BROKER_ID (#31 review)
+  if (!cfg.id) cfg.id = hostname();
+  return cfg;
 }

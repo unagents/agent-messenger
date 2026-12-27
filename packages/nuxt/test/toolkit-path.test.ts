@@ -3,8 +3,8 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { defineMcpTool, registerToolFromDefinition } from '@nuxtjs/mcp-toolkit/server'
-import { createToolRegistry } from '@unagents/messenger-client/tools'
-import type { MessengerClient } from '@unagents/messenger-client'
+import { createToolRegistry } from '@unagents/messenger-core/tools'
+import type { ToolSource } from '../src/runtime/server/lib/mcp-defs'
 import { toMcpToolDefinitions } from '../src/runtime/server/lib/mcp-defs'
 
 // Registers the adapter's definitions through the toolkit's own registration code
@@ -12,7 +12,7 @@ import { toMcpToolDefinitions } from '../src/runtime/server/lib/mcp-defs'
 
 const posts: { path: string, body: unknown }[] = []
 
-function makeClient(): MessengerClient {
+function makeClient(): ToolSource {
   const broker = {
     post: (async (path: string, body: unknown) => {
       posts.push({ path, body })
@@ -22,7 +22,7 @@ function makeClient(): MessengerClient {
   }
   const peer = { id: 'x', name: 'me', summary: '', hostname: 'h', cwd: '/', gitRoot: null, tty: null }
   const inbox = { poll: async () => {}, checkMessages: async () => [], onMessage: () => () => {}, stop: () => {} }
-  return { registry: createToolRegistry({ broker, peer, inbox }) } as unknown as MessengerClient
+  return createToolRegistry({ broker, peer, inbox })
 }
 
 let closers: (() => Promise<void>)[] = []
@@ -46,10 +46,10 @@ afterEach(async () => {
 })
 
 describe('toolkit registration path', () => {
-  it('tools/list shows the eleven tools, delivery without enum', async () => {
+  it('tools/list shows the thirteen tools, delivery without enum', async () => {
     const c = await connect()
     const { tools } = await c.listTools()
-    expect(tools.map((t) => t.name).sort()).toEqual(['check_messages', 'get_broker', 'get_protocol', 'list_peers', 'send_message', 'send_ping', 'set_broker', 'set_name', 'set_protocol', 'set_summary', 'unset_protocol'])
+    expect(tools.map((t) => t.name).sort()).toEqual(['check_messages', 'get_broker', 'get_protocol', 'list_peers', 'send_message', 'send_ping', 'set_broker', 'set_name', 'set_protocol', 'set_summary', 'unset_protocol', 'unwatch_peer', 'watch_peer'])
     const send = tools.find((t) => t.name === 'send_message')!
     const props = send.inputSchema.properties as Record<string, { type?: string, enum?: unknown }>
     expect(props.delivery.type).toBe('string')

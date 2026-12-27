@@ -54,6 +54,7 @@ describe("send_message with the body under the wrong argument name (issue #2)", 
     const c = await startClientProcess({ ...env, AGENT_MESSENGER_NAME: "tx-a" });
     try {
       await c.initialize();
+      await c.confirm();
       const r = await c.callTool("send_message", { to: "rx-a", text: "hello", delivery: "pull" });
       expect(r.isError).toBe(true);
       expect(r.content[0].text).toBe('missing required argument "message" (got: to, text, delivery)');

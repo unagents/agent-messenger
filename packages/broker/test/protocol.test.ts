@@ -18,6 +18,10 @@ import { startBroker, type BrokerHandle, type BrokerStateFile } from "../src/ind
 import { BrokerHandlers } from "../src/handlers.js";
 import { BrokerState } from "../src/state.js";
 import { relayUndelivered } from "../src/relay.js";
+const idOf = (r: { id: string } | { ok: false; code: string }): string => {
+  if ("ok" in r) throw new Error(`register failed: ${r.code}`);
+  return r.id;
+};
 import { compareVersions } from "../src/protocol.js";
 
 const TOKEN = "proto-token";
@@ -93,7 +97,7 @@ function bare(id = "broker-x") {
   const state = memoryState();
   const handlers = new BrokerHandlers(state, { id });
   const join_ = (name: string, pid: number, extra: object = {}) =>
-    handlers.register({ pid, hostname: "host-" + name, cwd: "/work/" + name, name, ...extra }).id;
+    idOf(handlers.register({ pid, hostname: "host-" + name, cwd: "/work/" + name, name, ...extra }));
   const stale = (peerId: string) => {
     state.peers.get(peerId)!.last_seen = new Date(Date.now() - 120_000).toISOString();
   };

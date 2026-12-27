@@ -8,8 +8,9 @@ import { BrokerHandlers } from "./handlers.js";
 import { Mesh, normalizeBrokerUrl } from "./mesh.js";
 import { MeshPeerTable, meshExpireMs } from "./mesh-peers.js";
 import { createBrokerApp } from "./http.js";
+import { EventHub } from "./events.js";
 import { buildAnnounce, localAddresses, newNonce, probeBrokers, sendAnnounce, sendTargets, startDiscoveryResponder } from "./discovery.js";
-import { relayUndelivered } from "./relay.js";
+import { assertHandoverTarget, hasRelayable, relayUndelivered } from "./relay.js";
 import { log } from "./log.js";
 import pkg from "../package.json" with { type: "json" };
 
@@ -43,22 +44,31 @@ export interface BrokerHandle {
  * SIGTERM handlers — callers own the lifecycle through `close()`
  * (`src/main.ts` does that for the standalone entry).
  */
-export async function startBroker(options: BrokerOptions = {}): Promise<BrokerHandle> {
-  const { onSupersede, ...rest } = options;
+export async function startBroker(options: BrokerOptions & { keepaliveMs?: number; cleanIntervalMs?: number } = {}): Promise<BrokerHandle> {
+  // cleanIntervalMs: the stale-peer sweep's interval, for tests (default CLEAN_INTERVAL_MS)
+  const { onSupersede, keepaliveMs, cleanIntervalMs, ...rest } = options;
   const cfg = resolveConfig(rest);
 
   const state = new BrokerState(cfg.stateFile);
   state.load();
   let mesh: Mesh | null = null;
+  const events = new EventHub({ id: cfg.id, version: VERSION, ...(keepaliveMs ? { keepaliveMs } : {}) });
   const handlers = new BrokerHandlers(state, {
     id: cfg.id,
     meshPeerTtlMs: cfg.meshPeerTtlMs,
-    onRemoteMessage: () => mesh?.kick(),
+    heldTtlMs: cfg.heldTtlMs,
+    heldMaxPerName: cfg.heldMaxPerName,
+    heldMaxBytesPerName: cfg.heldMaxBytesPerName,
+    heldMaxTotal: cfg.heldMaxTotal,
     receiptIntervalMs: cfg.receiptIntervalMs,
     receiptMaxReminders: cfg.receiptMaxReminders,
+    onRemoteMessage: () => mesh?.kick(),
+    onQueued: (m) => events.notify(m),
+    onPeerRemoved: (id) => events.drop(id),
   });
+  events.attach(handlers);
   handlers.cleanStalePeers();
-  const cleaner = setInterval(() => handlers.cleanStalePeers(), CLEAN_INTERVAL_MS);
+  const cleaner = setInterval(() => handlers.cleanStalePeers(), cleanIntervalMs ?? CLEAN_INTERVAL_MS);
   cleaner.unref();
   // Read receipt: the sweep runs more often than the interval so a request is at most a quarter interval late.
   const receiptTimer =
@@ -76,6 +86,7 @@ export async function startBroker(options: BrokerOptions = {}): Promise<BrokerHa
     token: cfg.token,
     fallback: cfg.fallback,
     mesh: cfg.mesh,
+    events,
   });
 
   let listener: Listener;
@@ -138,7 +149,11 @@ export async function startBroker(options: BrokerOptions = {}): Promise<BrokerHa
     });
     mesh.start();
     if (!cfg.discovery && !fixed.length) {
-      log.warn("mesh: AGENT_MESSENGER_MESH=on but AGENT_MESSENGER_DISCOVERY=off; no other mesh broker can be found");
+      log.warn(
+        cfg.fallback
+          ? "mesh: fallback broker (mesh always on) but AGENT_MESSENGER_DISCOVERY=off; no other mesh broker can be found, running isolated"
+          : "mesh: AGENT_MESSENGER_MESH=on but AGENT_MESSENGER_DISCOVERY=off; no other mesh broker can be found",
+      );
     }
     if (cfg.discovery && disco && !fixed.length) {
       const sock = disco;
@@ -174,6 +189,7 @@ export async function startBroker(options: BrokerOptions = {}): Promise<BrokerHa
     if (fallbackTimer) clearInterval(fallbackTimer);
     if (announceTimer) clearInterval(announceTimer);
     mesh?.stop();
+    events.closeAll();
     if (disco) {
       await new Promise<void>((resolve) => disco!.close(() => resolve()));
     }
@@ -194,12 +210,26 @@ export async function startBroker(options: BrokerOptions = {}): Promise<BrokerHa
         // not ourselves (our own responder answers too) and not another fallback (two fallbacks must not relay into each other)
         const other = found.find((b) => !b.fallback && !(b.port === port && mine.has(b.host)));
         if (!other || closed) return;
-        log.info(`fallback: found broker ${other.id} at ${other.url} — relaying messages and exiting`);
-        await relayUndelivered(state, other.url, cfg.token);
+        // health or auth failure throws: do not relay and do not exit
+        await assertHandoverTarget(other.url, cfg.token);
+        if (closed) return;
+        log.info(`fallback: found broker ${other.id} at ${other.url} — relaying messages`);
+        // accept new messages during the POST; relayUndelivered only drops the confirmed snapshot
+        await relayUndelivered(state, other.url, cfg.token, cfg.id);
+        if (closed) return;
+        // refuse only for the exit check, then re-check so a message that landed is not abandoned
+        state.draining = true;
+        if (hasRelayable(state)) {
+          state.draining = false;
+          log.warn(`fallback: relay to ${other.url} left messages behind — staying up`);
+          return;
+        }
         await close();
         log.info("fallback: done");
         onSupersede?.(other.url);
       } catch (e) {
+        // a throw after the exit check must not leave sends refused
+        state.draining = false;
         log.warn(`fallback: ${(e as Error).message} — will retry`);
       } finally {
         busy = false;

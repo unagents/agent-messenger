@@ -1,11 +1,11 @@
 /** get_broker / set_broker through the tool registry with a fake connection (no socket). */
 import { describe, expect, it } from "vitest";
-import type { BrokerConnection, BrokerInfo } from "../src/broker-info.js";
-import { formatBrokerInfo } from "../src/broker-info.js";
-import { createInbox } from "../src/inbox.js";
-import { createPeerState } from "../src/peer.js";
-import { createToolRegistry, toolDescriptors } from "../src/tools/registry.js";
-import { protocolErrorCode } from "../src/protocol-error.js";
+import type { BrokerConnection, BrokerInfo } from "../../core/src/broker-info.js";
+import { formatBrokerInfo } from "../../core/src/broker-info.js";
+import { createInbox } from "../../core/src/inbox.js";
+import { createPeerState } from "../../core/src/peer.js";
+import { createToolRegistry, toolDescriptors } from "../../core/src/tools/registry.js";
+import { protocolErrorCode } from "../../core/src/protocol-error.js";
 
 const INFO: BrokerInfo = {
   url: "http://192.168.1.204:7901",
@@ -55,7 +55,7 @@ describe("get_broker / set_broker tools", () => {
   it("are listed, need no registration, and set_broker takes url (string) and persist (boolean)", () => {
     const d = toolDescriptors();
     const names = d.map((t) => t.name);
-    expect(names.slice(-2)).toEqual(["get_broker", "set_broker"]);
+    expect(names.slice(-4, -2)).toEqual(["get_broker", "set_broker"]);
     const set = d.find((t) => t.name === "set_broker")!;
     expect(set.inputSchema.properties.url!.type).toBe("string");
     expect(set.inputSchema.properties.persist!.type).toBe("boolean");

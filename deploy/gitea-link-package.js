@@ -4,7 +4,8 @@
 // Prints nothing secret.
 //
 //   node deploy/gitea-link-package.js [gitea-base-url] [owner] [type] [package] [repo]
-//   default: http://192.168.1.202/gitea unagents npm @unagents/messenger-core messenger
+//   default: http://192.168.1.202/gitea unagents npm @agent-hand/messenger-core messenger
+//   (the legacy body fetched by legacy/loader; not the 0.14 core package @unagents/messenger-core)
 //   (API: POST /packages/{owner}/{type}/{name}/-/link/{repo_name} — links every version)
 import { spawnSync } from "node:child_process";
 import { request as httpRequest } from "node:http";
