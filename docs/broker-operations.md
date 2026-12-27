@@ -58,7 +58,9 @@
   - 保存されていない停止中のデータ、結果が曖昧な送信の自動再送は対象外。
 - 既存版との互換:
   - `strict` / `preferred` 以外の値は警告を出して `strict` として扱う。
-  - relay 先が `/relay-messages` を持たない古い broker なら `/send-message` へ迂回する。応答に `items` を返さない古い broker では、全件を受理した応答の時だけ手元を消し、一部でも落とした応答では残す。この場合の重複防止は保証しない。
+  - relay 先が `/relay-messages` を持たない古い broker なら `/send-message` へ迂回する。応答に `items` を返さない古い broker では、全件を受理した応答の時だけ手元を消し、一部でも落とした応答では残す。応答の `items` が `null`・配列以外・件数違いの時は古い broker とは見なさず、何も消さない。
+  - 古い broker への迂回（`/send-message`）は残す。この経路は message に論理 ID を付けないので、古い broker が受理した後にその応答が失われると、再試行で同じ message がもう一度届き得る（重複防止は保証しない。試験 `rejoin.test.ts` 6o）。応答を得た分は 1 件ずつ手元から消すので、応答を得た message は再送しない（6m）。
+  - `/relay-messages` を持つ broker は、受理した message の論理 ID を直近 4000 件まで覚え、その ID が未読・保留（pending / held）に残っている間も重複として扱う。受け手が読み終えてどこにも残らず、かつ 4000 件の記録からも落ちた後に同じ ID の再試行が届いた場合は、新しい message として受理する（重複抑止の保証外）。記録を無期限には持たない。
 - 戻し方: `AGENT_MESSENGER_BROKER_POLICY`（または `brokerPolicy` option）を外して host を起動し直すと `strict` に戻る。保存データの変換は無い。`preferred` の間に別の broker へ移っていた host は、起動し直した時に指定先へ繋ぎ直す（指定先が応答しなければ `BROKER_UNREACHABLE`）。
 - 確かめていない事: native 版、macOS 以外、別の物理 host をまたぐ構成、時間設定を既定値のままにした場合。
 

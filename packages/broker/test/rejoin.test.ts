@@ -819,6 +819,41 @@ describe("BR-E rejoin (#31)", () => {
     expect(st.pending).toHaveLength(0);
   });
 
+  test("6o: documented limit: an old target (404) that accepted a /send-message whose answer was lost gets it again on the retry (no key on this path)", async () => {
+    const got: string[] = [];
+    let lose = true;
+    const stub = createServer(async (req, res) => {
+      const body = await readBody(req);
+      res.setHeader("content-type", "application/json");
+      if (req.url === "/relay-messages") {
+        res.statusCode = 404;
+        res.end('{"error":"not found"}');
+        return;
+      }
+      const to = JSON.parse(body).to as string;
+      // the old broker accepts the message
+      got.push(to);
+      if (lose) {
+        // ... and its answer never arrives
+        req.socket.destroy();
+        return;
+      }
+      res.end(JSON.stringify({ ok: true, to_id: "x", to_name: to, message_id: 1 }));
+    });
+    const port = await listen(stub);
+    const st = new BrokerState(join(tmp(), "s.json"));
+    st.pending.push({ from_id: "s", from_name: "S", text: "once?", mode: "pull" as const, sent_at: "2026-01-01T00:00:00.000Z", queued_at: "2026-01-01T00:00:00.000Z", to_name: "alice" });
+    await expect(relayUndelivered(st, `http://127.0.0.1:${port}`, "", "fb-old")).rejects.toThrow();
+    // not confirmed: kept, the fallback goes on
+    expect(st.pending).toHaveLength(1);
+    expect(hasRelayable(st)).toBe(true);
+    lose = false;
+    await relayUndelivered(st, `http://127.0.0.1:${port}`, "", "fb-old");
+    expect(st.pending).toHaveLength(0);
+    // the old broker has no key to compare: it took the same message twice
+    expect(got).toEqual(["alice", "alice"]);
+  });
+
   test("6l: a broker id of spaces only is not empty and is used as it is (existing behaviour, not normalized)", () => {
     expect(configFromEnv({ AGENT_MESSENGER_BROKER_ID: "  " }).id).toBe("  ");
     expect(resolveConfig({ id: "  " }).id).toBe("  ");
