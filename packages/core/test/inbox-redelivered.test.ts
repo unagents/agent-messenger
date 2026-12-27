@@ -1,16 +1,18 @@
 /**
  * Issue #45: a message the user side got from `carried` (its acknowledge never reached the broker it came from) is
- * held there for the name and given to the next registration with id, sender, sent_at and text unchanged. The inbox
+ * held there for the name and given to the next registration with its broker-made `uid` unchanged. The inbox
  * acknowledges it there and does not show it a second time.
  */
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { createInbox, KEEP_UNREAD } from "../src/inbox.js";
 import type { InboundMessage } from "../src/inbox.js";
 import { createPeerState } from "../src/peer.js";
 
 const noLog = () => {};
-function msg(id: number, text: string) {
-  return { id, from_id: "b1", from_name: "bob", text, sent_at: "2026-12-01T00:00:00Z", mode: "pull" as const };
+/** `uid`: the broker makes one per stored message and keeps it when it gives the message again; here it follows id and text (32 hex characters, the form the broker makes) unless given */
+function msg(id: number, text: string, uid = createHash("md5").update(`${id}:${text}`).digest("hex")) {
+  return { id, from_id: "b1", from_name: "bob", text, sent_at: "2026-12-01T00:00:00Z", mode: "pull" as const, uid };
 }
 
 function setup() {
@@ -105,7 +107,7 @@ describe("inbox: a message read from carried is not shown again when its broker 
     expect((await s.inbox.checkMessages()).map((m) => m.text)).toEqual(["x"]);
     expect(s.acks).toEqual([]);
     // another broker: the same id, sender, sent_at and text is another message
-    s.next["http://b"] = [msg(5, "x")];
+    s.next["http://b"] = [msg(5, "x", "b".repeat(32))];
     await s.inbox.poll(false);
     expect((await s.inbox.checkMessages()).map((m) => m.text)).toEqual(["x"]);
     expect(s.acks).toEqual([{ url: "http://b", id: "me", ids: [5] }]);

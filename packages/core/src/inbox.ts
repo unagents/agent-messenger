@@ -84,6 +84,8 @@ const MAX_DONE = 1000;
 /** handler retry: 1 s like the 0.12 poll, doubled while it keeps failing, up to this */
 const RETRY_MIN_MS = 1000;
 const RETRY_MAX_MS = 30000;
+/** form of a message `uid` taken for the duplicate check (#45); the broker makes 32 hex characters */
+const UID_PATTERN = /^[0-9a-f]{32}$/;
 
 function errorMessage(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -119,42 +121,50 @@ export function createInbox(opts: {
   const carried: InboundMessage[] = [];
   /** an unread notice already covers the carried messages (their ids are from another broker, so they are not in `notifiedIds`) */
   let carriedNotified = false;
-  /** the broker URL a carried message was fetched from ("" without getUrl): with id, sender, sent_at, mode and text it names one message (#45) */
-  const carriedFrom = new WeakMap<InboundMessage, string>();
   /**
-   * carried messages the user side already got (check_messages, or a handler that ran across the switch). The old
-   * broker never got their acknowledge: it holds them for the name and gives them to the next registration with id,
-   * sender, sent_at and text unchanged. One that arrives again is acknowledged there and not shown again (#45). Bounded.
+   * The `uid` of a message (#45): made by the broker that stores it, and unchanged when that broker holds the message
+   * for the name and gives it to the next registration. Missing (an older broker), not of this form, or a ping: null,
+   * and the message is never taken for one seen before.
+   */
+  function uidOf(m: { uid?: unknown; mode?: string }): string | null {
+    return m.mode !== "ping" && typeof m.uid === "string" && UID_PATTERN.test(m.uid) ? m.uid : null;
+  }
+  /**
+   * uids of the messages the user side already got (check_messages, or a handler that handled it across a switch).
+   * The acknowledge of one may not have reached its broker (carried: never sent; buffered: it failed and the
+   * registration changed): that broker holds it for the name and gives it to the next registration with the same uid.
+   * One that arrives again is acknowledged there and not shown again (#45). Bounded.
    */
   const handedOut = new Set<string>();
-  function signature(url: string | null, m: Pick<Message, "id" | "from_id" | "sent_at" | "mode" | "text">): string {
-    return JSON.stringify([url ?? "", m.id, m.from_id, m.sent_at, m.mode ?? "", m.text]);
-  }
-  function remember(sig: string) {
-    handedOut.delete(sig);
-    handedOut.add(sig);
+  /** messages a handler left unread (KEEP_UNREAD): the copy its broker gives again after a switch is not handed to the handlers a second time (#45) */
+  const leftUnread = new WeakSet<InboundMessage>();
+  function remember(uid: string) {
+    handedOut.delete(uid);
+    handedOut.add(uid);
     if (handedOut.size > MAX_DONE) handedOut.delete(handedOut.values().next().value as string);
   }
-  /** A carried message went to the user side. */
+  /** A message went to the user side. */
   function noteHanded(m: InboundMessage) {
-    const from = carriedFrom.get(m);
-    if (from !== undefined) remember(signature(from, m));
+    const uid = uidOf(m);
+    if (uid !== null) remember(uid);
   }
   /**
-   * `m` just came from the live broker. True: the user side got it before a switch; it is acknowledged here and not
-   * shown again. A copy still unread in `carried` is dropped instead (no acknowledge): the broker's one is the one read.
+   * `m` just came from the live broker. True: the user side got it before; it is acknowledged here and not shown
+   * again. A copy still unread in `carried` is dropped instead (no acknowledge): the broker's one is the one read; when
+   * a handler had left that copy unread, the broker's one is kept for check_messages too.
    */
   async function redelivered(m: Message): Promise<boolean> {
-    if (m.mode === "ping" || (handedOut.size === 0 && carried.length === 0)) return false;
-    const sig = signature(fetchedUrl, m);
-    if (handedOut.has(sig)) {
+    const uid = uidOf(m);
+    if (uid === null) return false;
+    if (handedOut.has(uid)) {
       log(`Message ${m.id} from ${m.from_id} came again from the broker after it was read: acknowledged, not shown again`);
       await postAck([m.id]);
       return true;
     }
     for (let i = carried.length - 1; i >= 0; i--) {
-      const from = carriedFrom.get(carried[i]);
-      if (from !== undefined && signature(from, carried[i]) === sig) carried.splice(i, 1);
+      if (uidOf(carried[i]) !== uid) continue;
+      if (leftUnread.has(carried[i])) kept.add(m.id);
+      carried.splice(i, 1);
     }
     return false;
   }
@@ -165,10 +175,9 @@ export function createInbox(opts: {
   }
   /** the copy of `entry` (carried) that the live broker gave again and that waits in the buffer, if any */
   function liveCopy(entry: InboundMessage): InboundMessage | undefined {
-    const from = carriedFrom.get(entry);
-    if (from === undefined || from !== (fetchedUrl ?? "")) return undefined;
-    const sig = signature(from, entry);
-    return localBuffer.find((b) => b !== entry && signature(from, b) === sig);
+    const uid = uidOf(entry);
+    if (uid === null) return undefined;
+    return localBuffer.find((b) => b !== entry && uidOf(b) === uid);
   }
   let dispatching = false;
   let stopped = false;
@@ -368,6 +377,8 @@ export function createInbox(opts: {
             // the ones behind it wait for the retry too (order): stop here from the first pass on
             break;
           }
+          // left unread: noted on the message itself, for the copy its broker may give again after a switch (#45)
+          if (keep) leftUnread.add(entry);
           // the broker switched while the handler ran: the entry went to `carried`; its id means nothing on the new
           // one (neither kept nor acknowledged). Handled (not kept), it leaves `carried` too, so check_messages does not
           // hand it out a second time (form 118 (1))
@@ -393,7 +404,7 @@ export function createInbox(opts: {
               const at = localBuffer.indexOf(entry);
               if (at !== -1) localBuffer.splice(at, 1);
               // handled but never acknowledged: the broker holds it for the name and gives it again (#45)
-              if (entry.mode !== "ping") remember(signature(fetchedUrl, entry));
+              noteHanded(entry);
             }
             continue;
           }
@@ -489,8 +500,6 @@ export function createInbox(opts: {
       // (form 117 (2), M4 decision 1)
       switchCount++;
       const moved = localBuffer.filter((m) => m.mode !== "ping");
-      // `fetchedUrl` is still the old broker's here (#45)
-      for (const m of moved) carriedFrom.set(m, fetchedUrl ?? "");
       carried.push(...moved);
       carriedNotified = false;
       localBuffer.length = 0;
@@ -634,8 +643,10 @@ export function createInbox(opts: {
     if (localBuffer.length === 0 && carried.length === 0) return [];
     const ids = localBuffer.map((m) => m.id);
     if (ids.length > 0) await postAck(ids);
-    // the carried ones were never acknowledged where they came from: remembered, so they are not shown again (#45)
+    // what is handed out is remembered by uid: its acknowledge may not have reached its broker (carried: never sent;
+    // buffered: the one above may have failed), and that broker gives it again after a re-register (#45)
     for (const m of carried) noteHanded(m);
+    for (const m of localBuffer) noteHanded(m);
     const out = [...carried, ...localBuffer];
     carried.length = 0;
     carriedNotified = false;
@@ -663,7 +674,6 @@ export function createInbox(opts: {
     // old id is not acknowledged on the new broker; handled, it leaves `carried`). The move to `carried` happens in
     // the same step, before the acknowledge below awaits (form 118 (1), M6 decision 2)
     switchCount++;
-    for (const m of keep) carriedFrom.set(m, fetchedUrl ?? "");
     carried.push(...keep);
     carriedNotified = false;
     localBuffer.length = 0;
@@ -707,8 +717,8 @@ export function createInbox(opts: {
     if (messages.length === 0) return;
     // nobody read them: one the broker gives again is shown (it replaces the copy put back here) (#45)
     for (const m of messages) {
-      const from = carriedFrom.get(m);
-      if (from !== undefined) handedOut.delete(signature(from, m));
+      const uid = uidOf(m);
+      if (uid !== null) handedOut.delete(uid);
     }
     carried.unshift(...messages);
     carriedNotified = false;

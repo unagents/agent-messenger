@@ -60,6 +60,16 @@ export function newRelayId(): string {
   return randomBytes(12).toString("hex");
 }
 
+/** A new `uid` for a message (random). Made once by the broker that stores the message, persisted, and kept while the message is held for a name (#45). */
+export function newMessageUid(): string {
+  return randomBytes(16).toString("hex");
+}
+
+/** True for a `uid` this broker made. */
+export function isMessageUid(v: unknown): v is string {
+  return typeof v === "string" && /^[0-9a-f]{32}$/.test(v);
+}
+
 /**
  * In-memory peer / message store with a debounced JSON snapshot.
  *
@@ -104,7 +114,14 @@ export class BrokerState {
         // replicated peers get a fresh grace period after a restart
         if (p.origin) this.originSeen.set(p.origin, Date.now());
       }
-      this.messages = raw.messages ?? [];
+      // a message stored before `uid` existed (or with a value this broker did not make) gets one here, once (#45)
+      let mintedUid = false;
+      const withUid = (m: Message): Message => {
+        if (!m || typeof m !== "object" || isMessageUid(m.uid)) return m;
+        mintedUid = true;
+        return { ...m, uid: newMessageUid() };
+      };
+      this.messages = (raw.messages ?? []).map(withUid);
       this.nextMsgId = raw.nextMsgId ?? 1;
       let mintedRelayId = false;
       this.pending = (raw.pending ?? []).map((p) => {
@@ -119,6 +136,7 @@ export class BrokerState {
       this.held = (Array.isArray(raw.held) ? raw.held : []).filter(
         (h) => h && typeof h.name === "string" && typeof h.held_at === "string" && h.message && typeof h.message.id === "number"
       );
+      for (const h of this.held) h.message = withUid(h.message);
       // a pair whose watcher or target is no longer a peer can never fire or be cleared, so it is dropped
       this.watches = (raw.watches ?? []).filter(
         (w) =>
@@ -138,7 +156,7 @@ export class BrokerState {
       for (const sp of raw.protocols ?? []) {
         if (sp && typeof sp.name === "string" && typeof sp.version === "string") this.protocols.set(`${sp.name}@${sp.version}`, sp);
       }
-      if (mintedRelayId) this.saveNow();
+      if (mintedRelayId || mintedUid) this.saveNow();
       log.info(
         `Loaded state from ${this.file} (${this.peers.size} peer(s), ${this.messages.length} message(s)${this.protocols.size ? `, ${this.protocols.size} protocol(s)` : ""})`
       );
