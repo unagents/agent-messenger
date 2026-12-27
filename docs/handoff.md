@@ -1,6 +1,34 @@
 # handoff
 
-## 2026-12-28 04 時台 JST 追記 22（統合 branch int/broker-recovery-30 の最新）: relay の独立 review（実装本体）の高 3 件を修正、回帰試験 6k・6m・6n、全体回帰
+## 2026-12-28 04 時台 JST 追記 23（統合 branch int/broker-recovery-30 の最新）: 4febd3e6 を push、PR #49 と Issue #30 の本文を 4febd3e6 に更新、sam へ判断を依頼
+
+対象: branch `int/broker-recovery-30`、worktree `wt-br-int`、PR #49（develop 向け、OPEN）。下の追記 22 の「未実施・未確認」のうち本文の項目と、「再開手順」の 1・2 は、この追記で済みました。
+
+### 実施内容と確認できた事実
+
+- 追記 22 の修正 commit は 4febd3e6 です。`git push origin int/broker-recovery-30`（force なし）で送り、`git ls-remote` で origin の branch が 4febd3e6 であること、`gh pr view 49` で PR の head が 4febd3e6 であることを確かめました。
+- PR #49 の本文に節「最新の状態（2026-12-28 JST 追記 2、4febd3e6）」を cd4dd56e の節の直前へ挿入し、Issue #30 の本文の末尾に同じ内容の節を足しました。更新後の本文を読み戻し、どちらにも 4febd3e6 の行があり、cd4dd56e の節が残っていることを確かめました。元の本文は `/tmp/br-30-issues/r9-pr49.md`・`r9-30.md` にあります（/tmp なので再起動で消えます）。
+- この追記の commit は `docs/handoff.md` だけを変更します。コードの最新は 4febd3e6 のままです。
+- agent-messenger で `sam` へ、下の「残作業」の 2 点の判断を依頼しました（返信は未受信）。
+
+### テスト・検証
+
+- この追記では試験を実行していません。回帰は追記 22 のとおりです（4febd3e6 の source と試験の内容で、commit 前の作業ツリーで実行）。4febd3e6 の commit 後に試験を再実行してはいません。
+
+### 残作業・阻害要因
+
+- 4febd3e6 を対象にした独立 review は行っていません。
+- sam の判断待ち: (a) 旧版 broker（`/relay-messages` が 404）への迂回で、受理されたが応答が失われた 1 件が再試行で重複し得る点、(b) 受け側で message がどこにも残らず `relayKeys` の 4000 件から落ちた後の再試行が新規として受理される点。
+- `items` の不一致の後も fallback の process が動き続けることを process 全体で見る試験は無く、`docs/broker-operations.md` に `items: null` の扱いは書いていません。
+- 子 Issue #31〜#35 の本文とチェックは追記 21 の時点のままです。Issue #30 の終了条件 4・5 は未チェックです。
+
+### 再開手順
+
+1. `cd wt-br-int && git status -sb && git log --oneline -3` で、この追記の commit が先頭にあり、origin と一致していることを確かめる。
+2. agent-messenger の `check_messages` で sam の返信を読み、(a)(b) の判断に従う。
+3. 必要なら `relay.ts` 170〜215 行と `handlers.ts` の `relaySeen` を対象に、4febd3e6 の独立 review を行う。
+
+## 2026-12-28 04 時台 JST 追記 22（当時の記録。上の追記 23 が最新）: relay の独立 review（実装本体）の高 3 件を修正、回帰試験 6k・6m・6n、全体回帰
 
 対象: branch `int/broker-recovery-30`、worktree `wt-br-int`、PR #49（develop 向け）。下の追記 21 以前は当時の記録です。
 
