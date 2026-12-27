@@ -1,6 +1,36 @@
 # handoff
 
-## 2026-12-27 Issue #32 [BR-D] 再登録の世代境界
+## 2026-12-27 JST 夕方 追記（この節が最新）: Issue #32 レビュー修正 a60fba4（子 PR #42）
+
+対象: worktree `wt-br-d-reregister-32`、branch `br/br-d-reregister-32`。
+
+### 実施内容
+- a60fba4: `packages/core/src/inbox.ts` の `pollOnce` と `checkMessagesOnce` で、await の前に取った broker URL と peer id を各 await の後に検査する。変わっていたら、古い登録の応答は ACK せずに退避し（次の取得で carried として読める）、新しい登録で取り直す。`/poll-messages` と `/get-buffered-messages` は await 前に取った peer id で呼ぶ。`checkMessagesOnce` の取り直しは回数に上限がある。
+- 変更ファイル（28860e5 との差分、369 行追加 15 行削除）: `packages/core/src/inbox.ts`（106 行変更）、`packages/core/test/inbox-reregister-inflight.test.ts`（新規 278 行）。
+- 公開 export の追加なし。`packages/broker`、`packages/protocol`、`packages/client` は変更なし。
+
+### 調査結果（修正前の対照）
+- inbox.ts を 28860e5 の内容に戻して新規試験 12 件を実行: 8 件失敗、4 件通過。
+- 失敗した 8 件: handler ありで応答保留中に peer id／broker URL が変わる 4 件、`the old state does not drop the new message with the same number` の 2 件、`the old answer is carried, not acknowledged on the new registration` の 2 件。既存の直列化（`exclusive`）では防がれていなかった。
+- 通過した 4 件: handler なしで peer id／broker URL が変わる場合（新着が poll 経由・buffered 経由）。修正前から通る対照として残した。
+
+### テスト・検証（a60fba4 の内容で実行）
+- `npm run typecheck` exit 0、`npm run build` exit 0。
+- `packages/core` の vitest: 23 ファイル 188 件通過（基準 28860e5 は 22 ファイル 176 件）。
+- ルート `npm test` exit 0。vitest 集計は 20 ファイル 243 件、3 ファイル 36 件、52 ファイル 449 件、23 ファイル 188 件、8 ファイル 78 件、4 ファイル 44 件。
+- `inbox-reregister-inflight.test.ts` と `inbox-reregister.test.ts` を 3 回、すべて exit 0。
+- 試験後の残留プロセスなし（pgrep で確認）。
+
+### 未実施・未確認
+- a60fba4 の独立した再レビュー。
+- 実 broker・別ホストでの確認（試験は fake broker のみ）。Perry native build、Node 配布物での実行。
+- #31 のレビュー修正（`br/br-e-rejoin-31` の e05adc9）はこの branch に入っていない。統合 branch への合流も未実施。
+
+### 再開手順
+1. `git ls-remote --heads` で `br/br-d-reregister-32` の GitHub 側 SHA がローカル HEAD と一致するか確かめる。
+2. sam-http の指示に従って統合 branch へ合流し、合流後に build・typecheck・`npm test` を実行する。
+
+## 2026-12-27 Issue #32 [BR-D] 再登録の世代境界（当時の記録。上の節が最新）
 
 - 対象: worktree `wt-br-d-reregister-32` / branch `br/br-d-reregister-32` / 基点 0f4af0e。
 - 実施: 同じ broker URL で peer id だけ変わる再登録を、inbox の URL 切替と同じ境界にした。`doneIds` / `ackPending` を捨て、未 ACK は carried へ移す。送信中の `/acknowledge-messages` は送信開始時の peer id を使い、失敗しても置き換わった id には保持しない。
