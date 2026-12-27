@@ -1,6 +1,50 @@
 # handoff
 
-## 2026-12-28 04 時台 JST 追記 23（統合 branch int/broker-recovery-30 の最新）: 4febd3e6 を push、PR #49 と Issue #30 の本文を 4febd3e6 に更新、sam へ判断を依頼
+## 2026-12-28 04 時台 JST 追記 24（統合 branch int/broker-recovery-30 の最新）: sam の判断 (a)(b) を文書と試験で明示、4febd3e6 の独立 review、未チェック条件と試験の照合、最終候補 f1121828
+
+対象: branch `int/broker-recovery-30`、worktree `wt-br-int`、PR #49（develop 向け、OPEN）。下の追記 23 以前は当時の記録です。
+
+### sam の判断（agent-messenger、2026-12-28 04:11 JST 受信）
+
+- (a) 旧版 broker（`/relay-messages` が 404）への迂回は残す。受理後に応答が失われると重複し得ることを文書と試験で明示する。
+- (b) `relayKeys` の 4000 件の有界記録は維持する。消費済みで記録からも落ちた後は重複抑止の保証外と明記する。無期限保持・新 DB は範囲外。
+- 最終候補の SHA・検証結果・残る条件を 1 回報告して終える。merge の判断は sam。
+
+### 実施内容と確認できた事実
+
+- afe4822: `docs/broker-operations.md` の「既存版との互換」に (a)(b) と `items: null` の扱いを書き、`rejoin.test.ts` に 6o（旧版相手が受理した後に応答が失われると、再試行で同じ message がもう一度届く）を足しました。
+- 4febd3e6 を対象に独立 review を 1 回行いました（読み取り専用）。結果は高 0・中 1・低 1 です。中 1 件（6m が例外経路の保存予約を見ていない）は f1121828 で 6m に assert を足して対応しました。低 1 件は対応していません。
+- 最終候補のコード SHA は f1121828 です。4febd3e6 からの差分は `docs/broker-operations.md`・`docs/handoff.md`・`packages/broker/test/rejoin.test.ts` だけで、source の変更はありません（`git diff --stat 4febd3e6 HEAD` で確認）。この追記の commit は `docs/handoff.md` だけを変更します。
+- `origin/master` は 27c509cd、`origin/develop` は b5e6081c。f1121828 は master より 123 commit 先で、develop に対して遅れは 0 です。
+
+### テスト・検証
+
+- f1121828（作業ツリーに変更なし）で broker の `npx vitest run`: 終了コード 0、21 ファイル 271 件合格。`npm run typecheck`: 終了コード 0。ログは `/tmp/br-30-issues/r10-broker-test.log`・`r10-typecheck.log`（/tmp なので再起動で消えます）。
+- 全 workspace の `npm run build`・`npm test` は f1121828 では実行していません。最後の全体回帰は追記 22 のもの（4febd3e6 の内容、失敗 0）です。そのログ `r8-test.log` では、`host-recovery-stdio`・`host-distinct-stdio`・`host-recovery-web`・`web-e2e`・`web-events`・`web-events-gap`・`web-events-spec-diff`・`web-http`・`web-http-query`・`web-reconnect`・`web-webhook`・`attach-http-real`・`attach-events`・`events`・`core-events`・`spec-events`・`stdio-confirm` の各試験 file が合格、nuxt は 10 ファイル 81 件合格でした。
+
+### 未チェック条件と試験の照合（チェックは付けていません。判断は sam）
+
+- #31-2（relay 失敗で状態保持・自己終了しない、再試行で二重配信なし）: `rejoin.test.ts` の 2（受理されるまで fallback が生き、受理後に終了、受理 1 件）、5 と 6d（応答喪失で手元に残り、再試行後も受理は 1 件）、6e（部分受理で pending が残る）、`fallback.test.ts`「keeps running and retries when the discovered broker refuses the relay」（`alive()` が true、message が残る）。**条件文の「held の回収」は満たしていません**。held は relay しない契約で（5c、`docs/broker-operations.md`）、回収は保証しないと文書に書いています。
+- #31-3: 別 token は 3（relay 0 回、fallback は生存、message は残る）、遅延 sync は 3b、旧 broker 混在は 6e・6k・6m・6o。「再復旧」を題名に持つ専用の試験は検索では見つからず、照合できていません。
+- #32-1: 同時発生で再登録 1 回は `reresolve-silent`・`reresolve-double`・`reresolve-double2`（client）。長期断後の名前・summary・protocol・未読の回復を見る assert は、この回では照合できていません。
+- #34-3: `close-no-spawn.test.ts`（expect 6 件）があります。Node / Perry 配布の適用経路は確認していません。
+- #35-1（旧実装での再現の証拠）: この回では照合していません。
+- #30-4: 統合 branch 上の該当試験は上のとおり合格です。master（27c509cd）そのものでの回帰は実行していません。native 版、macOS 以外、別の物理 host をまたぐ構成は確認していません。
+- #30-5: 移行・戻し方は `docs/broker-operations.md`「指定した broker の方針の設定・移行・戻し方（Issue #30）」にあります。
+
+### 残作業・阻害要因
+
+- PR #49 と Issue #30 の本文は 4febd3e6 の記述のままです（f1121828 の節は足していません）。
+- 子 Issue と #30 のチェック、merge は sam の判断待ちです。
+- 上の照合で「照合できていません」「確認していません」とした項目。
+
+### 再開手順
+
+1. `cd wt-br-int && git status -sb && git log --oneline -4` で、この追記の commit が先頭にあり origin と一致していることを確かめる。
+2. agent-messenger の `check_messages` で sam の返信を読み、その判断に従う。
+3. 本文の更新を求められたら、PR #49 と Issue #30 に f1121828 の節を足して読み戻す。
+
+## 2026-12-28 04 時台 JST 追記 23（当時の記録。上の追記 24 が最新）: 4febd3e6 を push、PR #49 と Issue #30 の本文を 4febd3e6 に更新、sam へ判断を依頼
 
 対象: branch `int/broker-recovery-30`、worktree `wt-br-int`、PR #49（develop 向け、OPEN）。下の追記 22 の「未実施・未確認」のうち本文の項目と、「再開手順」の 1・2 は、この追記で済みました。
 
