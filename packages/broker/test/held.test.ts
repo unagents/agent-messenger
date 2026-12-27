@@ -168,6 +168,87 @@ describe("broker-held-messages (design msg-hold)", () => {
     expect(state.messages).toHaveLength(1);
   });
 
+  test("over the limit: one notice per sender and name, message ids ascending", () => {
+    const { h, state } = make({ heldMaxPerName: 1 });
+    const a = reg(h, 1, "alice");
+    const b = reg(h, 2, "bob");
+    const s1 = reg(h, 3, "sam");
+    const s2 = reg(h, 4, "tom");
+    const from = (id: string, to: string, text: string) => (h.sendMessage({ from_id: id, from_name: "x", to, text }) as any).message_id as number;
+    const r1 = from(s1, "alice", "1");
+    const r2 = from(s2, "alice", "2");
+    const r3 = from(s1, "alice", "3");
+    const r4 = from(s1, "alice", "4");
+    const r5 = from(s1, "bob", "5");
+    const r6 = from(s1, "bob", "6");
+    h.unregister({ id: a });
+    expect(state.held.map((x) => x.message.id)).toEqual([r4]);
+    expect(mine(state, s1).map((m) => [m.from_id, m.mode])).toEqual([["broker", "push"]]);
+    expect(mine(state, s1)[0]!.text).toContain(`宛先なし: alice 宛てに残していた未開封のメッセージ 2 件（message_id ${r1}, ${r3}）`);
+    expect(mine(state, s2)).toHaveLength(1);
+    expect(mine(state, s2)[0]!.text).toContain(`宛先なし: alice 宛てに残していた未開封のメッセージ 1 件（message_id ${r2}）`);
+    h.unregister({ id: b });
+    expect(state.held.map((x) => x.message.id).sort((x, y) => x - y)).toEqual([r4, r6]);
+    expect(mine(state, s1)).toHaveLength(2);
+    expect(mine(state, s1)[1]!.text).toContain(`宛先なし: bob 宛てに残していた未開封のメッセージ 1 件（message_id ${r5}）`);
+    expect(mine(state, s2)).toHaveLength(1);
+  });
+
+  test("limits by bytes and in total tell the sender as well", () => {
+    const one = make({ heldMaxBytesPerName: 10 });
+    const a = reg(one.h, 1, "alice");
+    const s = reg(one.h, 2, "sam");
+    const r1 = (one.h.sendMessage({ from_id: s, from_name: "sam", to: "alice", text: "aaaaaa" }) as any).message_id;
+    one.h.sendMessage({ from_id: s, from_name: "sam", to: "alice", text: "bbbbbb" });
+    one.h.unregister({ id: a });
+    expect(one.state.held.map((x) => x.message.text)).toEqual(["bbbbbb"]);
+    expect(mine(one.state, s)).toHaveLength(1);
+    expect(mine(one.state, s)[0]!.text).toContain(`宛先なし: alice 宛てに残していた未開封のメッセージ 1 件（message_id ${r1}）`);
+
+    const two = make({ heldMaxTotal: 1 });
+    const a2 = reg(two.h, 1, "alice");
+    const b2 = reg(two.h, 2, "bob");
+    const s2 = reg(two.h, 3, "sam");
+    const q1 = (two.h.sendMessage({ from_id: s2, from_name: "sam", to: "alice", text: "a1" }) as any).message_id;
+    two.h.sendMessage({ from_id: s2, from_name: "sam", to: "bob", text: "b1" });
+    two.h.unregister({ id: a2 });
+    expect(mine(two.state, s2)).toHaveLength(0);
+    two.h.unregister({ id: b2 });
+    expect(two.state.held.map((x) => x.message.text)).toEqual(["b1"]);
+    expect(mine(two.state, s2)).toHaveLength(1);
+    expect(mine(two.state, s2)[0]!.text).toContain(`宛先なし: alice 宛てに残していた未開封のメッセージ 1 件（message_id ${q1}）`);
+  });
+
+  test("no chain: a held broker notice that expires, and a message whose sender is gone, give no notice", () => {
+    vi.useFakeTimers();
+    const { h, state } = make({ heldTtlMs: 1000 });
+    const a = reg(h, 1, "alice");
+    const s = reg(h, 2, "sam");
+    h.sendMessage({ from_id: s, from_name: "sam", to: "alice", text: "x" });
+    h.unregister({ id: a });
+    vi.advanceTimersByTime(2000);
+    h.cleanStalePeers();
+    expect(mine(state, s).map((m) => m.from_id)).toEqual(["broker"]);
+    h.unregister({ id: s }); // the notice itself is now held for "sam"
+    expect(state.messages).toHaveLength(0);
+    expect(state.held.map((x) => [x.name, x.message.from_id])).toEqual([["sam", "broker"]]);
+    vi.advanceTimersByTime(2000);
+    h.cleanStalePeers();
+    expect(state.held).toHaveLength(0);
+    expect(state.messages).toHaveLength(0);
+
+    const a2 = reg(h, 3, "alice");
+    const s2 = reg(h, 4, "sam");
+    h.sendMessage({ from_id: s2, from_name: "sam", to: "alice", text: "y" });
+    h.unregister({ id: a2 });
+    h.unregister({ id: s2 });
+    expect(state.held).toHaveLength(1);
+    vi.advanceTimersByTime(2000);
+    h.cleanStalePeers();
+    expect(state.held).toHaveLength(0);
+    expect(state.messages).toHaveLength(0);
+  });
+
   test("default TTL is 12 hours", () => {
     vi.useFakeTimers();
     const { h, state } = make();
