@@ -1,6 +1,46 @@
 # handoff
 
-## 2026-12-27 JST 夜 追記（統合 branch の最新。この節が最新）: #36 を PR #44 で int/broker-recovery-30 へ合流
+## 2026-12-27 JST 夜 追記（#37 子 branch の最新。統合 branch の最新は下の節）: #37 隔離 E2E の初版と、未読の重複 1 点（br/br-g-e2e-37）
+
+対象: worktree `wt-br-g-e2e-37`、branch `br/br-g-e2e-37`、HEAD bf0d546。この追記と試験ファイルは未 commit（push もしていない）。
+
+### 実施内容
+- `packages/client/test/recovery-e2e.test.ts` を新規作成した。stdio host 2 つ（rec-a・rec-b）を再起動せずに、常設 broker 稼働 → 瞬断 → 長期停止 → 全 broker 停止（fallback 起動）→ 復帰 → 再停止を通し、各段で一覧・protocol・push・pull・check を見る。結果は `RECOVERY_E2E_REPORT` の 1 行（JSON）で出す。
+- 失敗の調査用に、report へ `heldSeen`（どの check に出たか）、`fallbackStateAfterS4`、`fallbackStateInS5`（fallback の state file の中身）を足した。期待値は変えていない。
+- fallback の出力を wrapper で記録する診断は効かなかったので外した。
+- sam へ判断依頼を送った（agent-messenger、pull、返答待ちの登録あり）。
+
+### 確認できた事実
+- 試験は 1 点だけ失敗する: `expect(occurrences(everything, held)).toBeLessThanOrEqual(1)` が 2。少なくとも 4 回の実行ですべて同じ結果だった。そこまでの step 0〜5 の往復と「障害中に失敗した send が後から届かない」の判定は通っている。
+- fallback 上で受け付けた pull メッセージ `held-s3-a2b` が、rec-b の check に 2 回出る（check の 8 番目 = 常設 broker へ戻った後、11 番目 = 2 回目の fallback 上）。
+- step 4 の直後の fallback の state file（`local.json`）には、このメッセージ（id 4）が `delivered:1`・`acknowledged:0` で `messages` に残り、`held` は空、peer は 2 件だった。
+- step 5 の check の前には、同じ id 4 の `to_id` が rec-b の新しい peer id に変わっていた。peer は両 host の pid による新しい登録 2 件だけだった。
+- コードで読めたこと: client は broker の URL が変わると旧 broker の未 ACK 分を `carried` へ移し、旧 broker へは ACK しない（`packages/core/src/inbox.ts` 422〜432 行付近）。`relayUndelivered` が運ぶのは `delivered === 0` だけ。`removePeer` は名前の在る peer の未 ACK の pull・push を held へ移し、`register` の `deliverHeld` が同じ名前の次の登録へ渡す。
+- client は fallback を `<stateDir>/broker.log` へ出力をつないで起動する（`packages/core/src/broker-start.ts` の spawn）。
+- Issue #37 の本文に、重複 0 を明記した行は見つからなかった（項目 2 は「各送受信の受理と配送回数…を検証」「未配信の保存可否と回収結果を実測」）。
+
+### 推測（未確認）
+- 2 回目の fallback 上で古い登録が消えたきっかけが、同じ pid と hostname の再登録か失効かは区別していない。
+- 試験は両 host が同じ fallback の port と state file を使う構成。別ホスト 2 台で同じ重複が起きるかは確かめていない。
+
+### テスト・検証
+- `npm install` exit 0（`package-lock.json` が書き換わったので `git checkout -- package-lock.json` で戻した）、`npm run build` exit 0。
+- `npx vitest run test/recovery-e2e.test.ts`（`packages/client`）: 1 件中 1 件失敗（上の 1 点）。
+- 診断を外した後: `npm run typecheck` exit 0。同じ試験の再実行は 1 件中 1 件失敗（同じ 1 点、`heldSeen.checksB` は 8 と 11）。この回の実測は、瞬断から到達まで 593 ms、長期停止から代替 broker まで 7536 ms、全停止から fallback まで 8226 ms（fallback の起動 1 回）、復帰まで 8764 ms、再停止から fallback まで 8025 ms（猶予 6000 ms の設定）。
+- 未実施: ルートの `npm test`。
+
+### 未実施・残作業
+- 重複の扱いの決定（sam の返答待ち）。選択肢は A: 不具合として期待値を維持し修正は別 Issue、B: 既知の制約として実測を記録、C: #37 の中で修正。
+- #37 終了条件 1 の猶予・backoff・起動回数の記録の整理、項目 2 の Events 通知と ACK 世代の検証の点検、項目 3（strict、autoStartBroker=false、異 token / 401 / 403、閉鎖、stale discovery、port 競合の否定試験）、項目 4（build / typecheck / npm test、OS / Native 別実測、mesh / Web 回帰）。いずれも未着手または未点検。
+- Web MCP・SDK / Nuxt・実配布形態での検査、独立レビュー、commit、push、PR、branch の Issue Development への紐付け。
+
+### 再開手順
+1. `check_messages` で sam の返答を読む。返答が無ければ src と期待値は変えない。
+2. `cd wt-br-g-e2e-37 && git status --short` で、未 commit が試験ファイルとこの文書だけであることを確かめる。
+3. `cd packages/client && npx vitest run test/recovery-e2e.test.ts` を実行し、`RECOVERY_E2E_REPORT` の `heldSeen`・`fallbackStateAfterS4`・`fallbackStateInS5` を読む。
+4. sam の判断に従って試験を確定し、項目 3 の否定試験へ進む。
+
+## 2026-12-27 JST 夜 追記（統合 branch の最新。#37 子 branch の最新は上の節）: #36 を PR #44 で int/broker-recovery-30 へ合流
 
 対象: worktree `wt-br-int`、branch `int/broker-recovery-30`。この追記は merge commit a273c32 の次の文書 commit に入っている。
 
