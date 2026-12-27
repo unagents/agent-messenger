@@ -2,6 +2,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import {
   BROKER_CMD_ENV,
+  BROKER_POLICY_ENV,
   CLIENT_STATE_ENV,
   DEFAULT_BROKER_CMD,
   DEFAULT_DISCOVERY_PORT,
@@ -43,6 +44,37 @@ export interface ClientConfig {
   /** Time the previous broker URL is retried after a failure before re-resolving (`AGENT_MESSENGER_GRACE_MS`, default 30000). */
   graceMs: number;
   brokerCmd: string;
+  /** What to do when a named broker does not answer (`AGENT_MESSENGER_BROKER_POLICY`); unset = `strict`. See `BrokerPolicy`. */
+  brokerPolicy?: BrokerPolicy;
+}
+
+/**
+ * Policy for a named broker (set_broker pin, `AGENT_MESSENGER_HOST`, `options.brokers`) that does not answer (Issue #35).
+ *
+ * - `strict` (default, the behaviour before the setting existed): the named broker is the only one. It is retried;
+ *   discovery and the local fallback are not taken instead of it (a pin from set_broker after connect is still
+ *   given up after the grace period, as before).
+ * - `preferred`: the named brokers come first, in the order pin, env, `options.brokers` (written order). One that
+ *   does not answer `/health` is skipped; when none answers, the resolution goes on to the saved choice, discovery
+ *   and the local step (started only where `autoStartBroker` allows it). A named broker that answers 401 / 403, or
+ *   something that is not a broker's health, is alive and not ours to go around: UNAUTHORIZED / BROKER_UNREACHABLE.
+ *   The client stays on the broker it moved to until that one fails (or set_broker): a named broker that comes back
+ *   is not switched to by itself; the next resolution starts from the named brokers again.
+ *
+ * Priority: `MessengerClientOptions.brokerPolicy`, then the env variable, then `strict`.
+ */
+export type BrokerPolicy = "strict" | "preferred";
+
+/** Policy from env; an unknown value is `strict`, with a warning to `log` (stderr without one). */
+function brokerPolicy(raw: string | undefined, log?: (msg: string) => void): BrokerPolicy {
+  const v = (raw ?? "").trim().toLowerCase();
+  if (v === "preferred") return "preferred";
+  if (v !== "" && v !== "strict") {
+    const msg = `${BROKER_POLICY_ENV} must be strict or preferred; using strict`;
+    if (log) log(msg);
+    else process.stderr.write(`agent-messenger: ${msg}\n`);
+  }
+  return "strict";
 }
 
 /** Upper bound of the heartbeat interval set by env (design 形87): a name mark's wait gets at least one heartbeat. */
@@ -82,6 +114,7 @@ export function loadConfig(env: Env, log?: (msg: string) => void): ClientConfig 
     heartbeatIntervalMs: heartbeatInterval(env[ENV.HEARTBEAT_MS], log),
     graceMs: parseInt(env[GRACE_MS_ENV] ?? String(DEFAULT_GRACE_MS), 10),
     brokerCmd: env[BROKER_CMD_ENV] ?? DEFAULT_BROKER_CMD,
+    brokerPolicy: brokerPolicy(env[BROKER_POLICY_ENV], log),
   };
 }
 

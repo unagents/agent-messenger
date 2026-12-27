@@ -85,6 +85,7 @@ claude --dangerously-load-development-channels plugin:messenger@agent-messenger
 | `AGENT_MESSENGER_CLIENT_STATE` | `~/.agent-messenger/client.json` | client の保存した接続先（`set_broker(url, persist: true)` が書く） |
 | `AGENT_MESSENGER_CONFIG` | `~/.agent-messenger/config.json` | 旧 broker 一覧の設定ファイル（0.12.0 で廃止予定。broker は読まない） |
 | `AGENT_MESSENGER_GRACE_MS` | `30000` | broker に繋がらなくなってから、同じ URL を再試行し続ける猶予（過ぎたら再解決） |
+| `AGENT_MESSENGER_BROKER_POLICY` | `strict` | 指定した broker（`set_broker` の固定、`AGENT_MESSENGER_HOST`、ライブラリの `brokers`）が応答しない時の扱い。`strict` = 指定先だけを使う（従来どおり）。`preferred` = 指定先を優先し、どれも応答しない時だけ保存済み・発見・ローカルへ進む。`strict` / `preferred` 以外の値は警告を出して `strict`。ライブラリの `brokerPolicy` option が優先（詳細は `docs/broker-operations.md`） |
 
 ### broker
 

@@ -452,3 +452,135 @@ describe("named broker (形123)", () => {
     expect((await client.getBroker()).url).toBe(b.url);
   });
 });
+
+// Issue #35: policy for a named broker that does not answer. strict (default) = as before; preferred = go on when
+// no named broker answers. Startup and running are checked separately, each with its strict counterpart.
+describe("broker policy (Issue #35)", () => {
+  const HB = { AGENT_MESSENGER_HOST: "10.0.0.1", AGENT_MESSENGER_HEARTBEAT_MS: "100" };
+  const PREF = { ...HB, AGENT_MESSENGER_BROKER_POLICY: "preferred" };
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const until = async (f: () => Promise<boolean>, ms = 8000) => {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      if (await f()) return true;
+      await wait(100);
+    }
+    return false;
+  };
+
+  it("startup, strict: env broker down, a live saved broker: BROKER_UNREACHABLE, the saved broker is not taken", async () => {
+    const [a, b] = [A(), B()];
+    a.up = false;
+    await expect(start([a, b], HB, {}, b.url)).rejects.toMatchObject({ code: "BROKER_UNREACHABLE" });
+    expect(b.calls).not.toContain("/register");
+  });
+
+  it("startup, preferred: env broker down, a live saved broker: the saved broker is taken", async () => {
+    const [a, b] = [A(), B()];
+    a.up = false;
+    const { client } = await start([a, b], PREF, {}, b.url);
+    expect((await client.getBroker()).url).toBe(b.url);
+  });
+
+  it("running, strict: the env broker stops: the client stays on it past the grace period", async () => {
+    const [a, b] = [A(), B()];
+    const { client, logs } = await start([a, b], HB, {}, b.url);
+    a.up = false;
+    await wait(1500); // grace 300 ms, several re-resolves
+    expect(logs.some((l) => /re-?resolv/i.test(l))).toBe(true);
+    expect((await client.getBroker()).url).toBe(a.url);
+    expect(b.calls).not.toContain("/register");
+  }, 15000);
+
+  it("running, preferred: the env broker stops: the client moves on after the grace period and does not hop back by itself", async () => {
+    const [a, b] = [A(), B()];
+    const { client } = await start([a, b], PREF, {}, b.url);
+    expect((await client.getBroker()).url).toBe(a.url);
+    a.up = false;
+    expect(await until(async () => (await client.getBroker()).url === b.url)).toBe(true);
+    expect(b.calls).toContain("/register");
+    const registersA = a.calls.filter((c) => c === "/register").length;
+    a.up = true; // the named broker is back: no switch while the current one works
+    await wait(800);
+    expect((await client.getBroker()).url).toBe(b.url);
+    expect(a.calls.filter((c) => c === "/register").length).toBe(registersA);
+  }, 15000);
+
+  it("running, preferred: a pin from before connect that stops is gone around (env broker alive)", async () => {
+    const a = A();
+    const eb = await withEvents("B"); // a pin from before connect needs /events on the pinned broker
+    stops.push(eb.stop);
+    const b = eb.fb;
+    const { client } = await start([a, b], PREF, { startup: { pin: b.url } });
+    expect((await client.getBroker()).url).toBe(b.url);
+    b.up = false;
+    eb.cut();
+    expect(await until(async () => (await client.getBroker()).url === a.url)).toBe(true);
+    expect(a.calls).toContain("/register");
+  }, 15000);
+
+  it("running, preferred: options.brokers all down: discovery off, autoStartBroker false: no local broker is started", async () => {
+    const a = A();
+    const mdir = mkdtempSync(join(tmpdir(), "am-policy-marker-"));
+    dirs.push(mdir);
+    const marker = join(mdir, "started");
+    const { logs } = await start([a], { AGENT_MESSENGER_HEARTBEAT_MS: "100", AGENT_MESSENGER_BROKER_POLICY: "preferred", AGENT_MESSENGER_PORT: "47935", AGENT_MESSENGER_BROKER_CMD: `touch ${marker}` }, { brokers: [a.url] });
+    a.up = false;
+    await wait(1500);
+    expect(logs.some((l) => /re-?resolv/i.test(l))).toBe(true);
+    expect(logs.some((l) => l.includes("Starting local broker"))).toBe(false);
+    expect(existsSync(marker)).toBe(false);
+  }, 15000);
+
+  it("running, preferred with autoStartBroker true: no named broker answers: the local broker command is run", async () => {
+    const a = A();
+    const mdir = mkdtempSync(join(tmpdir(), "am-policy-marker-"));
+    dirs.push(mdir);
+    const marker = join(mdir, "started");
+    const env = { AGENT_MESSENGER_HEARTBEAT_MS: "100", AGENT_MESSENGER_PORT: "47936", AGENT_MESSENGER_BROKER_CMD: `touch ${marker}` };
+    await start([a], { ...env, AGENT_MESSENGER_BROKER_POLICY: "preferred" }, { brokers: [a.url], autoStartBroker: true });
+    a.up = false;
+    expect(await until(async () => existsSync(marker), 10000)).toBe(true);
+  }, 20000);
+
+  it("running, strict with autoStartBroker true: options.brokers down: the local broker command is not run", async () => {
+    const a = A();
+    const mdir = mkdtempSync(join(tmpdir(), "am-policy-marker-"));
+    dirs.push(mdir);
+    const marker = join(mdir, "started");
+    await start([a], { AGENT_MESSENGER_HEARTBEAT_MS: "100", AGENT_MESSENGER_PORT: "47937", AGENT_MESSENGER_BROKER_CMD: `touch ${marker}` }, { brokers: [a.url], autoStartBroker: true });
+    a.up = false;
+    await wait(1500);
+    expect(existsSync(marker)).toBe(false);
+  }, 15000);
+
+  it("running, preferred: the env broker answers /health with 401: not gone around", async () => {
+    const [a, b] = [A(), B()];
+    const net = netClient([a, b]);
+    let refuse = false;
+    const bc = {
+      ...net,
+      probe: async (u: string) => {
+        if (refuse && u === a.url) return { kind: "unauthorized", status: 401 };
+        const h = await net.health(u);
+        return h ? { kind: "ok", health: h } : { kind: "unreachable" };
+      },
+    };
+    const { client } = await start([a, b], PREF, { brokerClient: bc } as never, b.url);
+    expect((await client.getBroker()).url).toBe(a.url);
+    refuse = true;
+    a.up = false; // posts fail, /health says 401
+    await wait(1500);
+    expect((await client.getBroker()).url).toBe(a.url);
+    expect(b.calls).not.toContain("/register");
+  }, 15000);
+
+  it("preferred: after close() nothing is resolved or registered any more", async () => {
+    const [a, b] = [A(), B()];
+    const { client } = await start([a, b], PREF, {}, b.url);
+    await client.close();
+    a.up = false;
+    await wait(1000);
+    expect(b.calls).not.toContain("/register");
+  }, 15000);
+});
