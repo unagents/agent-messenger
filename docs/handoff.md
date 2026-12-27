@@ -1,6 +1,45 @@
 # handoff
 
-## 2026-12-27 JST 夜 追記 9（#37 子 branch の最新）: #45（PR #46）の合流後に #37 の復旧 E2E を再試験して通過（br/br-g-e2e-37）
+## 2026-12-27 JST 夜 追記 10（#37 子 branch の最新）: #37 終了条件 3 の否定試験を実プロセスで追加（br/br-g-e2e-37）
+
+対象: worktree `wt-br-g-e2e-37`、branch `br/br-g-e2e-37`。この追記の直前の head は 4b390cf（GitHub へ push 済み）。この追記と試験ファイルの commit の push の有無は `git ls-remote` で確かめること。
+
+### 実施内容
+- `packages/client/test/negative-e2e.test.ts` を新規に追加した（11 件）。実装（src）は変えていない。既存試験の期待値も変えていない。
+- 構成: 実プロセスの broker（`packages/broker/dist/main.mjs`）と実プロセスの stdio host（`packages/client/dist/main.mjs`）。port は OS が選んだ空き port、state は試験ごとの一時 directory、loopback のみ。discovery は試験が持つ UDP socket を明示の送信先にした（broadcast なし）。autoStartBroker=false だけは stdio host に切替手段が無いため、library client（core）と実 broker で検査した。
+- 11 件の内訳: strict（既定）、preferred の対照、異 token（strict / preferred）、`/health` 401、`/health` 403、閉鎖 port、port 競合、autoStartBroker=false、stale discovery のみ、stale discovery と生きている broker の併存。
+
+### テスト・検証（4b390cf + 未 commit の試験ファイルで実行）
+- `packages/client` で `npx vitest run test/negative-e2e.test.ts`: 9 件の版を 1 回（9 件通過）、11 件の版を 4 回（4 回とも 11 件通過）。各回の後に `pgrep` で試験由来のプロセスが残っていないことを確かめた。
+- `packages/client` の `npm run typecheck` exit 0、ルートの `npm run typecheck` exit 0。
+- ルートの `npm test` を 1 回: exit 0。257・55・465・320・81・44 件が通過、失敗 0（client は 454 件から 465 件へ）。
+- 試験ファイルの追加後に `npm run build` はやり直していない（dist は 1e7da3b で build したもの。src は変えていない）。
+
+### 実測値（11 件の版 4 回の範囲）
+- strict: 指名した broker の停止後、観測した約 10.2〜12.0 秒の間 host は同じ broker に留まり、別の生きている broker へ登録しなかった。失敗する broker 起動コマンドの実行は計 2 回。broker の復帰後、同じ host が 80〜135 ms で再び使えた。
+- preferred の対照: 同じ場面で約 1.55〜1.58 秒で別の broker へ移った。起動 0 回。
+- 異 token（strict / preferred）: host は exit 1、83〜91 ms、起動 0 回。stderr は `/register` の 401 で、状態表示の符号は `UNKNOWN: Broker error (/register): 401`（`UNAUTHORIZED` ではない）。期待値はこの実測に合わせており、符号の妥当性は判断していない。
+- `/health` 401・403: host は exit 1、36〜40 ms、起動 0 回、偽 server への要求 1 回、stderr は `UNAUTHORIZED: named broker refused /health (401/403)`。
+- 閉鎖 port: exit 1、約 1.05 秒、起動コマンド 1 回、`BROKER_START_FAILED`。
+- port 競合: exit 1、約 1.06〜1.08 秒、起動コマンド 1 回、`port_in_use`。port を持つ別プログラムは残り、broker プロセスは残らない。
+- autoStartBroker=false: 接続失敗まで 1〜3 ms、起動 0 回。broker の復帰後 80〜93 ms で同じ client が再登録した。
+- stale discovery のみ: 停止済み broker を指す応答は `/health did not answer` で飛ばされ、起動コマンド 1 回の後 exit 1（約 1.35〜1.37 秒）、discovery の問い合わせ 1 回。
+- stale discovery と生きている broker: 408〜510 ms で生きている側へ登録、起動 0 回。
+
+### 未実施・未確認
+- 終了条件 3 のうち、実配布形態（native binary）・Web MCP・SDK / Nuxt での否定試験は未実施。今回は Node の stdio host と library client のみ。
+- 「閉鎖」は開始時に listener が無い場合だけを検査した。稼働中の接続を相手が閉じる場合は strict の件（broker 停止）で間接に通るだけで、個別の件は無い。
+- 異 token の 403（broker が 403 を返す経路）は実 broker に無いため、`/health` を 403 で返す偽 server でのみ検査した。
+- 終了条件 1・2・4 の残り、独立レビュー、#37 の PR 作成、Issue Development への紐付け、運用手順の差分の提出は追記 9 の「未実施・未確認」のまま（終了条件 3 の行だけがこの追記で古くなった）。
+- 親（sam）への成果報告は、この追記を書いた時点では未送信。
+
+### 再開手順
+1. `check_messages` で sam の指示を読む。
+2. `cd wt-br-g-e2e-37 && git status --short && git log --oneline -3` と `git ls-remote --heads https://github.com/unagents/agent-messenger.git br/br-g-e2e-37 int/broker-recovery-30` で、手元と GitHub の head を確かめる。
+3. `npm ci && npm run build`、`cd packages/client && npx vitest run test/negative-e2e.test.ts test/recovery-e2e.test.ts` で通過を再確認する。
+4. 終了条件 1（猶予・backoff の記録の整理）、2（Events 通知・ACK 世代の点検）、4（OS / Native 別実測、未確認項目の明記）へ進む。
+
+## 2026-12-27 JST 夜 追記 9（#37 子 branch の当時の記録。最新は上の追記 10）: #45（PR #46）の合流後に #37 の復旧 E2E を再試験して通過（br/br-g-e2e-37）
 
 対象: worktree `wt-br-g-e2e-37`、branch `br/br-g-e2e-37`。コードの head は merge commit 1e7da3b（その上はこの文書の commit）。この追記を書いた時点で GitHub の同 branch は c018ab7（未 push）。push の有無は `git ls-remote` で確かめること。
 
