@@ -10,7 +10,7 @@ import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createBrokerClient } from "../src/broker.js";
-import { startLocalBroker } from "../src/broker-start.js";
+import { startLocalBroker, startRecordPaths } from "../src/broker-start.js";
 import type { BrokerStartTiming } from "../src/broker-start.js";
 
 const SECRET = "s3cr3t-token-do-not-log";
@@ -126,7 +126,8 @@ function make(port: number, over: { cmd?: string; timing?: Partial<BrokerStartTi
       aborted: () => new Error("aborted-in-test"),
       timing: { ...FAST, ...over.timing },
     });
-  return { url, b, logs, run, lock: join(stateDir, `broker-start-${port}.lock`), fail: join(stateDir, `broker-start-${port}.fail`) };
+  const paths = startRecordPaths(stateDir, String(port));
+  return { url, b, logs, run, lock: paths.lockPath, fail: paths.failPath };
 }
 
 const caught = (p: Promise<unknown>) => p.then(() => null, (e: unknown) => e as { code?: string; reason?: string; message: string });
@@ -350,6 +351,7 @@ describe("local broker start (Issue #34)", () => {
     const err2 = await caught(held.run());
     const text = [...s.logs, ...held.logs, err?.message, err2?.message, ...readdirSync(stateDir).map((f) => readFileSync(join(stateDir, f), "utf8"))].join("\n");
     expect(text).not.toContain(SECRET);
-    expect(readdirSync(stateDir).sort()).toEqual(["broker-start-" + port + ".fail", "broker-start-" + port + ".lock", "broker.log"]);
+    const names = startRecordPaths(stateDir, String(port));
+    expect(readdirSync(stateDir).sort()).toEqual([names.failPath.split("/").pop(), names.lockPath.split("/").pop(), "broker.log"].sort());
   }, 20000);
 });

@@ -15,21 +15,27 @@ import { CodedError } from "./peer.js";
  * the broker command for a port; the others wait for that broker and use it.
  *
  * How it is kept to one:
- *  - a lock file `broker-start-<port>.lock` in the state directory, made with an exclusive create. It records the
- *    owner (pid, hostname, time, a random nonce). A lock is taken over only when its owner is gone (same hostname and
- *    the pid does not exist) or it is older than `lockStaleMs`. Nothing is ever signalled except `kill(pid, 0)`,
- *    which only asks whether the pid exists.
+ *  - a lock file `broker-start-<hostname>-<port>.lock` in the state directory, made with an exclusive create. The
+ *    hostname is this machine's, with characters that are unsafe in a file name replaced, so a state directory shared
+ *    with another host does not share the lock. It records the owner (pid, hostname, time, a random nonce). A lock is
+ *    taken over only when its owner is gone (same hostname and the pid does not exist) or it is older than
+ *    `lockStaleMs`. Nothing is ever signalled except `kill(pid, 0)`, which only asks whether the pid exists.
  *  - health is asked again after the lock is taken (another session may have started the broker meanwhile) and
  *    after the spawn. Only a `/health` answer with `status: "ok"` counts; an open port alone does not.
- *  - a failed start is recorded in `broker-start-<port>.fail`. Until its wait is over (doubling from
+ *  - a failed start is recorded in `broker-start-<hostname>-<port>.fail`. Until its wait is over (doubling from
  *    `backoffBaseMs` up to `backoffMaxMs`, with jitter), further calls of any session fail at once without a spawn.
  *    A healthy broker clears the record.
  *
  * The lock is a guard against the common race, not a proof: two sessions that both take over the same stale lock in
  * the same instant can both spawn. The port then lets only one broker listen, and both sessions use that one.
  *
- * Time: waiting for the lock ends after `lockWaitMs`, waiting for the spawned broker after `startWaitMs`
- * (each plus at most one health timeout). With the defaults a call returns or throws within about 18 seconds.
+ * Time, with the defaults, one call returns or throws within about 25 seconds (25200 ms):
+ *  - lock: the wait ends at `lockWaitMs + HEALTH_SLACK_MS` of elapsed time (10000 ms), and that check follows a health
+ *    call of up to `HEALTH_SLACK_MS` (2000 ms) — 12000 ms
+ *  - then one health call after the lock is taken, before the spawn — 2000 ms
+ *  - start: the loop condition allows `startWaitMs + HEALTH_SLACK_MS` (8000 ms); the body may still sleep `pollMs`
+ *    (200 ms) and run one health call (2000 ms) — 10200 ms
+ *  - a failed start then probes the port for 1000 ms
  *
  * The command, its environment and the log file (`<stateDir>/broker.log`) are the ones the client used before.
  * Nothing of the environment (token included) is logged or written to the lock or the failure record.
@@ -122,6 +128,19 @@ interface FailRecord {
   waitMs: number;
 }
 
+
+/** File-name token for this machine, so a shared state directory does not collide with another host's lock. */
+export function startFileToken(host: string): string {
+  const s = host.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 64);
+  return s || "host";
+}
+
+/** Lock and failure-record paths for this machine and port. */
+export function startRecordPaths(stateDir: string, port: string, host = hostname()): { lockPath: string; failPath: string } {
+  const base = `broker-start-${startFileToken(host)}-${port || "80"}`;
+  return { lockPath: join(stateDir, `${base}.lock`), failPath: join(stateDir, `${base}.fail`) };
+}
+
 const errno = (e: unknown): string | undefined => (e as { code?: string } | null)?.code;
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const jitter = (ms: number) => Math.round(ms * (0.75 + Math.random() * 0.5));
@@ -130,7 +149,7 @@ function failure(reason: BrokerStartFailure, text: string): Error {
   return Object.assign(new CodedError(`${START_FAILED}: ${text}`, START_FAILED), { reason });
 }
 
-function isBroker(h: HealthResponse | null): boolean {
+export function isBroker(h: HealthResponse | null): boolean {
   return !!h && (h as { status?: unknown }).status === "ok";
 }
 
@@ -222,9 +241,30 @@ function holds(path: string, nonce: string): boolean {
 }
 
 function release(path: string, nonce: string): void {
-  if (!holds(path, nonce)) return;
+  const seen = readLock(path);
+  if (seen?.info?.nonce !== nonce) return;
+  // same shape as removeStale: rename first, delete only if the nonce is still ours, otherwise put it back
+  const tmp = `${path}.${process.pid}.${nonce}.release`;
   try {
-    unlinkSync(path);
+    renameSync(path, tmp);
+  } catch {
+    return;
+  }
+  let raw: string | null = null;
+  try {
+    raw = readFileSync(tmp, "utf8");
+  } catch {
+    // unreadable: dropped below
+  }
+  if (raw !== null && raw !== seen.raw) {
+    try {
+      linkSync(tmp, path);
+    } catch {
+      // a newer lock exists
+    }
+  }
+  try {
+    unlinkSync(tmp);
   } catch {
     // already gone
   }
@@ -284,8 +324,7 @@ export async function startLocalBroker(o: StartLocalBrokerOptions): Promise<Star
   };
   checkAbort();
   mkdirSync(o.stateDir, { recursive: true });
-  const lockPath = join(o.stateDir, `broker-start-${port || "80"}.lock`);
-  const failPath = join(o.stateDir, `broker-start-${port || "80"}.fail`);
+  const { lockPath, failPath } = startRecordPaths(o.stateDir, port);
   const me: LockInfo = { pid: process.pid, host: hostname(), at: Date.now(), nonce: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}` };
 
   // 1. the start lock; while another session holds it, its broker may come up
