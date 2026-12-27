@@ -1,6 +1,42 @@
 # handoff
 
-## 2026-12-28 0 時台後半 JST 追記 16（#37 子 branch の最新）: 未対応だった中 2・5 と低（名前の完全一致、client state の置き場所）に対応 7a61792（br/br-g-e2e-37）
+## 2026-12-28 0 時台後半 JST 追記 17（#37 子 branch の最新）: fallback broker の後始末から pid への signal を削除し、stop file だけにした dd513cb（br/br-g-e2e-37）
+
+対象: worktree `wt-br-g-e2e-37`、branch `br/br-g-e2e-37`。試験コードの head は dd513cb（d287aab の上）。この追記の commit はその上に載る。この追記を書いた時点で GitHub の同 branch と PR #47 の head は d287aab（dd513cb 以降は未 push）。push の有無は `git ls-remote https://github.com/unagents/agent-messenger.git refs/heads/br/br-g-e2e-37` で確かめること。`origin` は Gitea の mirror なので push 先にしない。下の追記 16 以前は当時の記録で、食い違う箇所はこの節が最新。
+
+### 受けた指示（agent-messenger、sam-http、2026-12-27T15:34:55Z）
+- fallback の停止は stop file で成立しているので、`ps` 照合後の pid への SIGTERM / SIGKILL の経路を削除する。stop file で期限内に止まらなければ試験失敗として記録する。
+- 直接保持する `ChildProcess` への停止は維持する。pid の再利用を確実に排除できないまま第三者を止める経路を試験に残さない。
+- 既存 src は変えない。E2E 13 件と typecheck と必要最小の回帰を 1 回。この差分だけ最終報告する。OS / native / Web の未実証は明記したままにする。#37 完了後の親 merge は sam が判断する。
+
+### 実施内容（dd513cb。試験 2 ファイルのみ、15 行追加・76 行削除）
+- `negative-e2e.test.ts` と `recovery-e2e.test.ts` の fallback broker の後始末から、`ps` による command line の照合（`runsWrapper`・`psFailed`）と、pid file から読んだ pid への SIGTERM / SIGKILL を削除した。`execFileSync` の import も削除した。
+- 後始末は stop file を書き、記録した pid がすべて居なくなるのを最大 10 秒待つ。残っていれば signal を送らずに後始末を error にする（文言は `recorded fallback broker pid ... is still alive 10 s after the stop file was written: no signal was sent, not stopped`）。pid file は見るたびに読み直す。
+- 2 ファイルに残る `process.kill` は生死を見る signal 0（`pidGone`）だけ。`ChildProcess` を直接持つ `stop()`（SIGTERM、5 秒後に SIGKILL、さらに 5 秒後に error）は変えていない。
+- 追記 16 の「実施内容」の fallback broker の項（3 秒待って残れば SIGTERM / SIGKILL）と、「未実施・未確認」の 1 項目め（signal の経路の pid 再利用、`ps` の失敗の経路）は、この commit で対象の経路ごと無くなった。
+
+### 確認できた事実
+- dd513cb と同じ内容の作業ツリーで、ルートの `npm run typecheck` は exit 0。E2E 3 ファイル（`negative-e2e`・`recovery-e2e`・`recovery-evidence-e2e`）は 3 ファイル 13 件が通過（46.27 秒）。client package の `npx vitest run` は 57 ファイル 466 件が通過（63.55 秒）。各 1 回。
+- 各実行後、試験由来の一時 directory（`am-neg-*`・`am-recovery-*`・`am-ev-*`）とプロセス（`broker-wrapper.mjs`、この worktree の broker / client の `dist/main.mjs`）は 0。
+- `grep` で `execFileSync`・`psFailed`・`runsWrapper`・`signal("SIG` は E2E 3 ファイルに 0 件。`git diff --stat 7c6cdec HEAD -- 'packages/*/src' packages/client/test/resolve.test.ts` は空。
+- client package の実行での `negative-e2e` の実測: strict は observedMs 12010、recoveredMs 84、起動回数 2。preferred control は movedMs 1547。log は開発機の `/tmp/br-g-37-client-stoponly.log` と `/tmp/br-g-37-e2e-stoponly.log`（再起動で消え得る）。
+- PR #47 は OPEN、base `int/broker-recovery-30`、MERGEABLE / CLEAN、head d287aab（push 前に読んだ値）。
+
+### 未実施・未確認
+- ルートの `npm test`（全 package）は dd513cb では実行していない。実行したのは typecheck、E2E 3 ファイル、client package の全試験（sam の指示の「必要最小回帰」）。broker など他 package の試験は 7a61792 の時点の結果（追記 16）が最後。
+- fallback broker が stop file に従わずに 10 秒残る経路（後始末が error になる経路）は、実際に起こして試していない。その場合プロセスは残り、試験は失敗として記録される（止める手段を試験は持たない）。
+- wrapper が pid file に書く前に残る場合は検出できない（追記 16 と同じ）。
+- `stop()` の再入ガードと `p.kill` の戻り値 false の扱いは変えていない。
+- `resolve.test.ts` の失敗（追記 14）の原因は未確定のまま。この節の実行では出ていない。
+- native binary、Windows / Linux、別の物理 host 2 台、Web、既定値での所要時間は未実証のまま（追記 14）。
+- この追記を書いた時点で、dd513cb の push、PR #47 の本文への反映、sam への最終報告はまだ。済んだら下に「後から更新」の行を足す。
+
+### 次に再開する手順
+1. `git ls-remote https://github.com/unagents/agent-messenger.git refs/heads/br/br-g-e2e-37` と `git rev-parse HEAD` を比べる。GitHub が古ければ `git push https://github.com/unagents/agent-messenger.git br/br-g-e2e-37:br/br-g-e2e-37`（force なし）で送る。
+2. PR #47 の本文に dd513cb の節を足し、7a61792 の節の「残れば SIGTERM / SIGKILL」の記述が古いことを書き、読み戻す。
+3. sam (agent-messenger) へこの差分だけの最終報告を送る。送信済みなら再送しない。merge は sam が判断するので、こちらでは merge しない。
+
+## 2026-12-28 0 時台後半 JST 追記 16（#37 子 branch の当時の記録。最新は上の追記 17）: 未対応だった中 2・5 と低（名前の完全一致、client state の置き場所）に対応 7a61792（br/br-g-e2e-37）
 
 対象: worktree `wt-br-g-e2e-37`、branch `br/br-g-e2e-37`。試験コードの head は 7a61792（7c6cdec の上）。この追記の commit はその上に載る。この追記を書いた時点で GitHub の同 branch と PR #47 の head は 7c6cdec（7a61792 以降は未 push）。push の有無は `git ls-remote https://github.com/unagents/agent-messenger.git refs/heads/br/br-g-e2e-37` で確かめること。`origin` は Gitea の mirror なので push 先にしない。下の追記 15 以前は当時の記録で、食い違う箇所はこの節が最新。
 
