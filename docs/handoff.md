@@ -1,6 +1,34 @@
 # handoff
 
-## 2026-12-27 JST 夕方 追記（この節が最新）: Issue #32 レビュー修正 a60fba4（子 PR #42）
+## 2026-12-27 JST 夜 追記（この節が最新）: Issue #32 追加指摘の修正 1ec9662（子 PR #42）
+
+対象: worktree `wt-br-d-reregister-32`、branch `br/br-d-reregister-32`。
+
+### 実施内容
+- 1ec9662: `carryOverOnce` の末尾の `/acknowledge-messages` は、`registrationChanged()` が偽のときだけ送る。直前の取得が失敗した場合と、再登録が続いて取得を打ち切った場合は、`localBuffer` の ids は旧登録のものなので、新しい (URL, peer id) へ ACK しない。メッセージは `carried` に残り、`checkMessages` で読める。
+- 変更ファイル（848a864 との差分、91 行追加 3 行削除）: `packages/core/src/inbox.ts`（8 行）、`packages/core/test/inbox-reregister-inflight.test.ts`（86 行）。
+- 追加した試験は `inbox-reregister-inflight.test.ts` の「carryOver, the final acknowledge ...（#32 review 3）」の 4 件（変更なしの対照、取得の保留中に peer id が変わり取得が失敗、同じく broker URL が変わり失敗、3 回の取得すべてで登録が変わる打ち切り）。
+
+### テスト・検証（1ec9662 の内容で実行）
+- 修正前: 同ファイル 16 件中 3 件が失敗（旧登録の id 1 が新しい登録へ ACK された）。対照の 1 件は修正前から通過。
+- 修正後: `inbox-reregister-inflight.test.ts`・`inbox-reregister.test.ts`・`inbox-switch.test.ts` の 3 ファイル 29 件を 3 回、すべて exit 0。
+- `packages/core` の vitest: 23 ファイル 192 件通過。
+- `npm run build` exit 0、`npm run typecheck` exit 0、ルート `npm test` exit 0。vitest 集計は 20 ファイル 243 件、3 ファイル 36 件、52 ファイル 449 件、23 ファイル 192 件、8 ファイル 78 件、4 ファイル 44 件。
+- 試験後の残留プロセスなし（pgrep で確認）。
+
+### 未実施・未確認
+- 1ec9662 の独立した再レビュー。
+- 実 broker・別ホスト 2 台での確認（試験は fake の broker のみ）、Perry native build、Node 配布物での実行。
+- 統合 branch への合流（1ec9662 は統合 branch に入っていない。統合 branch は 0fb7152 のまま）。
+
+### 残る制約
+- 旧登録へ ACK しなかったメッセージは、旧 broker 側では未 ACK のまま残る。同じ登録へ戻った場合の再取得での重複は試験していない。
+
+### 再開手順
+1. `git ls-remote --heads` で `br/br-d-reregister-32` の GitHub 側 SHA がローカル HEAD と一致するか確かめる。
+2. sam-http の指示に従い、統合 branch `int/broker-recovery-30` へ合流し、build・typecheck・`npm test` を実行する。
+
+## 2026-12-27 JST 夕方 追記（当時の記録。上の節が最新）: Issue #32 レビュー修正 a60fba4（子 PR #42）
 
 対象: worktree `wt-br-d-reregister-32`、branch `br/br-d-reregister-32`。
 
