@@ -256,3 +256,34 @@ describe("SDK send_message / send_ping (#36)", () => {
     expect((e as CodedError).code).toBe("REQUEST_FAILED");
   });
 });
+
+describe("broker client: an answer cut short is not an answer (#36)", () => {
+  it("a 2xx that closes before the declared Content-Length arrived: requestSent is true, not a success", async () => {
+    let requests = 0;
+    const socks = new Set<Socket>();
+    const srv = createServer((x) => {
+      socks.add(x);
+      x.on("error", () => {});
+      x.once("data", () => {
+        requests++;
+        // the bytes that arrived are valid JSON by themselves, the declared length says more was to come
+        x.end('HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 40\r\nConnection: close\r\n\r\n{"ok":true}');
+      });
+    });
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    cleanups.push(
+      () =>
+        new Promise<void>((r) => {
+          for (const x of socks) x.destroy();
+          srv.close(() => r());
+        })
+    );
+    const b = createBrokerClient("");
+    b.setUrl(`http://127.0.0.1:${(srv.address() as AddressInfo).port}`);
+    const e = await caught(b.post("/send-message" as never, {} as never));
+    expect((e as Error).message).toContain("truncated HTTP response");
+    expect((e as { requestSent?: unknown }).requestSent).toBe(true);
+    expect(sendUnconfirmedText(e)).toMatch(/^SEND_UNCONFIRMED: /);
+    expect(requests).toBe(1);
+  });
+});

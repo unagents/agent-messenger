@@ -105,8 +105,8 @@ export function httpRequest(
         `Content-Length: ${Buffer.byteLength(body)}`,
       ];
       for (const k of Object.keys(headers)) lines.push(`${k}: ${headers[k]}`);
-      written = true;
       sock.write(lines.join("\r\n") + "\r\n\r\n" + body);
+      written = true;
     });
     sock.on("data", (d: Buffer) => {
       chunks.push(d);
@@ -134,7 +134,10 @@ function parseResponse(raw: Buffer): HttpResponse {
   if ((h["transfer-encoding"] ?? "").toLowerCase() === "chunked") {
     bodyBuf = dechunk(bodyBuf);
   } else if (h["content-length"] !== undefined) {
-    bodyBuf = bodyBuf.subarray(0, Number(h["content-length"]));
+    const length = Number(h["content-length"]);
+    // the connection closed before the declared body arrived: not an answer that can be read (Issue #36)
+    if (Number.isFinite(length) && bodyBuf.length < length) throw new Error(`truncated HTTP response (${bodyBuf.length} of ${length} body bytes)`);
+    bodyBuf = bodyBuf.subarray(0, length);
   }
   return { status, ok: status >= 200 && status < 300, body: bodyBuf.toString("utf8") };
 }
