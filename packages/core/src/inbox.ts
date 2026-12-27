@@ -163,15 +163,25 @@ export function createInbox(opts: {
     if (ackPending.length > MAX_DONE) ackPending.splice(0, ackPending.length - MAX_DONE);
   }
   /** Acknowledge `ids` on the broker; a failure keeps them for the next fetch. */
+  /**
+   * The live registration (broker URL, peer id) is no longer the one the last fetch used: the buffered ids, `doneIds`
+   * and the held acks belong to the old one until the next fetch makes the switch (#32).
+   */
+  function registrationChanged(): boolean {
+    if (fetchedPeerId !== null && peer.id !== fetchedPeerId) return true;
+    const url = broker.getUrl?.() ?? null;
+    return url !== null && fetchedUrl !== null && url !== fetchedUrl;
+  }
   async function postAck(ids: number[]) {
     const owner = peer.id;
-    if (!owner) return;
+    // an id of the old registration is never acknowledged on the new one: there it may name another message (#32)
+    if (!owner || registrationChanged()) return;
     for (let i = 0; i < ids.length; i++) markDone(ids[i]);
     try {
       await broker.post("/acknowledge-messages", { id: owner, message_ids: ids });
     } catch {
-      // a re-register replaced this id while the ack was in flight: do not hold it for the new registration (#32)
-      if (peer.id !== owner) return;
+      // a re-register / broker switch happened while the ack was in flight: do not hold it for the new registration (#32)
+      if (peer.id !== owner || registrationChanged()) return;
       holdAck(ids);
     }
   }
@@ -185,8 +195,8 @@ export function createInbox(opts: {
     } catch {
       return;
     }
-    // the registration changed while this retry was in flight: those ids belong to the old one (#32)
-    if (peer.id !== owner) return;
+    // the registration (peer id or broker URL) changed while this retry was in flight: those ids belong to the old one (#32)
+    if (peer.id !== owner || registrationChanged()) return;
     for (let i = 0; i < ids.length; i++) {
       const k = ackPending.indexOf(ids[i]);
       if (k !== -1) ackPending.splice(k, 1);
@@ -301,7 +311,7 @@ export function createInbox(opts: {
           if (!ok) {
             // the broker switched while the handler ran: the entry is in `carried`, its id means nothing on the new
             // one. Booking it in retryWait would hold the new broker's same id until the retry timer (up to 30 s)
-            if (switchCount !== switchSeen) continue;
+            if (switchCount !== switchSeen || registrationChanged()) continue;
             failed = true;
             retryWait.add(entry.id);
             // the ones behind it wait for the retry too (order): stop here from the first pass on
@@ -314,6 +324,15 @@ export function createInbox(opts: {
             if (!keep) {
               const at = carried.indexOf(entry);
               if (at !== -1) carried.splice(at, 1);
+            }
+            continue;
+          }
+          // the registration changed while the handler ran and no fetch has seen it yet: the id is the old one's, so it
+          // is neither kept nor acknowledged. Handled, it leaves the buffer; left unread, the next fetch carries it (#32)
+          if (registrationChanged()) {
+            if (!keep) {
+              const at = localBuffer.indexOf(entry);
+              if (at !== -1) localBuffer.splice(at, 1);
             }
             continue;
           }
@@ -369,8 +388,33 @@ export function createInbox(opts: {
     await dispatch();
   }
 
+  /** a fetch abandoned by a re-register / broker switch is started again at most this many times per call */
+  const MAX_FETCH_ROUNDS = 3;
+
+  /**
+   * Answers of a fetch the registration changed under: they belong to the old registration. They are buffered without
+   * an acknowledge and without a sender lookup (the broker may be another one now); the switch at the start of the
+   * next fetch moves them to `carried`, so they are read once and never acknowledged on the new registration (#32).
+   */
+  function stashOld(msgs: Message[]) {
+    for (let i = 0; i < msgs.length; i++) {
+      const m = msgs[i];
+      if (m.mode === "ping" || isDone(m.id) || localBuffer.some((b) => b.id === m.id)) continue;
+      pushBuffer({ ...m, from_hostname: m.from_hostname ?? "", from_summary: "", from_cwd: "" });
+    }
+  }
+
   async function pollOnce(push: boolean) {
-    if (stopped || !peer.id) return;
+    // a round abandoned by a registration change is run again: the next one starts with the switch (bounded; what is
+    // left after the last round waits for the next fetch)
+    for (let round = 0; round < MAX_FETCH_ROUNDS; round++) {
+      if (await pollRound(push)) return;
+    }
+  }
+
+  /** One fetch. Resolves false when the registration changed while it awaited the broker (nothing acknowledged after that). */
+  async function pollRound(push: boolean): Promise<boolean> {
+    if (stopped || !peer.id) return true;
     const url = broker.getUrl?.() ?? null;
     const peerId = peer.id;
     const urlChanged = url !== null && fetchedUrl !== null && url !== fetchedUrl;
@@ -401,18 +445,38 @@ export function createInbox(opts: {
     if (url !== null) fetchedUrl = url;
     fetchedPeerId = peerId;
     await retryAcks();
-    const result = await broker.post("/poll-messages", { id: peer.id });
+    if (registrationChanged()) return false;
+    const result = await broker.post("/poll-messages", { id: peerId });
+    if (registrationChanged()) {
+      stashOld(result.messages);
+      return false;
+    }
     // channel-push (design 5.3, decision 2): a message the broker announced on /events is already "delivered",
     // so /poll-messages no longer returns it; take the delivered-but-unacknowledged ones not held here yet.
-    const buffered = await broker.post("/get-buffered-messages", { id: peer.id as string });
+    const buffered = await broker.post("/get-buffered-messages", { id: peerId });
+    if (registrationChanged()) {
+      stashOld([...result.messages, ...buffered.messages]);
+      return false;
+    }
     const fresh = buffered.messages.filter(
       (m) => !localBuffer.some((b) => b.id === m.id) && !result.messages.some((r) => r.id === m.id)
     );
-    for (const msg of [...result.messages, ...fresh]) {
-      if (stopped) return;
+    const all = [...result.messages, ...fresh];
+    for (let i = 0; i < all.length; i++) {
+      const msg = all[i];
+      if (stopped) return true;
+      // the registration changed during the previous message's awaits: the rest belongs to the old one
+      if (registrationChanged()) {
+        stashOld(all.slice(i));
+        return false;
+      }
       if (isDone(msg.id)) continue;
       const sender = await lookupSender(msg.from_id);
-      if (stopped) return;
+      if (stopped) return true;
+      if (registrationChanged()) {
+        stashOld(all.slice(i));
+        return false;
+      }
       if (localBuffer.some((b) => b.id === msg.id)) continue;
       const entry: InboundMessage = {
         ...msg,
@@ -443,6 +507,7 @@ export function createInbox(opts: {
     }
     // with handlers, `dispatch` runs after the serialized section (see `poll` / `fetchForHandlers`)
     if (handlers.length === 0 && push) await notifyUnread();
+    return true;
   }
 
   /**
@@ -470,9 +535,20 @@ export function createInbox(opts: {
   }
 
   async function checkMessagesOnce(): Promise<InboundMessage[]> {
-    await pollOnce(false);
-    const buffered = await broker.post("/get-buffered-messages", { id: peer.id as string });
-    for (const m of buffered.messages) {
+    // a re-register / broker switch while /get-buffered-messages is in flight: the answer is the old registration's.
+    // It is stashed (carried by the next fetch) and the read starts again on the new one (bounded, #32)
+    let messages: Message[] = [];
+    for (let round = 0; round < MAX_FETCH_ROUNDS; round++) {
+      await pollOnce(false);
+      if (registrationChanged()) continue;
+      const buffered = await broker.post("/get-buffered-messages", { id: peer.id as string });
+      if (!registrationChanged()) {
+        messages = buffered.messages;
+        break;
+      }
+      stashOld(buffered.messages);
+    }
+    for (const m of messages) {
       if (isDone(m.id)) continue;
       if (m.mode === "ping") {
         await acknowledge(m.id);
