@@ -11,6 +11,8 @@
 | `protocol/` | `@unagents/messenger-protocol` | broker HTTP API・`/events` の出来事・UDP 発見の型と定数。broker の runtime 依存、client / cli は型のみ参照 |
 | `nuxt/` | `@unagents/messenger-nuxt` | Nuxt 4 module。Nuxt サーバー 1 つを 1 peer として broker に接続する |
 
+`client/` は同じ core・同じツール定義を 2 つの transport で出す。`dist/main.mjs`（CLI の `mcp`）が stdio、`dist/web.mjs`（CLI の `web`）が Streamable HTTP。`web` は stdio の process を起こして中継するのではなく、MCP の共通ディスパッチャ（`src/mcp.ts` の `createMcpDispatcher`）に HTTP の受け口（`src/web/http.ts`）を付ける。詳細は [web.md](web.md)。
+
 全パッケージは npmjs に同じ版番号で公開する。`plugins/messenger/` は Claude Code プラグイン（MCP 登録 + 使い方 skill）で、版は `@unagents/messenger` と常に同じ。
 
 `legacy/`（`src/` `bin/` `loader/` `test/`）は 0.4.0 までの JavaScript 実装。client / broker の互換テストと protocol の定数突き合わせが参照する。ビルド・配布の対象外。

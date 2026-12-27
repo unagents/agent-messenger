@@ -509,6 +509,18 @@ export interface MeshSyncRequest {
   moved?: MeshMove[];
   /** Design 形88: when a name takeover gave a peer in `peers` its current process (id -> ISO time). Absent from older brokers. */
   taken_at?: Record<string, string>;
+  /** Mesh order: position of `peers` among the lists the sender built. Absent from older brokers. */
+  snap?: MeshSnap;
+}
+
+/**
+ * Mesh order: position of a peer list among the lists one broker run sent (`boot` = that run, `n` grows by one per list,
+ * requests and answers alike). A receiver does not apply a list whose `n` is lower than one it already applied from the
+ * same sender with the same `boot`; a different `boot` or no `snap` is applied in arrival order. Unknown to older brokers.
+ */
+export interface MeshSnap {
+  boot: string;
+  n: number;
 }
 
 /** Design 形88: on the broker that sends it, the process registered as `from` took over `to` at `at` (ISO). */
@@ -531,4 +543,6 @@ export interface MeshSyncResponse {
   moved?: MeshMove[];
   /** Design 形88: as in `MeshSyncRequest`, for the receiver's direct peers. */
   taken_at?: Record<string, string>;
+  /** Mesh order: as in `MeshSyncRequest`, for the receiver's `peers`. Absent from older brokers. */
+  snap?: MeshSnap;
 }

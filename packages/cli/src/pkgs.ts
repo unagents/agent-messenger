@@ -233,7 +233,7 @@ function readPackageJson(pkgDir: string): PackageJson {
  * Resolve an ESM entry of an installed package: `exports[subpath]` (string, or the
  * `import` / `default` condition), else `main` for `"."`, else `dist/<x>.mjs`.
  */
-export function resolveEntry(pkgDir: string, subpath: "." | "./main"): string {
+export function resolveEntry(pkgDir: string, subpath: "." | "./main" | "./web"): string {
   const pkg = readPackageJson(pkgDir);
   let target: unknown;
   if (typeof pkg.exports === "string") {
@@ -246,7 +246,7 @@ export function resolveEntry(pkgDir: string, subpath: "." | "./main"): string {
     target = cond.import ?? cond.default;
   }
   if (typeof target !== "string") {
-    target = subpath === "." ? (pkg.main ?? "dist/index.mjs") : "dist/main.mjs";
+    target = subpath === "." ? (pkg.main ?? "dist/index.mjs") : `dist/${subpath.slice(2)}.mjs`;
   }
   return join(pkgDir, target as string);
 }

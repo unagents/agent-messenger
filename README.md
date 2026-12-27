@@ -49,6 +49,7 @@ messenger の道具（`confirm_channel` を含む）は permission の allow に
 | [docs/architecture.md](docs/architecture.md) | パッケージ構成（`packages/`）、配信の仕組み |
 | [docs/setup.md](docs/setup.md) | セットアップ（broker・Claude Code 導入・起動）、broker の見つけ方、環境変数 |
 | [docs/usage.md](docs/usage.md) | MCP ツールと CLI の使い方 |
+| [docs/web.md](docs/web.md) | `web` サブコマンド（Streamable HTTP の MCP、認証、MCP Events の購読と webhook 配信、停止・復旧） |
 | [docs/channel.md](docs/channel.md) | channel での受信（起動の指定、確認の往復、tag の属性）、broker からの配信、安全の注意、0.12 系からの移行 |
 | [docs/protocol-and-library.md](docs/protocol-and-library.md) | protocol（0.10.0〜）、ライブラリと Nuxt module（0.8.0〜） |
 | [docs/broker-operations.md](docs/broker-operations.md) | fallback broker と client の再解決、常設 broker メッシュ、broker の接続制御 |

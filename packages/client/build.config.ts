@@ -2,7 +2,7 @@ import { fileURLToPath } from "node:url";
 import { defineBuildConfig } from "unbuild";
 
 export default defineBuildConfig({
-  entries: ["src/index", "src/main", "src/tools/index"],
+  entries: ["src/index", "src/main", "src/web", "src/tools/index"],
   declaration: true,
   clean: true,
   // protocol and core are build-time only dependencies: their code and types are

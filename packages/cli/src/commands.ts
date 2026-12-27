@@ -2,6 +2,7 @@
  * Sub-command bodies. Output text is the same as `legacy/bin/agent-messenger.js`.
  */
 import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import type { Peer } from "@unagents/messenger-protocol";
 import type { BrokerClientLike, ClientModule } from "./client-module.js";
 import { loadClientModule } from "./client-module.js";
@@ -45,6 +46,20 @@ export async function runMcp(cfg: LoaderConfig): Promise<void> {
   }
   const client = nodeClient(cfg);
   return runChild(process.execPath, [resolveEntry(client.pkgDir, "./main")], clientExitMessage);
+}
+
+/**
+ * `web`: the MCP server over Streamable HTTP (with MCP Events). Always the node client: the same package as `mcp`,
+ * its `web` entry, started directly. No stdio client is started or relayed.
+ */
+export async function runWeb(cfg: LoaderConfig, args: string[]): Promise<void> {
+  const client = nodeClient(cfg);
+  const entry = resolveEntry(client.pkgDir, "./web");
+  if (!existsSync(entry)) {
+    console.error(`[agent-messenger loader] ${CLIENT_NAME} ${client.version ?? ""} has no web entry (too old); set AGENT_MESSENGER_REFRESH=1 or a newer AGENT_MESSENGER_CLIENT_SPEC`);
+    process.exit(1);
+  }
+  return runChild(process.execPath, [entry, ...args], clientExitMessage);
 }
 
 /** Run the native client with `--version`; `null` when it works, else a one-line reason. */

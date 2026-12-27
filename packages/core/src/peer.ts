@@ -61,9 +61,25 @@ export function createPeerState(init: {
   };
 }
 
+/**
+ * Upper bound for the helper processes of the start (`git`, `ps`). They run synchronously before the peer registers,
+ * so one that never ends would stop the start (the `web` host would never listen).
+ */
+export const HELPER_TIMEOUT_MS = 3000;
+
+/**
+ * Runs git and returns its trimmed stdout. `null` when the answer cannot be had: git is missing, exits non-zero,
+ * prints nothing, throws, or does not end within `HELPER_TIMEOUT_MS` (it is then killed).
+ */
 function git(args: string[], cwd: string): string | null {
-  const r = spawnSync("git", args, { cwd, stdio: ["ignore", "pipe", "ignore"] });
-  return r.status === 0 ? r.stdout.toString().trim() : null;
+  try {
+    const r = spawnSync("git", args, { cwd, stdio: ["ignore", "pipe", "ignore"], timeout: HELPER_TIMEOUT_MS, killSignal: "SIGKILL" });
+    if (r.error || r.status !== 0 || !r.stdout) return null;
+    const out = r.stdout.toString().trim();
+    return out === "" ? null : out;
+  } catch {
+    return null;
+  }
 }
 
 export function detectGitRoot(cwd: string): string | null {
@@ -72,7 +88,8 @@ export function detectGitRoot(cwd: string): string | null {
 
 export function detectTty(): string | null {
   try {
-    const r = spawnSync("ps", ["-o", "tty=", "-p", String(process.ppid)]);
+    const r = spawnSync("ps", ["-o", "tty=", "-p", String(process.ppid)], { timeout: HELPER_TIMEOUT_MS, killSignal: "SIGKILL" });
+    if (r.error || !r.stdout) return null;
     const tty = r.stdout.toString().trim();
     if (tty && tty !== "?" && tty !== "??") return tty;
   } catch {
