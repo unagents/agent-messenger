@@ -1,5 +1,29 @@
 # handoff
 
+## 2026-12-27 JST 夕方 追記（統合 branch の最新）: #31・#32 のレビュー修正を int/broker-recovery-30 へ合流
+
+対象: worktree `wt-br-int`、branch `int/broker-recovery-30`。
+
+### 実施内容
+- `br/br-e-rejoin-31`（2f41cc4、修正 e05adc9、子 PR #41）を merge した（2922e72）。
+- `br/br-d-reregister-32`（848a864、修正 a60fba4、子 PR #42）を merge した（1bc1f9a）。
+- 衝突は 2 回とも `docs/handoff.md` だけ。両側の節を残して解決した。packages 配下の衝突は無い。
+
+### テスト・検証（1bc1f9a で 1 回実行）
+- `npm run build` exit 0、`npm run typecheck` exit 0、ルート `npm test` exit 0。
+- vitest 集計: 20 ファイル 249 件、3 ファイル 36 件、52 ファイル 449 件、23 ファイル 188 件、8 ファイル 78 件、4 ファイル 44 件。失敗 0。
+- 試験後の残留プロセスなし（pgrep で確認）。
+
+### 未実施・未確認
+- e05adc9・a60fba4 の独立した再レビュー。
+- 別ホスト 2 台の実機、Perry native build、Node 配布物、CLI の UNAUTHORIZED 表示。
+- #36（Web）、#37（E2E）。master への merge、release、本番変更はしていない。
+
+### 再開手順
+1. `git ls-remote --heads` で `int/broker-recovery-30` の GitHub 側 SHA がローカル HEAD と一致するか確かめる。
+2. PR #38〜#42 の状態を `gh pr list --state all` で確かめる。
+3. sam-http の指示に従い、#36、#37 の順に進める。
+
 ## 2026-12-27 JST 夕方 追記（この節が最新）: Issue #32 レビュー修正 a60fba4（子 PR #42）
 
 対象: worktree `wt-br-d-reregister-32`、branch `br/br-d-reregister-32`。
