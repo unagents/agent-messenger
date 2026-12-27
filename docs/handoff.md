@@ -1,6 +1,48 @@
 # handoff
 
-## 2026-12-27 22:41 JST 追記 11（#37 子 branch の最新）: レビュー対応 8f62fc5、PR #47 を作成して Issue #37 に紐付け、分類差を #37 に記録（br/br-g-e2e-37）
+## 2026-12-27 23 時台 JST 追記 12（#37 子 branch の最新）: 終了条件 2 の証拠試験を追加 0f9791a・ee68cb8（ACK の回数、channel の method と peer_down、成否不明の送信で再送 0）（br/br-g-e2e-37）
+
+対象: worktree `wt-br-g-e2e-37`、branch `br/br-g-e2e-37`。試験コードの head は ee68cb8。この追記の commit はその上に載る。この追記を書いた時点で GitHub の同 branch は 9b3cc81（0f9791a・ee68cb8 は未 push）。push の有無は `git ls-remote` で確かめること。下の追記 11 以前は当時の記録で、食い違う箇所はこの節が最新。
+
+### 実施内容
+- 追記 11 の「レビューの未対応分」のうち中 3 件（ACK の回数、通知の method と障害通知、timeout で成否が曖昧な送信）と、低のうち `stop` の上限に対応した。実装（`packages/*/src`）は変えていない。
+- 0f9791a（試験 3 ファイル）:
+  - `packages/client/test/recovery-evidence-e2e.test.ts` を新規に追加した（1 件）。実プロセスの broker と stdio host 2 つの間に、試験が持つ TCP 中継を置く。中継は `/send-message` と `/acknowledge-messages` の要求を記録し、指定した本文の送信に対して応答だけを切る（drop）か、返さずに保留する（hold、中継側の上限 15 秒）。要求そのものは必ず broker へ渡す。
+  - 同ファイルの検査: 各 message の ACK が 1 回で、要求の `id` が受信者の登録 id であること。`kind` つきの通知がすべて `notifications/claude/channel` で届くこと。`watch_peer` の後に相手を閉じると `peer_down` が 1 回届くこと。応答を切った送信と保留した送信が `SEND_UNCONFIRMED` になり、`/send-message` の要求が本文ごとに 1 回であること。送信者自身と第三の peer に本文が届いていないこと。
+  - `recovery-e2e.test.ts`: afterEach の後始末を try/catch で包んだ。`stop()` に 5 秒後の SIGKILL を足した。未 ACK の集計に state file の `held` を足した。送信者自身に本文が届いていないことの expect を足した。
+  - `negative-e2e.test.ts`: 後始末の try/catch と、`stop()` の SIGKILL。
+- 独立レビュー（いずれも試験コードを読むだけで、試験は実行していない）:
+  - run 14619: 0f9791a にする前の版が対象。中の指摘 2 件を直してから 0f9791a を commit した。
+  - run 14902: レビュー本文が返らず不成立。
+  - run 14944: 0f9791a が対象。高 0、中 1（保留した送信が client 側の timeout で終わったことを expect していない）、低は下の「未実施・未確認」に挙げた。
+- ee68cb8（`recovery-evidence-e2e.test.ts` のみ）: 保留した応答を閉じたのが client 側であること（中継の記録 `closedBy` が `client`）と、中継の 15 秒より前に終わったことの expect を足した。state file の確認に `held` を足した。
+
+### 確認できた事実
+- ee68cb8 と同じ内容の作業ツリー（commit の直前）で、ルートの `npm run typecheck` exit 0、ルートの `npm test` exit 0（257・55・466・320・81・44 件が通過。client は 465 件から 466 件へ）。実行後、試験由来のプロセスと一時 directory は 0。
+- 同じ内容で `packages/client` の `npx vitest run test/recovery-evidence-e2e.test.ts test/recovery-e2e.test.ts test/negative-e2e.test.ts` を 1 回: 13 件通過（1・1・11 件）。
+- その 1 回の実測: 保留した送信は 5002 ms で `SEND_UNCONFIRMED`（理由は `request timeout after 5000ms`）を返し、中継の記録は `heldMs` 5001、`closedBy` は `client`。client の POST の既定の上限は `packages/core/src/broker.ts` の 5000 ms。
+- 統合 branch 2ed2875 との差分のうち `packages/*/src` は 0 ファイル。
+- この追記を書く前の読み取りで、PR #47 は OPEN、head 9b3cc81。
+
+### 未実施・未確認
+- ee68cb8 の差分（expect の追加と `held` の集計）は独立レビューを受けていない。
+- run 14944 の低の指摘で未対応のもの: 最後の再集計より後に来る ACK は数えない。`peer_down` の重複は最初の 1 件から 1.5 秒後までしか見ない。SIGKILL の後に `exit` が来ない場合の待ちに上限が無い。第三の peer が検査の時点で生きていることの再確認が無い。`helpers.ts` の `callTool` の上限はレビュー担当が読んでおらず未確認。
+- 追記 11 の低のうち、空き port を取ってから使うまでの競合と、client state の path が後始末の対象外である点は未対応。
+- 証拠試験の検査は Node の stdio host 2 つと開発機の Mac 1 台でのもの。実配布形態（native binary）、Web MCP、SDK / Nuxt、OS 別、別ホスト 2 台は未実施（追記 11 のまま）。
+- 運用手順の差分の提出（`docs/broker-operations.md` は変えていない）。
+- PR #47 の本文は 0f9791a・ee68cb8 の内容に更新していない。PR #47 の merge、Issue #37 の close、親の最終検証は未実施。
+- `/register` の 401 を `UNAUTHORIZED` に分類するかは未決のまま（追記 11 を参照）。
+- この追記を書いた時点で、0f9791a・ee68cb8 について sam への報告は未送信。
+- 試験ファイルの追加後に `npm run build` はやり直していない（src は変えていない）。
+
+### 再開手順
+1. `check_messages` で sam の指示を読む。
+2. `cd wt-br-g-e2e-37 && git status --short && git log --oneline -4` と `git ls-remote https://github.com/unagents/agent-messenger.git refs/heads/br/br-g-e2e-37 refs/heads/int/broker-recovery-30` で、手元と GitHub の head を確かめる。GitHub 側が ee68cb8 より前なら、`git push https://github.com/unagents/agent-messenger.git HEAD:refs/heads/br/br-g-e2e-37`（force なし、宛先 ref を明示。`origin` は Gitea なので使わない。追記 4 の事故を参照）。
+3. `gh pr view 47 -R unagents/agent-messenger --json state,mergeable,headRefOid,closingIssuesReferences` で PR の状態を確かめ、本文が古ければ証拠試験の内容を足す。
+4. sam へ未報告なら、0f9791a・ee68cb8 の内容、レビューの結果、上の未実施を agent-messenger で `sam` へ pull で報告する。
+5. sam の判断に従い、ee68cb8 の再レビュー、低の未対応分、運用手順の差分、merge のいずれかへ進む。
+
+## 2026-12-27 22:41 JST 追記 11（#37 子 branch の当時の記録。最新は上の追記 12）: レビュー対応 8f62fc5、PR #47 を作成して Issue #37 に紐付け、分類差を #37 に記録（br/br-g-e2e-37）
 
 対象: worktree `wt-br-g-e2e-37`、branch `br/br-g-e2e-37`。試験コードの head は 8f62fc5（GitHub へ push 済み、`git ls-remote` で確認）。この追記の commit はその上に載る。push の有無は `git ls-remote` で確かめること。下の追記 10・9 は当時の記録で、食い違う箇所はこの節が最新。
 
