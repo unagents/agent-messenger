@@ -1,6 +1,45 @@
 # handoff
 
-## 2026-12-27 JST 夜 追記 7（最新）: 独立レビューの指摘 2 件を修正 d3a992f、全体試験と #37 の E2E 3 回が通過。PR #46 は merge 保留のまま
+## 2026-12-27 JST 夜 追記 8（最新）: d3a992f の再レビューの指摘 2 件を修正 18a3392、(c) の試験 8a6e042、旧 broker の対照。PR #46 は merge 保留のまま
+
+対象: worktree `wt-br-d-dedupe-45`、branch `br/br-d-dedupe-45`、PR #46（base `int/broker-recovery-30` bf0d546）。コードの head は 18a3392（その上はこの文書 commit）。
+
+### 実施内容
+- 8a6e042: `packages/core/test/inbox-kept-switch.test.ts`（新規 1 件）。追記 7 の (c)「`kept` の誤解除」の 1 手順（旧登録の handler が id 5 を処理中に再登録、新登録が同じ数値 id 5 の別メッセージを未読のまま持つ）を固定した。コードの修正なしで通過した。
+- d3a992f の独立再レビュー: 道具を使う委任は 2 回とも結果を返さずに終わった（未完了）。コードを貼って読解だけで行う委任で結果を得た。指摘 A・B を未追跡の一時試験で再現した。
+  - A: 取り消された `check_messages`（`restore`）と新着 100 件を 3 回繰り返すと、返る件数が 100 → 200 → 300 と増えた（`carried` に上限なし）。
+  - B: 未読 X が `carried` にある状態で再登録し、取得中に broker の URL が変わると、X が 2 件返った（ack 0 件）。
+- 18a3392 の変更: `packages/core/src/inbox.ts`（14 行）、`packages/core/test/inbox-restore-bound.test.ts`（新規 4 件）。
+  - A: `checkMessagesOnce` で `carried` が 200 件（`MAX_BUFFER`）以上のとき、`carried` だけを返す。buffer の新着は ack せずに残し、次の読み取りで返す。
+  - B: `stashOld` で、同じ uid の未読が `carried` にあるメッセージを保持しない（ack もしない）。
+- 18a3392 の差分の独立レビュー（コード貼付、読解のみ）: 重大な新規不具合は確定されなかった。残った指摘は下の「既知の制約」。
+
+### 確認できた事実（実測）
+- `inbox-restore-bound.test.ts`: 4 件通過。A は返る件数 [100, 200, 200]、ack は 200 件だけ、その後の読み取りで 200 件（t1〜t200）、次に 100 件（t201〜t300）、計 300 件が重複なし。B は X が 1 件、ack 0 件。uid なしの対照は 2 件返る（抑止しない）。
+- 18a3392 で `npm test` 全体は終了コード 0、件数は 257 / 55 / 453 / 320 / 81 / 44（すべて通過）。`npm run typecheck` は終了コード 0。
+- commit 前の core 全体の実行 3 回のうち 1 回で、`discovery-reachability.test.ts` の所要時間の検査が 1 件失敗した（3000 ms 未満の期待に対して 6210 ms）。単独 2 回は 22 件通過、core 全体の再実行は 320 件通過。この試験は `inbox` を参照しない。原因は特定していない（そのときの load average は 4.9）。
+- #37 の `recovery-e2e.test.ts`（`br/br-g-e2e-37` c018ab7 のものを一時的に置いた）を 18a3392 で 3 回実行: build 終了コード 0、3 回とも 1 件通過、41.81 秒 / 41.91 秒 / 41.98 秒。実行後にファイルを消した。
+- 旧 broker（`wt-br-int` の dist、bf0d546、uid なし）× 新 core（2b7ea05 の時点）の E2E 対照:
+  - 元の期待値では失敗する。`held-s3-a2b` が B の check 8 回目と 11 回目に 1 回ずつ出る（held は 1 回以下の期待に対して 2 回）。
+  - held の検査だけを「1 回以上」に替えた一時複製で 2 回実行し、2 回とも通過。`heldCount` は 2、登録は a・b とも 5 回、再解決 4 回、fallback 起動 計 2。喪失なし。
+  - これは期待値を変えた対照で、#37 の E2E の合格には数えない。旧 broker での重複は既知の制約。broker 側の ACK 記録は直接見ていない。
+
+### 既知の制約・未修正（18a3392 のレビューより、読解のみ）
+- `check_messages` が返してから `restore` までの間に切替が割り込めば、`carried` は 200 件を超えて増える。呼出し側（`packages/core/src/tools/defs.ts` の `check_messages`）は `checkMessages()` の await の直後に `restore` を呼び、切替（`carryOverOnce`）は先に `pollOnce` の通信を待つので、本番では成立しない見込み。試験では固定していない。
+- `carried` が 200 件以上の読み取りで `notifiedIds.clear()` をするので、buffer に残した未読が再通知されうる（残りがあることを知らせる方向。変えていない）。
+- `checkMessagesOnce` は `/get-buffered-messages` の分を `pushBuffer` でなく `localBuffer.push` で入れるので、1 回の返却件数は 200 件に縛られない（最大で `carried` 199 件 + buffer の件数）。
+- (c) は 1 手順を試験で固定しただけで、他の成立手順が無いことは読解による判断。
+
+### 未実施・未確認
+- 道具を使った（コードを自分で読む・試験を実行する）独立レビュー。得られたレビューは貼付コードの読解だけ。
+- 18a3392 での旧 broker の対照 E2E（実行は 2b7ea05 の時点だけ）。
+- #37 の終了条件の合格判定、`recovery-e2e.test.ts` をこの branch・統合 branch へ入れるかの判断。
+- PR #46 の merge、統合 branch への合流（sam の了承待ち）。Gitea の mirror 設定の確認（触らない）。
+
+### 再開手順
+追記 7 の再開手順と同じ。件数の期待値は 257 / 55 / 453 / 320 / 81 / 44。push 後の GitHub の head は `git ls-remote` で確かめる（この追記を書いた時点では push 前で、GitHub は 2b7ea05）。
+
+## 2026-12-27 JST 夜 追記 7: 独立レビューの指摘 2 件を修正 d3a992f、全体試験と #37 の E2E 3 回が通過。PR #46 は merge 保留のまま
 
 対象: worktree `wt-br-d-dedupe-45`、branch `br/br-d-dedupe-45`、PR #46（base `int/broker-recovery-30`）。コードの head は d3a992f（その上はこの文書 commit）。push 先の規則と復旧の記録は下の追記 5。
 
