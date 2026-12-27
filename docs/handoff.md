@@ -31,6 +31,11 @@
 - `resolve.test.ts` の失敗（追記 14）の原因は未確定のまま。手当てはしていない。この節の `npm test` 1 回では出ていない。
 - 追記 14 の「未実施・未確認」のうち、native binary、Windows / Linux、別の物理 host 2 台、既定値での所要時間は引き続きそのまま。
 - この追記を書いた時点で、7a61792 の push、PR #47 の本文への反映、sam への完了報告はまだ。済んだら下に「後から更新」の行を足す。
+- 後から更新（2026-12-28 JST、追記 16 の commit 76a90c8 の後）: 上の 3 つは済んだ。冒頭の「GitHub は 7c6cdec（未 push）」とこの行の 1 つ上は古い状態。
+  - 7a61792 と 76a90c8 を GitHub の `br/br-g-e2e-37` へ force なしで push した（`7c6cdec..76a90c8`、push 後の `git ls-remote` は 76a90c8）。
+  - PR #47 の本文に「追加: 7a61792（未対応だった中 2・5 と低の一部）」の節を「未実施・未確認」の直前へ足し、読み戻した（138 行目）。その時点の PR は OPEN、head 76a90c8、MERGEABLE / CLEAN、base `int/broker-recovery-30`、closing issue は #37、`gh pr checks 47` は「no checks reported」。更新前の本文は開発機の `/tmp/br-g-37-pr47-body.before-7a6.md`（再起動で消え得る）。
+  - sam (agent-messenger、wlkcok91) へ完了報告を pull で送った（最終 SHA、PR、Development、実測、未実証）。返答はこの行を書いた時点で届いていない。再送しない。
+  - merge はしていない（sam が判断する）。この行を足す docs だけの commit が 76a90c8 の上に載る。下の「次に再開する手順」の 1〜3 は済みで、残るのは sam の返答を `check_messages` で読んで従うことだけ。
 
 ### 次に再開する手順
 1. `git ls-remote https://github.com/unagents/agent-messenger.git refs/heads/br/br-g-e2e-37` と `git rev-parse HEAD` を比べる。GitHub が古ければ `git push https://github.com/unagents/agent-messenger.git br/br-g-e2e-37:br/br-g-e2e-37`（force なし）で送る。
