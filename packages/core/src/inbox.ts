@@ -119,6 +119,53 @@ export function createInbox(opts: {
   const carried: InboundMessage[] = [];
   /** an unread notice already covers the carried messages (their ids are from another broker, so they are not in `notifiedIds`) */
   let carriedNotified = false;
+  /** the broker URL a carried message was fetched from ("" without getUrl): with id, sender, sent_at, mode and text it names one message (#45) */
+  const carriedFrom = new WeakMap<InboundMessage, string>();
+  /**
+   * carried messages the user side already got (check_messages, or a handler that ran across the switch). The old
+   * broker never got their acknowledge: it holds them for the name and gives them to the next registration with id,
+   * sender, sent_at and text unchanged. One that arrives again is acknowledged there and not shown again (#45). Bounded.
+   */
+  const handedOut = new Set<string>();
+  function signature(url: string | null, m: Pick<Message, "id" | "from_id" | "sent_at" | "mode" | "text">): string {
+    return JSON.stringify([url ?? "", m.id, m.from_id, m.sent_at, m.mode ?? "", m.text]);
+  }
+  function remember(sig: string) {
+    handedOut.delete(sig);
+    handedOut.add(sig);
+    if (handedOut.size > MAX_DONE) handedOut.delete(handedOut.values().next().value as string);
+  }
+  /** A carried message went to the user side. */
+  function noteHanded(m: InboundMessage) {
+    const from = carriedFrom.get(m);
+    if (from !== undefined) remember(signature(from, m));
+  }
+  /**
+   * `m` just came from the live broker. True: the user side got it before a switch; it is acknowledged here and not
+   * shown again. A copy still unread in `carried` is dropped instead (no acknowledge): the broker's one is the one read.
+   */
+  async function redelivered(m: Message): Promise<boolean> {
+    if (m.mode === "ping" || (handedOut.size === 0 && carried.length === 0)) return false;
+    const sig = signature(fetchedUrl, m);
+    if (handedOut.has(sig)) {
+      log(`Message ${m.id} from ${m.from_id} came again from the broker after it was read: acknowledged, not shown again`);
+      await postAck([m.id]);
+      return true;
+    }
+    for (let i = carried.length - 1; i >= 0; i--) {
+      const from = carriedFrom.get(carried[i]);
+      if (from !== undefined && signature(from, carried[i]) === sig) carried.splice(i, 1);
+    }
+    return false;
+  }
+  /** `entry` (carried) was handled: the copy of it the live broker gave again meanwhile is acknowledged, not handed over. */
+  async function ackCopy(entry: InboundMessage) {
+    const from = carriedFrom.get(entry);
+    if (from === undefined || from !== (fetchedUrl ?? "")) return;
+    const sig = signature(from, entry);
+    const live = localBuffer.find((b) => b !== entry && signature(from, b) === sig);
+    if (live) await acknowledge(live.id);
+  }
   let dispatching = false;
   let stopped = false;
 
@@ -324,6 +371,9 @@ export function createInbox(opts: {
             if (!keep) {
               const at = carried.indexOf(entry);
               if (at !== -1) carried.splice(at, 1);
+              // the old broker did not get its acknowledge and may give it again (#45)
+              noteHanded(entry);
+              await ackCopy(entry);
             }
             continue;
           }
@@ -333,6 +383,8 @@ export function createInbox(opts: {
             if (!keep) {
               const at = localBuffer.indexOf(entry);
               if (at !== -1) localBuffer.splice(at, 1);
+              // handled but never acknowledged: the broker holds it for the name and gives it again (#45)
+              if (entry.mode !== "ping") remember(signature(fetchedUrl, entry));
             }
             continue;
           }
@@ -427,7 +479,10 @@ export function createInbox(opts: {
       // old one here): left in the buffer, their ids would hide the new broker's same ids and be acknowledged there
       // (form 117 (2), M4 decision 1)
       switchCount++;
-      carried.push(...localBuffer.filter((m) => m.mode !== "ping"));
+      const moved = localBuffer.filter((m) => m.mode !== "ping");
+      // `fetchedUrl` is still the old broker's here (#45)
+      for (const m of moved) carriedFrom.set(m, fetchedUrl ?? "");
+      carried.push(...moved);
       carriedNotified = false;
       localBuffer.length = 0;
       kept.clear();
@@ -471,6 +526,8 @@ export function createInbox(opts: {
         return false;
       }
       if (isDone(msg.id)) continue;
+      // read before a switch and given again by the broker it came from (held for the name): not shown twice (#45)
+      if (await redelivered(msg)) continue;
       const sender = await lookupSender(msg.from_id);
       if (stopped) return true;
       if (registrationChanged()) {
@@ -550,6 +607,7 @@ export function createInbox(opts: {
     }
     for (const m of messages) {
       if (isDone(m.id)) continue;
+      if (!localBuffer.some((b) => b.id === m.id) && (await redelivered(m))) continue;
       if (m.mode === "ping") {
         await acknowledge(m.id);
         continue;
@@ -567,6 +625,8 @@ export function createInbox(opts: {
     if (localBuffer.length === 0 && carried.length === 0) return [];
     const ids = localBuffer.map((m) => m.id);
     if (ids.length > 0) await postAck(ids);
+    // the carried ones were never acknowledged where they came from: remembered, so they are not shown again (#45)
+    for (const m of carried) noteHanded(m);
     const out = [...carried, ...localBuffer];
     carried.length = 0;
     carriedNotified = false;
@@ -594,6 +654,7 @@ export function createInbox(opts: {
     // old id is not acknowledged on the new broker; handled, it leaves `carried`). The move to `carried` happens in
     // the same step, before the acknowledge below awaits (form 118 (1), M6 decision 2)
     switchCount++;
+    for (const m of keep) carriedFrom.set(m, fetchedUrl ?? "");
     carried.push(...keep);
     carriedNotified = false;
     localBuffer.length = 0;
