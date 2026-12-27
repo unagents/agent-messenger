@@ -56,7 +56,7 @@ import type { Envelope, NameConflict } from "@unagents/messenger-protocol";
 import { HEARTBEAT_TIMEOUT_MS, INVALID_ENVELOPE, NAME_PENDING, NAME_PENDING_RETRY_MS, NAME_TAKEN, PEER_DOWN_MODE, PROTOCOL_MAX_STORED, PUSH_BODY_TOO_LONG, pushBodyError } from "@unagents/messenger-protocol";
 import { log } from "./log.js";
 import { checkDefinition, checkEnvelope, checkMeta, compareVersions, protocolHash, sanitizeDecls } from "./protocol.js";
-import type { BrokerState, HeldMessage } from "./state.js";
+import { newRelayId, type BrokerState, type HeldMessage } from "./state.js";
 
 /** A relayed message nobody claims within this time is dropped. */
 const PENDING_RELAY_TTL_MS = 60 * 60 * 1000;
@@ -1129,7 +1129,7 @@ export class BrokerHandlers {
         res.delivered++;
         res.items?.push("delivered");
       } else {
-        this.state.pending.push({ ...m, queued_at: new Date().toISOString() });
+        this.state.pending.push({ ...m, queued_at: new Date().toISOString(), relay_id: newRelayId() });
         this.rememberRelayKey(m.mesh_key);
         res.queued++;
         res.items?.push("queued");

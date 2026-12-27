@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startBroker, type BrokerHandle } from "../src/index.js";
 import { BrokerHandlers } from "../src/handlers.js";
-import { relayUndelivered } from "../src/relay.js";
+import { hasRelayable, relayUndelivered } from "../src/relay.js";
 import { BrokerState } from "../src/state.js";
 
 /** Loopback only. Ports are unique to this file so other suites do not share them. */
@@ -476,5 +476,156 @@ describe("BR-E rejoin (#31)", () => {
     expect(r).toEqual({ sent: 0, dropped: 0 });
     expect(st.held).toHaveLength(1);
     expect(hits).toBe(0);
+  });
+
+  test("6: same time and text with different recipients are not one mesh_key", async () => {
+    const seen: { to_name: string; mesh_key?: string; text: string }[] = [];
+    const stub = createServer(async (req, res) => {
+      const body = await readBody(req);
+      const messages = (JSON.parse(body).messages ?? []) as { to_name: string; mesh_key?: string; text: string }[];
+      seen.push(...messages);
+      res.end(JSON.stringify({ ok: true, delivered: 0, queued: messages.length, dropped: 0, items: messages.map(() => "queued") }));
+    });
+    const port = await listen(stub);
+    const st = new BrokerState(join(tmp(), "s.json"));
+    const base = { from_id: "s", from_name: "S", text: "same", mode: "pull" as const, sent_at: "2026-01-01T00:00:00.000Z", queued_at: "2026-01-01T00:00:00.000Z" };
+    st.pending.push({ ...base, to_name: "alice" }, { ...base, to_name: "bob" });
+    const r = await relayUndelivered(st, `http://127.0.0.1:${port}`, "", "fb-rec");
+    expect(r.sent).toBe(2);
+    expect(st.pending).toHaveLength(0);
+    expect(seen.map((m) => m.to_name).sort()).toEqual(["alice", "bob"]);
+    expect(new Set(seen.map((m) => m.mesh_key)).size).toBe(2);
+    expect(seen.every((m) => m.mesh_key && !m.mesh_key.includes(m.text))).toBe(true);
+  });
+
+  test("6b: two independent messages to the same recipient are not collapsed", async () => {
+    const seen: string[] = [];
+    const stub = createServer(async (req, res) => {
+      const body = await readBody(req);
+      const messages = (JSON.parse(body).messages ?? []) as { mesh_key?: string; text: string }[];
+      const items = messages.map((m) => {
+        const id = m.mesh_key ?? m.text;
+        if (seen.includes(id)) return "duplicate";
+        seen.push(id);
+        return "queued";
+      });
+      res.end(JSON.stringify({ ok: true, delivered: 0, queued: items.filter((s) => s === "queued").length, dropped: items.filter((s) => s === "duplicate").length, items }));
+    });
+    const port = await listen(stub);
+    const st = new BrokerState(join(tmp(), "s.json"));
+    const base = { from_id: "s", from_name: "S", to_name: "alice", text: "same", mode: "pull" as const, sent_at: "2026-01-01T00:00:00.000Z", queued_at: "2026-01-01T00:00:00.000Z" };
+    st.pending.push({ ...base }, { ...base, from_id: "other" });
+    const r = await relayUndelivered(st, `http://127.0.0.1:${port}`, "", "fb-ind");
+    expect(r.sent).toBe(2);
+    expect(seen).toHaveLength(2);
+    expect(st.pending).toHaveLength(0);
+  });
+
+  test("6c: a same-content arrival during POST is not dropped with the snapshot", async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => { release = r; });
+    let arrived: () => void = () => {};
+    const holding = new Promise<void>((r) => { arrived = r; });
+    let first = true;
+    const seen: string[] = [];
+    const stub = createServer(async (req, res) => {
+      const body = await readBody(req);
+      const messages = (JSON.parse(body).messages ?? []) as { mesh_key?: string; text: string }[];
+      if (first) { first = false; arrived(); await gate; }
+      const items = messages.map((m) => {
+        const id = m.mesh_key ?? m.text;
+        if (seen.includes(id)) return "duplicate";
+        seen.push(id);
+        return "queued";
+      });
+      res.end(JSON.stringify({ ok: true, delivered: 0, queued: items.filter((s) => s === "queued").length, dropped: 0, items }));
+    });
+    const port = await listen(stub);
+    const st = new BrokerState(join(tmp(), "s.json"));
+    const base = { from_id: "s", from_name: "S", to_name: "alice", text: "same", mode: "pull" as const, sent_at: "2026-01-01T00:00:00.000Z", queued_at: "2026-01-01T00:00:00.000Z" };
+    st.pending.push({ ...base });
+    const running = relayUndelivered(st, `http://127.0.0.1:${port}`, "", "fb-inflight");
+    expect(await Promise.race([holding.then(() => true), sleep(4000).then(() => false)])).toBe(true);
+    st.pending.push({ ...base, from_id: "late" });
+    release();
+    await running;
+    expect(st.pending).toHaveLength(1);
+    expect(st.pending[0]!.from_id).toBe("late");
+    const again = await relayUndelivered(st, `http://127.0.0.1:${port}`, "", "fb-inflight");
+    expect(again.sent).toBe(1);
+    expect(st.pending).toHaveLength(0);
+    expect(seen).toHaveLength(2);
+  });
+
+  test("6d: a lost accept retries the same key and does not deliver twice", async () => {
+    const accepted: string[] = [];
+    let lose = true;
+    const stub = createServer(async (req, res) => {
+      const body = await readBody(req);
+      const messages = (JSON.parse(body).messages ?? []) as { mesh_key?: string; text: string }[];
+      if (lose) {
+        for (const m of messages) accepted.push(m.mesh_key ?? m.text);
+        res.destroy();
+        return;
+      }
+      const items = messages.map((m) => {
+        const id = m.mesh_key ?? m.text;
+        if (accepted.includes(id)) return "duplicate";
+        accepted.push(id);
+        return "queued";
+      });
+      res.end(JSON.stringify({ ok: true, delivered: 0, queued: items.filter((s) => s === "queued").length, dropped: 0, items }));
+    });
+    const port = await listen(stub);
+    const st = new BrokerState(join(tmp(), "s.json"));
+    st.pending.push({ from_id: "s", from_name: "S", to_name: "alice", text: "same", mode: "pull", sent_at: "2026-01-01T00:00:00.000Z", queued_at: "2026-01-01T00:00:00.000Z" });
+    await expect(relayUndelivered(st, `http://127.0.0.1:${port}`, "", "fb-lostp")).rejects.toThrow();
+    expect(st.pending).toHaveLength(1);
+    const id = (st.pending[0] as { relay_id?: string }).relay_id;
+    expect(id).toBeTruthy();
+    lose = false;
+    await relayUndelivered(st, `http://127.0.0.1:${port}`, "", "fb-lostp");
+    expect(st.pending).toHaveLength(0);
+    expect(accepted).toEqual([`fb-lostp:p:${id}`]);
+  });
+
+  test("6e: old target partial without items and non-2xx keep unconfirmed pending", async () => {
+    let n = 0;
+    const stub = createServer(async (req, res) => {
+      await readBody(req);
+      n++;
+      if (n === 1) {
+        res.end(JSON.stringify({ ok: true, delivered: 0, queued: 0, dropped: 1 }));
+        return;
+      }
+      res.statusCode = 502;
+      res.end("bad");
+    });
+    const port = await listen(stub);
+    const st = new BrokerState(join(tmp(), "s.json"));
+    st.pending.push({ from_id: "s", from_name: "S", to_name: "alice", text: "keep", mode: "pull", sent_at: "2026-01-01T00:00:00.000Z", queued_at: "2026-01-01T00:00:00.000Z" });
+    const first = await relayUndelivered(st, `http://127.0.0.1:${port}`, "", "fb-old");
+    expect(first.dropped).toBeGreaterThan(0);
+    expect(st.pending).toHaveLength(1);
+    expect(hasRelayable(st)).toBe(true);
+    await expect(relayUndelivered(st, `http://127.0.0.1:${port}`, "", "fb-old")).rejects.toThrow();
+    expect(st.pending).toHaveLength(1);
+    expect(hasRelayable(st)).toBe(true);
+  });
+
+  test("6f: relay_id assigned to a legacy pending row stays the same across reload", () => {
+    const file = join(tmp(), "broker.json");
+    const st = new BrokerState(file);
+    st.pending.push({ from_id: "s", from_name: "S", to_name: "alice", text: "old", sent_at: "2026-01-01T00:00:00.000Z", queued_at: "2026-01-01T00:00:00.000Z" });
+    st.saveNow();
+    const loaded = new BrokerState(file);
+    loaded.load();
+    const id = (loaded.pending[0] as { relay_id?: string }).relay_id;
+    expect(typeof id).toBe("string");
+    expect(id!.length).toBeGreaterThan(0);
+    loaded.saveNow();
+    const again = new BrokerState(file);
+    again.load();
+    expect((again.pending[0] as { relay_id?: string }).relay_id).toBe(id);
   });
 });
