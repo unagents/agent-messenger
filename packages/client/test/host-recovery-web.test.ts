@@ -120,14 +120,16 @@ async function setup() {
   const common = {
     ...baseEnv(),
     HOME: dir,
+    // the client state file is inside the test's own directory too: nothing of this test is written outside it
+    AGENT_MESSENGER_CLIENT_STATE: join(dir, "client-state.json"),
     AGENT_MESSENGER_BIND: "127.0.0.1",
     AGENT_MESSENGER_DISCOVERY_PORT: String(await freeUdpPort()),
     AGENT_MESSENGER_DISCOVERY_ADDR: "127.0.0.1",
     AGENT_MESSENGER_CONFIG: config,
   };
   const env0 = { ...common, AGENT_MESSENGER_PORT: "0", AGENT_MESSENGER_STATE: join(dir, "original.json"), AGENT_MESSENGER_BROKER_ID: "original" };
-  const first = await startBrokerPort(env0);
-  cleanups.push(() => stop(first.proc));
+  // the stop is registered when the broker is spawned, before the wait for its port
+  const first = await startBrokerPort(env0, (p) => cleanups.push(() => stop(p)));
   const PORT = first.port;
   writeFileSync(config, JSON.stringify({ brokers: [`http://127.0.0.1:${PORT}`] }));
   const webEnv = {
@@ -238,8 +240,7 @@ describe("web host across a broker outage (#36)", () => {
 
     // broker back on the same port and state: no web restart, no new initialize, no new subscribe
     const t0 = Date.now();
-    const again = await startBrokerPort(brokerEnv);
-    cleanups.push(() => stop(again.proc));
+    const again = await startBrokerPort(brokerEnv, (p) => cleanups.push(() => stop(p)));
     expect(await until(async () => !(await tool("list_peers")).isError, 30000)).toBe(true);
     console.log("WEB_RECOVERED_MS", Date.now() - t0);
     let webIdAfter: string | undefined;
