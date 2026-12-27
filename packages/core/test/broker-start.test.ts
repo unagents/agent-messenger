@@ -10,7 +10,7 @@ import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createBrokerClient } from "../src/broker.js";
-import { startLocalBroker, startRecordPaths } from "../src/broker-start.js";
+import { startFileToken, startLocalBroker, startRecordPaths } from "../src/broker-start.js";
 import type { BrokerStartTiming } from "../src/broker-start.js";
 
 const SECRET = "s3cr3t-token-do-not-log";
@@ -353,5 +353,95 @@ describe("local broker start (Issue #34)", () => {
     expect(text).not.toContain(SECRET);
     const names = startRecordPaths(stateDir, String(port));
     expect(readdirSync(stateDir).sort()).toEqual([names.failPath.split("/").pop(), names.lockPath.split("/").pop(), "broker.log"].sort());
+  }, 20000);
+});
+
+describe("local broker start: the start lock under a colliding host token and a replaced lock (#34 review medium 1, 2)", () => {
+  /** startLocalBroker with a health function of the test (no broker ever answers unless the test says so) */
+  function direct(port: number, health: (n: number, lock: string) => void, over: { cmd?: string; timing?: Partial<BrokerStartTiming> } = {}) {
+    const paths = startRecordPaths(stateDir, String(port));
+    const logs: string[] = [];
+    let calls = 0;
+    const run = () =>
+      startLocalBroker({
+        url: `http://127.0.0.1:${port}`,
+        brokerCmd: over.cmd ?? `${process.execPath} ${script}`,
+        stateDir,
+        env: { ...process.env, AGENT_MESSENGER_TOKEN: SECRET },
+        health: async () => {
+          calls++;
+          health(calls, paths.lockPath);
+          return null;
+        },
+        log: (l) => logs.push(l),
+        aborted: () => new Error("aborted-in-test"),
+        timing: { ...FAST, ...over.timing },
+      });
+    return { run, logs, lock: paths.lockPath, fail: paths.failPath, calls: () => calls };
+  }
+
+  it("two host names with the same file-name token share one lock; a lock of the other host is not taken over by its pid: lock_busy within the wait, no spawn, then one spawn once it is older than lockStaleMs", async () => {
+    // the collision itself: both names give the same token and the same lock path
+    expect(startFileToken("mac one")).toBe(startFileToken("mac_one"));
+    expect(startRecordPaths(stateDir, "7901", "mac one").lockPath).toBe(startRecordPaths(stateDir, "7901", "mac_one").lockPath);
+
+    const port = await freePort();
+    const { mkdirSync } = await import("node:fs");
+    mkdirSync(stateDir, { recursive: true });
+    const s = make(port, { timing: { lockWaitMs: 600 } });
+    // the lock file of this host's token, written by a session of another host name; its pid does not exist here
+    const held = JSON.stringify({ pid: await deadPid(), host: "elsewhere.example", at: Date.now(), nonce: "other-host" });
+    writeFileSync(s.lock, held);
+    const t0 = Date.now();
+    const err = await caught(s.run());
+    expect(err).toMatchObject({ code: "BROKER_START_FAILED", reason: "lock_busy" });
+    expect(Date.now() - t0).toBeLessThan(3500);
+    expect(pids()).toEqual([]);
+    expect(readFileSync(s.lock, "utf8")).toBe(held);
+
+    // only its age frees it
+    await sleep(Math.max(0, 900 - (Date.now() - t0)));
+    const later = make(port, { timing: { lockStaleMs: 800 } });
+    expect(await later.run()).toEqual({ started: true });
+    expect(pids()).toHaveLength(1);
+    expect(existsSync(later.lock)).toBe(false);
+  }, 20000);
+
+  it("the lock is replaced by another session after it was taken, before the spawn: lock_busy, no spawn, the other lock stays", async () => {
+    const port = await freePort();
+    const foreign = JSON.stringify({ pid: process.pid, host: hostname(), at: Date.now(), nonce: "someone-else" });
+    // the first health call is the one made with the lock held (the lock was free, so the lock loop asked nothing)
+    const s = direct(port, (n, lock) => {
+      if (n === 1) writeFileSync(lock, foreign);
+    });
+    const err = await caught(s.run());
+    expect(err).toMatchObject({ code: "BROKER_START_FAILED", reason: "lock_busy" });
+    expect(err?.message).toContain("taken over by another session");
+    expect(s.calls()).toBe(1);
+    expect(pids()).toEqual([]);
+    expect(s.logs).toEqual([]);
+    expect(readFileSync(s.lock, "utf8")).toBe(foreign); // release leaves a lock that is not ours
+    expect(readdirSync(stateDir).filter((f) => f.includes(".release") || f.includes(".stale"))).toEqual([]);
+  }, 20000);
+
+  it("the lock is replaced by another session during the wait for /health: one spawn, the failure is bounded, release leaves the other lock", async () => {
+    const port = await freePort();
+    const idle = join(dir, "idle.mjs");
+    writeFileSync(idle, `import { appendFileSync } from "node:fs";\nappendFileSync(${JSON.stringify(pidFile)}, process.pid + "\\n");\nprocess.on("SIGTERM", () => process.exit(0));\nsetInterval(() => {}, 1000);\n`);
+    const foreign = JSON.stringify({ pid: process.pid, host: hostname(), at: Date.now(), nonce: "someone-else" });
+    const s = direct(
+      port,
+      (n, lock) => {
+        if (n === 2) writeFileSync(lock, foreign);
+      },
+      { cmd: `${process.execPath} ${idle}`, timing: { startWaitMs: 800 } }
+    );
+    const t0 = Date.now();
+    const err = await caught(s.run());
+    expect(err).toMatchObject({ code: "BROKER_START_FAILED", reason: "timeout" });
+    expect(Date.now() - t0).toBeLessThan(4500);
+    expect(await until(() => pids().length === 1, 2000)).toBe(true);
+    expect(readFileSync(s.lock, "utf8")).toBe(foreign);
+    expect(readdirSync(stateDir).filter((f) => f.includes(".release") || f.includes(".stale"))).toEqual([]);
   }, 20000);
 });

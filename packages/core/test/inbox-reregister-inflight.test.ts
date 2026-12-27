@@ -358,3 +358,140 @@ describe("inbox: carryOver, the final acknowledge of the buffered ids across a r
     w.inbox.stop();
   });
 });
+
+const waitFor = async (cond: () => boolean) => {
+  for (let i = 0; i < 400 && !cond(); i++) await new Promise<void>((r) => setTimeout(r, 5));
+  expect(cond()).toBe(true);
+};
+
+describe("inbox: pollRound, /get-buffered-messages fails after /poll-messages answered (#32 review high 2)", () => {
+  it("control, no change: the polled message is read once by the next check and acknowledged once on its registration", async () => {
+    const w = makeWorld({ handler: false });
+    w.queuePoll(OLD, msg(1, "polled"));
+    const hold = w.hold("/get-buffered-messages", { fail: true });
+    const first = w.inbox.poll(false).then(() => "resolved", () => "rejected");
+    await w.entered(hold);
+    hold.release();
+    // the failure of the fetch is still reported to the caller
+    expect(await first).toBe("rejected");
+    expect(w.acks()).toEqual([]);
+
+    expect((await w.inbox.checkMessages()).map((m) => m.text)).toEqual(["polled"]);
+    expect(await w.inbox.checkMessages()).toEqual([]);
+    expect(w.acks()).toEqual([{ url: OLD.url, id: OLD.id, ids: [1], failed: false }]);
+    w.inbox.stop();
+  });
+
+  for (const change of CHANGES) {
+    it(`${change.name} changes after the failed fetch: the polled message is still read once, not acknowledged on the new registration`, async () => {
+      const w = makeWorld({ handler: false });
+      w.queuePoll(OLD, msg(1, "polled"));
+      const hold = w.hold("/get-buffered-messages", { fail: true });
+      const first = w.inbox.poll(false).then(() => "resolved", () => "rejected");
+      await w.entered(hold);
+      hold.release();
+      expect(await first).toBe("rejected");
+
+      change.apply(w);
+      w.deliver(change.next, msg(1, "new body"));
+      const out = (await w.inbox.checkMessages()).map((m) => m.text);
+      // the old broker is not asked again: without the kept copy "polled" could not be read here
+      expect(out.sort()).toEqual(["new body", "polled"]);
+      expect(await w.inbox.checkMessages()).toEqual([]);
+      expect(w.acks()).toEqual([{ url: change.next.url, id: change.next.id, ids: [1], failed: false }]);
+      w.inbox.stop();
+    });
+
+    it(`${change.name} changes while the failing /get-buffered-messages is in flight: the fetch goes on with the new registration`, async () => {
+      const w = makeWorld({ handler: false });
+      w.queuePoll(OLD, msg(1, "polled"));
+      const hold = w.hold("/get-buffered-messages", { fail: true });
+      const first = w.inbox.poll(false).then(() => "resolved", () => "rejected");
+      await w.entered(hold);
+      change.apply(w);
+      w.deliver(change.next, msg(1, "new body"));
+      hold.release();
+      expect(await first).toBe("resolved");
+
+      const out = (await w.inbox.checkMessages()).map((m) => m.text);
+      expect(out.sort()).toEqual(["new body", "polled"]);
+      expect(await w.inbox.checkMessages()).toEqual([]);
+      expect(w.acks()).toEqual([{ url: change.next.url, id: change.next.id, ids: [1], failed: false }]);
+      w.inbox.stop();
+    });
+  }
+});
+
+describe("inbox: a failed /acknowledge-messages that returns after a fetch already made the switch (#32 review high 1)", () => {
+  it("same peer id on another broker: the failed old acknowledge is not held for the new registration (its message 1 is not hidden)", async () => {
+    const w = makeWorld({ handler: true });
+    const next: Ident = { url: URL_B, id: OLD.id };
+    w.queuePoll(OLD, msg(1, "first"));
+    w.failNextAcks(1);
+    const hold = w.hold("/acknowledge-messages");
+    const first = w.inbox.poll(false);
+    await w.entered(hold);
+    expect(w.seen).toEqual(["first"]);
+
+    // the switch is made by a fetch while the acknowledge is in flight: afterwards (url, peer id) look unchanged
+    w.state.url = URL_B;
+    w.queuePoll(next, msg(1, "new body"));
+    const second = w.inbox.poll(false);
+    await waitFor(() => w.calls.some((c) => c.route === "/get-buffered-messages" && c.url === URL_B));
+    hold.release();
+    await Promise.all([first, second]);
+    await w.inbox.poll(false);
+
+    expect(w.seen).toEqual(["first", "new body"]);
+    expect(w.acks()).toEqual([
+      { url: OLD.url, id: OLD.id, ids: [1], failed: true },
+      { url: URL_B, id: OLD.id, ids: [1], failed: false },
+    ]);
+    w.inbox.stop();
+  });
+});
+
+describe("inbox: checkMessages, the fetch rounds are counted over the whole read (#32 review medium 1)", () => {
+  it("the registration changes in every round: 3 /poll-messages in all, what is left is read by the next check, each message once", async () => {
+    const w = makeWorld({ handler: false });
+    const steps: Ident[] = [
+      { url: URL_A, id: "n1" },
+      { url: URL_B, id: "n1" },
+      { url: URL_B, id: "n3" },
+    ];
+    const go = (i: Ident) => {
+      w.peer.id = i.id;
+      w.state.url = i.url;
+    };
+    const polls = () => w.calls.filter((c) => c.route === "/poll-messages").length;
+    w.queuePoll(OLD, msg(1, "old body"));
+    const h1 = w.hold("/poll-messages");
+    const h2 = w.hold("/poll-messages");
+    const h3 = w.hold("/poll-messages");
+    const check = w.inbox.checkMessages();
+
+    await w.entered(h1);
+    go(steps[0] as Ident);
+    w.queuePoll(steps[0] as Ident, msg(1, "n1 body"));
+    h1.release();
+    await w.entered(h2);
+    go(steps[1] as Ident);
+    w.queuePoll(steps[1] as Ident, msg(1, "n2 body"));
+    h2.release();
+    await w.entered(h3);
+    go(steps[2] as Ident);
+    w.deliver(steps[2] as Ident, msg(1, "n3 body"));
+    h3.release();
+    const out1 = (await check).map((m) => m.text);
+    // one read fetches MAX_FETCH_ROUNDS times in all, not that many per pass of its loop
+    expect(polls()).toBe(3);
+    expect(w.acks()).toEqual([]);
+
+    const out2 = (await w.inbox.checkMessages()).map((m) => m.text);
+    expect([...out1, ...out2].sort()).toEqual(["n1 body", "n2 body", "n3 body", "old body"]);
+    expect(await w.inbox.checkMessages()).toEqual([]);
+    const last = steps[2] as Ident;
+    expect(w.acks()).toEqual([{ url: last.url, id: last.id, ids: [1], failed: false }]);
+    w.inbox.stop();
+  });
+});

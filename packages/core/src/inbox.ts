@@ -236,12 +236,16 @@ export function createInbox(opts: {
     const owner = peer.id;
     // an id of the old registration is never acknowledged on the new one: there it may name another message (#32)
     if (!owner || registrationChanged()) return;
+    // the registration generation this acknowledge belongs to. A switch made by a fetch while it is in flight moves
+    // `fetchedUrl` / `fetchedPeerId` on, so the same peer id on another broker (or back on the first one) would look
+    // unchanged afterwards: the switch count tells it (#32 review)
+    const generation = switchCount;
     for (let i = 0; i < ids.length; i++) markDone(ids[i]);
     try {
       await broker.post("/acknowledge-messages", { id: owner, message_ids: ids });
     } catch {
       // a re-register / broker switch happened while the ack was in flight: do not hold it for the new registration (#32)
-      if (peer.id !== owner || registrationChanged()) return;
+      if (switchCount !== generation || peer.id !== owner || registrationChanged()) return;
       holdAck(ids);
     }
   }
@@ -249,14 +253,16 @@ export function createInbox(opts: {
   async function retryAcks() {
     if (ackPending.length === 0 || !peer.id) return;
     const owner = peer.id;
+    const generation = switchCount;
     const ids = ackPending.slice();
     try {
       await broker.post("/acknowledge-messages", { id: owner, message_ids: ids });
     } catch {
       return;
     }
-    // the registration (peer id or broker URL) changed while this retry was in flight: those ids belong to the old one (#32)
-    if (peer.id !== owner || registrationChanged()) return;
+    // the registration (peer id or broker URL) changed while this retry was in flight: those ids belong to the old one (#32).
+    // The switch count covers a switch already made by a fetch (same peer id again, or back on the first broker)
+    if (switchCount !== generation || peer.id !== owner || registrationChanged()) return;
     for (let i = 0; i < ids.length; i++) {
       const k = ackPending.indexOf(ids[i]);
       if (k !== -1) ackPending.splice(k, 1);
@@ -496,10 +502,11 @@ export function createInbox(opts: {
     }
   }
 
-  async function pollOnce(push: boolean) {
+  async function pollOnce(push: boolean, budget: { left: number } = { left: MAX_FETCH_ROUNDS }) {
     // a round abandoned by a registration change is run again: the next one starts with the switch (bounded; what is
-    // left after the last round waits for the next fetch)
-    for (let round = 0; round < MAX_FETCH_ROUNDS; round++) {
+    // left after the last round waits for the next fetch). `budget` is shared by a caller that fetches more than once
+    while (budget.left > 0) {
+      budget.left--;
       if (await pollRound(push)) return;
     }
   }
@@ -549,7 +556,15 @@ export function createInbox(opts: {
     }
     // channel-push (design 5.3, decision 2): a message the broker announced on /events is already "delivered",
     // so /poll-messages no longer returns it; take the delivered-but-unacknowledged ones not held here yet.
-    const buffered = await broker.post("/get-buffered-messages", { id: peerId });
+    // /poll-messages answered and this call fails: the broker counts those messages as delivered, so they are kept
+    // here (buffered for the registration they were fetched on, no acknowledge). The same registration reads them on
+    // the next fetch; after a switch they move to `carried` and are read once, never acknowledged on the new one (#32 review)
+    const buffered = await broker.post("/get-buffered-messages", { id: peerId }).catch((e: unknown) => {
+      stashOld(result.messages);
+      if (registrationChanged()) return null;
+      throw e;
+    });
+    if (buffered === null) return false;
     if (registrationChanged()) {
       stashOld([...result.messages, ...buffered.messages]);
       return false;
@@ -643,9 +658,11 @@ export function createInbox(opts: {
   async function checkMessagesOnce(): Promise<InboundMessage[]> {
     // a re-register / broker switch while /get-buffered-messages is in flight: the answer is the old registration's.
     // It is stashed (carried by the next fetch) and the read starts again on the new one (bounded, #32)
+    // the rounds are counted over the whole read (MAX_FETCH_ROUNDS fetches in all, not per pass of this loop)
     let messages: Message[] = [];
-    for (let round = 0; round < MAX_FETCH_ROUNDS; round++) {
-      await pollOnce(false);
+    const budget = { left: MAX_FETCH_ROUNDS };
+    while (budget.left > 0) {
+      await pollOnce(false, budget);
       if (registrationChanged()) continue;
       const buffered = await broker.post("/get-buffered-messages", { id: peer.id as string });
       if (!registrationChanged()) {

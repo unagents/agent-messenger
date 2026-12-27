@@ -173,6 +173,10 @@ export async function relayUndelivered(
     const perItem = Array.isArray(r.items) && r.items.length === tracks.length ? r.items : null;
     if (perItem) {
       dropConfirmed(state, tracks, (i) => confirmedStatus(perItem[i]));
+    } else if (r.items !== undefined && r.items !== null) {
+      // `items` is there but does not match the snapshot (wrong length, or not a list): not an older broker's answer.
+      // Nothing can be matched to an item, so nothing is deleted, whatever the counts say.
+      log.warn(`relay to ${url}: per-item results do not match the snapshot (${Array.isArray(r.items) ? r.items.length : typeof r.items} for ${tracks.length}); keeping snapshot`);
     } else if ((r.dropped ?? 0) === 0 && (r.delivered ?? 0) + (r.queued ?? 0) === tracks.length) {
       // older broker, full acceptance only. A partial (dropped > 0, or counts that do not cover the snapshot) is not this branch.
       dropConfirmed(state, tracks, () => true);

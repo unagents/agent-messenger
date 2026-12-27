@@ -2,12 +2,13 @@ import { afterEach, describe, expect, test } from "vitest";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { createSocket, type Socket } from "node:dgram";
 import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { startBroker, type BrokerHandle } from "../src/index.js";
 import { BrokerHandlers } from "../src/handlers.js";
 import { hasRelayable, relayUndelivered } from "../src/relay.js";
 import { BrokerState } from "../src/state.js";
+import { configFromEnv, resolveConfig } from "../src/config.js";
 
 /** Loopback only. Ports are unique to this file so other suites do not share them. */
 const ADDR = "127.0.0.1";
@@ -627,5 +628,113 @@ describe("BR-E rejoin (#31)", () => {
     const again = new BrokerState(file);
     again.load();
     expect((again.pending[0] as { relay_id?: string }).relay_id).toBe(id);
+  });
+
+  test("6g: items that do not match the snapshot (wrong length, not a list) delete nothing, whatever the counts say", async () => {
+    const keys: string[][] = [];
+    let n = 0;
+    const stub = createServer(async (req, res) => {
+      const body = await readBody(req);
+      const messages = (JSON.parse(body).messages ?? []) as { mesh_key?: string }[];
+      keys.push(messages.map((m) => m.mesh_key ?? ""));
+      n++;
+      // the counts claim full acceptance in every answer: only a matching `items` may delete
+      const full = { ok: true, delivered: 0, queued: messages.length, dropped: 0 };
+      if (n === 1) res.end(JSON.stringify({ ...full, items: ["queued"] }));
+      else if (n === 2) res.end(JSON.stringify({ ...full, items: "queued" }));
+      else res.end(JSON.stringify({ ...full, items: messages.map(() => "queued") }));
+    });
+    const port = await listen(stub);
+    const st = new BrokerState(join(tmp(), "s.json"));
+    const base = { from_id: "s", from_name: "S", text: "same", mode: "pull" as const, sent_at: "2026-01-01T00:00:00.000Z", queued_at: "2026-01-01T00:00:00.000Z" };
+    st.pending.push({ ...base, to_name: "alice" }, { ...base, to_name: "bob" });
+    await relayUndelivered(st, `http://127.0.0.1:${port}`, "", "fb-len");
+    expect(st.pending).toHaveLength(2);
+    expect(hasRelayable(st)).toBe(true);
+    await relayUndelivered(st, `http://127.0.0.1:${port}`, "", "fb-len");
+    expect(st.pending).toHaveLength(2);
+    expect(hasRelayable(st)).toBe(true);
+    await relayUndelivered(st, `http://127.0.0.1:${port}`, "", "fb-len");
+    expect(st.pending).toHaveLength(0);
+    // every attempt sent the same two keys
+    expect(keys).toHaveLength(3);
+    expect(new Set(keys[0]).size).toBe(2);
+    expect(keys[0]!.every((k) => k.startsWith("fb-len:p:"))).toBe(true);
+    expect(keys[1]).toEqual(keys[0]);
+    expect(keys[2]).toEqual(keys[0]);
+  });
+
+  test("6h: a partial per-item answer deletes only the confirmed item, and the retry sends the rest with its key", async () => {
+    const calls: { to_name: string; mesh_key?: string }[][] = [];
+    const stub = createServer(async (req, res) => {
+      const body = await readBody(req);
+      const messages = (JSON.parse(body).messages ?? []) as { to_name: string; mesh_key?: string }[];
+      calls.push(messages.map((m) => ({ to_name: m.to_name, mesh_key: m.mesh_key })));
+      if (calls.length === 1) {
+        res.end(JSON.stringify({ ok: true, delivered: 0, queued: 1, dropped: 1, items: messages.map((m) => (m.to_name === "alice" ? "queued" : "dropped")) }));
+        return;
+      }
+      res.end(JSON.stringify({ ok: true, delivered: 0, queued: messages.length, dropped: 0, items: messages.map(() => "queued") }));
+    });
+    const port = await listen(stub);
+    const st = new BrokerState(join(tmp(), "s.json"));
+    const base = { from_id: "s", from_name: "S", text: "same", mode: "pull" as const, sent_at: "2026-01-01T00:00:00.000Z", queued_at: "2026-01-01T00:00:00.000Z" };
+    st.pending.push({ ...base, to_name: "alice" }, { ...base, to_name: "bob" });
+    const first = await relayUndelivered(st, `http://127.0.0.1:${port}`, "", "fb-part");
+    expect(first.dropped).toBe(1);
+    expect(st.pending.map((p) => p.to_name)).toEqual(["bob"]);
+    expect(hasRelayable(st)).toBe(true);
+    await relayUndelivered(st, `http://127.0.0.1:${port}`, "", "fb-part");
+    expect(st.pending).toHaveLength(0);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.map((m) => m.to_name)).toEqual(["bob"]);
+    expect(calls[1]![0]!.mesh_key).toBe(calls[0]!.find((m) => m.to_name === "bob")!.mesh_key);
+  });
+
+  test("6i: a lost accept, then a restart from the state file: the retry carries the same key and is a duplicate", async () => {
+    const accepted: string[] = [];
+    const statuses: string[] = [];
+    let lose = true;
+    const stub = createServer(async (req, res) => {
+      const body = await readBody(req);
+      const messages = (JSON.parse(body).messages ?? []) as { mesh_key?: string; text: string }[];
+      if (lose) {
+        for (const m of messages) accepted.push(m.mesh_key ?? m.text);
+        res.destroy();
+        return;
+      }
+      const items = messages.map((m) => {
+        const id = m.mesh_key ?? m.text;
+        if (accepted.includes(id)) return "duplicate";
+        accepted.push(id);
+        return "queued";
+      });
+      statuses.push(...items);
+      res.end(JSON.stringify({ ok: true, delivered: 0, queued: items.filter((s) => s === "queued").length, dropped: 0, items }));
+    });
+    const port = await listen(stub);
+    const file = join(tmp(), "broker.json");
+    const st = new BrokerState(file);
+    st.pending.push({ from_id: "s", from_name: "S", to_name: "alice", text: "same", mode: "pull", sent_at: "2026-01-01T00:00:00.000Z", queued_at: "2026-01-01T00:00:00.000Z" });
+    await expect(relayUndelivered(st, `http://127.0.0.1:${port}`, "", "fb-reload")).rejects.toThrow();
+    expect(accepted).toHaveLength(1);
+    // the process ends here; the next one reads the state file
+    const loaded = new BrokerState(file);
+    loaded.load();
+    expect(loaded.pending).toHaveLength(1);
+    lose = false;
+    await relayUndelivered(loaded, `http://127.0.0.1:${port}`, "", "fb-reload");
+    expect(loaded.pending).toHaveLength(0);
+    expect(statuses).toEqual(["duplicate"]);
+    expect(accepted).toHaveLength(1);
+    expect(accepted[0]!.startsWith("fb-reload:p:")).toBe(true);
+  });
+
+  test("6j: an empty broker id is the default (hostname); a set id is used as it is", () => {
+    expect(configFromEnv({ AGENT_MESSENGER_BROKER_ID: "" }).id).toBe(hostname());
+    expect(configFromEnv({}).id).toBe(hostname());
+    expect(configFromEnv({ AGENT_MESSENGER_BROKER_ID: "b1" }).id).toBe("b1");
+    expect(resolveConfig({ id: "" }).id).toBe(hostname());
+    expect(resolveConfig({ id: "b2" }).id).toBe("b2");
   });
 });
