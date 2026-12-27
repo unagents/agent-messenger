@@ -45,13 +45,16 @@ async function freeUdpPort(): Promise<number> {
 
 const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
+  // a failed cleanup must not keep the later ones (processes, temp directory) from running; it is reported after all ran
+  const failed: string[] = [];
   while (cleanups.length) {
     try {
       await cleanups.pop()!();
-    } catch {
-      // a failed cleanup must not keep the later ones (processes, temp directory) from running
+    } catch (e) {
+      failed.push(String(e));
     }
   }
+  if (failed.length) throw new Error(`cleanup failed: ${failed.join("; ")}`);
 });
 
 async function until(pred: () => boolean | Promise<boolean>, ms: number): Promise<boolean> {
@@ -63,16 +66,39 @@ async function until(pred: () => boolean | Promise<boolean>, ms: number): Promis
   return pred();
 }
 
-/** SIGTERM, then SIGKILL when the process is still there after 5 s: a cleanup never waits for ever */
+/**
+ * SIGTERM, then SIGKILL when the process is still there after 5 s, then an error when it is still there 5 s after
+ * that: a cleanup never waits for ever, and a process that could not be stopped is said so. Only this pid is signalled.
+ */
 function stop(p: ChildProcess): Promise<void> {
-  return new Promise((resolve) => {
-    if (p.exitCode !== null || p.signalCode !== null) return resolve();
-    const timer = setTimeout(() => p.kill("SIGKILL"), 5000);
-    p.once("exit", () => {
-      clearTimeout(timer);
-      resolve();
-    });
-    p.kill("SIGTERM");
+  return new Promise((resolve, reject) => {
+    const gone = () => p.exitCode !== null || p.signalCode !== null;
+    if (gone()) return resolve();
+    let kill: ReturnType<typeof setTimeout> | undefined;
+    let giveUp: ReturnType<typeof setTimeout> | undefined;
+    const onExit = () => done();
+    // every way out clears both timers and the listener: nothing is left behind, whichever comes first
+    const done = (e?: Error) => {
+      clearTimeout(kill);
+      clearTimeout(giveUp);
+      p.off("exit", onExit);
+      if (e) reject(e);
+      else resolve();
+    };
+    p.once("exit", onExit);
+    kill = setTimeout(() => {
+      try {
+        p.kill("SIGKILL");
+      } catch (e) {
+        done(new Error(`process ${p.pid}: SIGKILL could not be sent: ${String(e)}`));
+      }
+    }, 5000);
+    giveUp = setTimeout(() => (gone() ? done() : done(new Error(`process ${p.pid} is still running 5 s after SIGKILL`))), 10_000);
+    try {
+      p.kill("SIGTERM");
+    } catch (e) {
+      done(new Error(`process ${p.pid}: SIGTERM could not be sent: ${String(e)}`));
+    }
   });
 }
 
@@ -370,6 +396,11 @@ describe("acknowledgements, channel events and unknown-outcome sends at two stdi
       const atA = textOf(await a.callTool("check_messages")) + JSON.stringify(a.notifications);
       for (const t of [TEXT_OK, TEXT_DROP, TEXT_HOLD, TEXT_AFTER]) expect(atA.includes(t), `${t} shown to the sender`).toBe(false);
       expect(JSON.stringify(b.notifications).includes(TEXT_PUSH), "push text shown to its sender").toBe(false);
+      // the third peer is a live registration at this moment (ev-a lists it): its empty inbox is not that of a peer the broker dropped
+      expect(textOf(await a.callTool("list_peers")).includes("Name: ev-ghost"), "the third peer is registered when its inbox is read").toBe(true);
+      // and that live registration is the id whose inbox is read below, not another peer of the same name
+      const liveNow = (await post("/list-peers", { scope: "all", cwd: "/", hostname: "ghost-host" })) as { name: string; id: string }[];
+      expect(liveNow.filter((p) => p.name === "ev-ghost").map((p) => p.id), "the live registration named ev-ghost").toEqual([ghost]);
       const ghostInbox = (await post("/poll-messages", { id: ghost })).messages as { text: string }[];
       expect(ghostInbox.map((m) => m.text), "messages at the third peer").toEqual([]);
       // and the broker holds none of them any more (a state file written before the last send is not taken as proof)
@@ -394,6 +425,19 @@ describe("acknowledgements, channel events and unknown-outcome sends at two stdi
         expect(buffered, `delivered but unacknowledged for ${id}`).toEqual([]);
       }
       report.acks = ackSummary;
+
+      // --- 6b. control: the third peer does receive what is sent to it, by the same read that showed nothing above
+      const TEXT_GHOST = "ev-control-to-third-peer";
+      const toGhost = await a.callTool("send_message", { to: "ev-ghost", message: TEXT_GHOST, delivery: "pull" });
+      expect(toGhost.isError, textOf(toGhost)).not.toBe(true);
+      // a poll hands a message out once: what the polls return is collected until something arrived (at most 5 s)
+      const ghostControl: string[] = [];
+      await until(async () => {
+        ghostControl.push(...((await post("/poll-messages", { id: ghost })).messages as { text: string }[]).map((m) => m.text));
+        return ghostControl.length > 0;
+      }, 5000);
+      expect(ghostControl, "control message at the third peer").toEqual([TEXT_GHOST]);
+      report.thirdPeerControl = { listed: true, emptyBefore: true, received: ghostControl.length };
 
       // --- 7. the watched peer goes away: one peer_down notice on the channel method
       const w = await a.callTool("watch_peer", { to: "ev-b" });

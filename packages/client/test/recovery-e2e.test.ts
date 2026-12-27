@@ -8,6 +8,7 @@
  *
  * Isolation: 127.0.0.1 only, OS-picked ports, temp config / state files (same scheme as reresolve.test.ts).
  */
+import { execFileSync } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { createSocket } from "node:dgram";
 import { mkdirSync, mkdtempSync, readFileSync, statSync, rmSync, writeFileSync } from "node:fs";
@@ -37,13 +38,16 @@ async function freeUdpPort(): Promise<number> {
 
 const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
+  // a failed cleanup must not keep the later ones (processes, temp directory) from running; it is reported after all ran
+  const failed: string[] = [];
   while (cleanups.length) {
     try {
       await cleanups.pop()!();
-    } catch {
-      // a failed cleanup must not keep the later ones (processes, temp directory) from running
+    } catch (e) {
+      failed.push(String(e));
     }
   }
+  if (failed.length) throw new Error(`cleanup failed: ${failed.join("; ")}`);
 });
 
 const alive = (port: number) =>
@@ -61,16 +65,39 @@ async function until(pred: () => boolean | Promise<boolean>, ms: number): Promis
   return pred();
 }
 
+/**
+ * SIGTERM, then SIGKILL when the process is still there after 5 s, then an error when it is still there 5 s after
+ * that: a stop never waits for ever, and a process that could not be stopped is said so. Only this pid is signalled.
+ */
 function stop(p: ChildProcess): Promise<void> {
-  return new Promise((resolve) => {
-    if (p.exitCode !== null || p.signalCode !== null) return resolve();
-    // SIGKILL when it is still there after 5 s: a cleanup never waits for ever
-    const timer = setTimeout(() => p.kill("SIGKILL"), 5000);
-    p.once("exit", () => {
-      clearTimeout(timer);
-      resolve();
-    });
-    p.kill("SIGTERM");
+  return new Promise((resolve, reject) => {
+    const gone = () => p.exitCode !== null || p.signalCode !== null;
+    if (gone()) return resolve();
+    let kill: ReturnType<typeof setTimeout> | undefined;
+    let giveUp: ReturnType<typeof setTimeout> | undefined;
+    const onExit = () => done();
+    // every way out clears both timers and the listener: nothing is left behind, whichever comes first
+    const done = (e?: Error) => {
+      clearTimeout(kill);
+      clearTimeout(giveUp);
+      p.off("exit", onExit);
+      if (e) reject(e);
+      else resolve();
+    };
+    p.once("exit", onExit);
+    kill = setTimeout(() => {
+      try {
+        p.kill("SIGKILL");
+      } catch (e) {
+        done(new Error(`process ${p.pid}: SIGKILL could not be sent: ${String(e)}`));
+      }
+    }, 5000);
+    giveUp = setTimeout(() => (gone() ? done() : done(new Error(`process ${p.pid} is still running 5 s after SIGKILL`))), 10_000);
+    try {
+      p.kill("SIGTERM");
+    } catch (e) {
+      done(new Error(`process ${p.pid}: SIGTERM could not be sent: ${String(e)}`));
+    }
   });
 }
 
@@ -126,18 +153,40 @@ async function setup() {
   });
   cleanups.push(async () => {
     const pids = fallbackPids();
-    for (const pid of pids) {
+    // a recorded pid is signalled only while its command line still names this test's wrapper: a pid the OS has
+    // given to another process since is left alone (checked right before each signal; the gap in between is not closed)
+    const runsWrapper = (pid: string): boolean => {
       try {
-        process.kill(Number(pid), "SIGTERM");
+        return execFileSync("ps", ["-ww", "-o", "command=", "-p", pid], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).includes(wrapper);
       } catch {
-        // already gone
+        return false; // no such process
       }
+    };
+    const ours = () => pids.filter((p) => !pidGone(p) && runsWrapper(p));
+    const signal = (sig: NodeJS.Signals) => {
+      for (const pid of ours()) {
+        try {
+          process.kill(Number(pid), sig);
+        } catch {
+          // not signalled (gone in between, or refused): what is still running is reported below
+        }
+      }
+    };
+    signal("SIGTERM");
+    let left: string[] = [];
+    if (!(await until(() => ours().length === 0, 5000))) {
+      signal("SIGKILL");
+      await until(() => ours().length === 0, 5000);
+      left = ours();
     }
-    if (!(await until(() => pids.every(pidGone), 5000))) {
-      for (const pid of pids.filter((p) => !pidGone(p))) process.kill(Number(pid), "SIGKILL");
-      await until(() => pids.every(pidGone), 2000);
+    const problems: string[] = [];
+    if (left.length) problems.push(`fallback broker ${left.join(", ")} is still running after SIGKILL and a 5 s wait`);
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch (e) {
+      problems.push(`temp directory ${dir} not removed: ${String(e)}`);
     }
-    rmSync(dir, { recursive: true, force: true });
+    if (problems.length) throw new Error(problems.join("; "));
   });
   const originalEnv0 = { ...common, AGENT_MESSENGER_PORT: "0", AGENT_MESSENGER_STATE: join(dir, "original.json"), AGENT_MESSENGER_BROKER_ID: "original" };
   const first = await startBrokerPort(originalEnv0);
@@ -214,6 +263,14 @@ describe("broker outage story, two stdio hosts, no host restart (#37)", () => {
       "s4-back": s.stateFiles.original,
       "s5-down-again": s.stateFiles.local,
     };
+    // the port of that broker: the test asks it directly which registration a message waits for
+    const portOf: Record<string, number> = { "s0-up": ORIGINAL, "s1-flap": ORIGINAL, "s2-long": ALT, "s3-all-down": LOCAL, "s4-back": ORIGINAL, "s5-down-again": LOCAL };
+    const ask = (port: number, path: string, body: unknown): Promise<unknown> =>
+      fetch(`http://127.0.0.1:${port}${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then((r) => {
+        // an error answer is not read as an empty or matching list
+        if (!r.ok) throw new Error(`${path} at the broker on ${port}: HTTP ${r.status}`);
+        return r.json();
+      });
     const unacked = (file: string): string[] | null => {
       try {
         const st = JSON.parse(readFileSync(file, "utf8")) as { messages?: { acknowledged?: number }[]; held?: { message?: unknown }[] };
@@ -282,7 +339,33 @@ describe("broker outage story, two stdio hosts, no host restart (#37)", () => {
       // every message of this round is in the broker's store from here on: only a state file written later counts below
       const queuedAt = Date.now();
       expect(await until(() => noticesOfKind(b, "unread") > unreadB, 10000), `${step}: unread notice at rec-b`).toBe(true);
+      // the acknowledge goes to the registration rec-b has on the broker of this step: that broker is asked directly.
+      // Before check_messages it holds the text, delivered and unacknowledged, for that id; after it, no longer.
+      const livePort = portOf[step]!;
+      // the port is the one the scenario expects for this step: both hosts are asked which broker they are on, so a host on another broker fails here
+      for (const [who, c] of [["rec-a", a], ["rec-b", b]] as const) {
+        const info = textOf(await c.callTool("get_broker"));
+        expect(new RegExp(`^broker: \\S*:${livePort}(/|\\s|$)`).test(info), `${step}: ${who} is on the broker on ${livePort}: ${info.split("\n")[0]}`).toBe(true);
+      }
+      const listed = (await ask(livePort, "/list-peers", { scope: "all", cwd: "/", hostname: "rec-test" })) as { id: string; name: string }[];
+      const regB = listed.filter((p) => p.name === "rec-b");
+      expect(regB.length, `${step}: one registration named rec-b at the broker on ${livePort}`).toBe(1);
+      const idB = regB[0]!.id;
+      const waitingForB = async () =>
+        ((await ask(livePort, "/get-buffered-messages", { id: idB })) as { messages: { text: string; delivered: number; acknowledged: number }[] }).messages.filter(
+          (m) => m.text === pullAB && m.delivered === 1 && m.acknowledged === 0
+        ).length;
+      let storedBefore = -1;
+      expect(
+        await until(async () => (storedBefore = await waitingForB()) === 1, 5000),
+        `${step}: ${pullAB} waits unacknowledged for ${idB} before check_messages (found ${storedBefore})`
+      ).toBe(true);
       expect(occurrences(await check(b), pullAB), `${step}: check at rec-b`).toBe(1);
+      let storedAfter = -1;
+      expect(
+        await until(async () => (storedAfter = await waitingForB()) === 0, 5000),
+        `${step}: ${pullAB} no longer waits for ${idB} at the broker on ${livePort} after check_messages (still ${storedAfter})`
+      ).toBe(true);
 
       // nothing is delivered twice
       await sleep(700);
@@ -315,7 +398,7 @@ describe("broker outage story, two stdio hosts, no host restart (#37)", () => {
         }, 5000),
         `${step}: unacknowledged left at the broker: ${JSON.stringify(left)} (state file written ${Math.round(writtenAt - queuedAt)} ms after the last send)`
       ).toBe(true);
-      steps[step] = { ...(steps[step] as object | undefined), listMs, roundMs: Date.now() - t0, unackedAtBroker: 0, sendTexts: { push: textOf(sp).slice(0, 160), pull: textOf(s1).slice(0, 160) } };
+      steps[step] = { ...(steps[step] as object | undefined), listMs, roundMs: Date.now() - t0, unackedAtBroker: 0, ackOnLiveRegistration: { port: livePort, id: idB, storedBeforeCheck: storedBefore, storedAfterCheck: storedAfter }, sendTexts: { push: textOf(sp).slice(0, 160), pull: textOf(s1).slice(0, 160) } };
     };
 
     try {

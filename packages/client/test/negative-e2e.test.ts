@@ -29,13 +29,16 @@ const GRACE_MS = 1500;
 
 const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
+  // a failed cleanup must not keep the later ones (processes, temp directory) from running; it is reported after all ran
+  const failed: string[] = [];
   while (cleanups.length) {
     try {
       await cleanups.pop()!();
-    } catch {
-      // a failed cleanup must not keep the later ones (processes, temp directory) from running
+    } catch (e) {
+      failed.push(String(e));
     }
   }
+  if (failed.length) throw new Error(`cleanup failed: ${failed.join("; ")}`);
 });
 
 /** measured values of each case (Issue #37: record times and counts) */
@@ -60,16 +63,39 @@ async function until(pred: () => boolean | Promise<boolean>, ms: number): Promis
   return pred();
 }
 
+/**
+ * SIGTERM, then SIGKILL when the process is still there after 5 s, then an error when it is still there 5 s after
+ * that: a stop never waits for ever, and a process that could not be stopped is said so. Only this pid is signalled.
+ */
 function stop(p: ChildProcess): Promise<void> {
-  return new Promise((resolve) => {
-    if (p.exitCode !== null || p.signalCode !== null) return resolve();
-    // SIGKILL when it is still there after 5 s: a cleanup never waits for ever
-    const timer = setTimeout(() => p.kill("SIGKILL"), 5000);
-    p.once("exit", () => {
-      clearTimeout(timer);
-      resolve();
-    });
-    p.kill("SIGTERM");
+  return new Promise((resolve, reject) => {
+    const gone = () => p.exitCode !== null || p.signalCode !== null;
+    if (gone()) return resolve();
+    let kill: ReturnType<typeof setTimeout> | undefined;
+    let giveUp: ReturnType<typeof setTimeout> | undefined;
+    const onExit = () => done();
+    // every way out clears both timers and the listener: nothing is left behind, whichever comes first
+    const done = (e?: Error) => {
+      clearTimeout(kill);
+      clearTimeout(giveUp);
+      p.off("exit", onExit);
+      if (e) reject(e);
+      else resolve();
+    };
+    p.once("exit", onExit);
+    kill = setTimeout(() => {
+      try {
+        p.kill("SIGKILL");
+      } catch (e) {
+        done(new Error(`process ${p.pid}: SIGKILL could not be sent: ${String(e)}`));
+      }
+    }, 5000);
+    giveUp = setTimeout(() => (gone() ? done() : done(new Error(`process ${p.pid} is still running 5 s after SIGKILL`))), 10_000);
+    try {
+      p.kill("SIGTERM");
+    } catch (e) {
+      done(new Error(`process ${p.pid}: SIGTERM could not be sent: ${String(e)}`));
+    }
   });
 }
 
