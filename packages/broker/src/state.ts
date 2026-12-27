@@ -1,4 +1,5 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
 import { dirname } from "node:path";
 import type { MeshMove, Message, Peer, RelayedMessage, StoredProtocol } from "@unagents/messenger-protocol";
 import { log } from "./log.js";
@@ -47,6 +48,16 @@ export interface HeldMessage {
 export interface PendingRelay extends RelayedMessage {
   /** ISO 8601; pending items older than the TTL are dropped. */
   queued_at: string;
+  /**
+   * Broker-private id of this pending row, minted once and persisted (absent in files written before it; `load` mints it).
+   * A handover derives the row's `mesh_key` from it, so a retry sends the same key. Never sent on the wire.
+   */
+  relay_id?: string;
+}
+
+/** A new id for a pending row (random, unique within this broker's state). */
+export function newRelayId(): string {
+  return randomBytes(12).toString("hex");
 }
 
 /**
@@ -95,7 +106,13 @@ export class BrokerState {
       }
       this.messages = raw.messages ?? [];
       this.nextMsgId = raw.nextMsgId ?? 1;
-      this.pending = raw.pending ?? [];
+      let mintedRelayId = false;
+      this.pending = (raw.pending ?? []).map((p) => {
+        if (!p || typeof p !== "object") return p;
+        if (typeof p.relay_id === "string" && p.relay_id.length > 0) return p;
+        mintedRelayId = true;
+        return { ...p, relay_id: newRelayId() };
+      });
       for (const r of Array.isArray(raw.receipts) ? raw.receipts : []) {
         if (r && typeof r.id === "number" && typeof r.reminders === "number") this.receipts.set(r.id, r);
       }
@@ -121,6 +138,7 @@ export class BrokerState {
       for (const sp of raw.protocols ?? []) {
         if (sp && typeof sp.name === "string" && typeof sp.version === "string") this.protocols.set(`${sp.name}@${sp.version}`, sp);
       }
+      if (mintedRelayId) this.saveNow();
       log.info(
         `Loaded state from ${this.file} (${this.peers.size} peer(s), ${this.messages.length} message(s)${this.protocols.size ? `, ${this.protocols.size} protocol(s)` : ""})`
       );

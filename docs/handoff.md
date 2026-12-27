@@ -28,6 +28,30 @@
 1. `git ls-remote --heads` で `br/br-d-reregister-32` の GitHub 側 SHA がローカル HEAD と一致するか確かめる。
 2. sam-http の指示に従い、統合 branch `int/broker-recovery-30` へ合流し、build・typecheck・`npm test` を実行する。
 
+## 2026-12-27 JST 夕方 追記（統合 branch の最新）: #31・#32 のレビュー修正を int/broker-recovery-30 へ合流
+
+対象: worktree `wt-br-int`、branch `int/broker-recovery-30`。
+
+### 実施内容
+- `br/br-e-rejoin-31`（2f41cc4、修正 e05adc9、子 PR #41）を merge した（2922e72）。
+- `br/br-d-reregister-32`（848a864、修正 a60fba4、子 PR #42）を merge した（1bc1f9a）。
+- 衝突は 2 回とも `docs/handoff.md` だけ。両側の節を残して解決した。packages 配下の衝突は無い。
+
+### テスト・検証（1bc1f9a で 1 回実行）
+- `npm run build` exit 0、`npm run typecheck` exit 0、ルート `npm test` exit 0。
+- vitest 集計: 20 ファイル 249 件、3 ファイル 36 件、52 ファイル 449 件、23 ファイル 188 件、8 ファイル 78 件、4 ファイル 44 件。失敗 0。
+- 試験後の残留プロセスなし（pgrep で確認）。
+
+### 未実施・未確認
+- e05adc9・a60fba4 の独立した再レビュー。
+- 別ホスト 2 台の実機、Perry native build、Node 配布物、CLI の UNAUTHORIZED 表示。
+- #36（Web）、#37（E2E）。master への merge、release、本番変更はしていない。
+
+### 再開手順
+1. `git ls-remote --heads` で `int/broker-recovery-30` の GitHub 側 SHA がローカル HEAD と一致するか確かめる。
+2. PR #38〜#42 の状態を `gh pr list --state all` で確かめる。
+3. sam-http の指示に従い、#36、#37 の順に進める。
+
 ## 2026-12-27 JST 夕方 追記（当時の記録。上の節が最新）: Issue #32 レビュー修正 a60fba4（子 PR #42）
 
 対象: worktree `wt-br-d-reregister-32`、branch `br/br-d-reregister-32`。
@@ -58,6 +82,33 @@
 1. `git ls-remote --heads` で `br/br-d-reregister-32` の GitHub 側 SHA がローカル HEAD と一致するか確かめる。
 2. sam-http の指示に従って統合 branch へ合流し、合流後に build・typecheck・`npm test` を実行する。
 
+## 2026-12-27 JST 夕方 追記（この節が最新）: Issue #31 レビュー修正 e05adc9（子 PR #41）
+
+対象: worktree `wt-br-e-rejoin-31`、branch `br/br-e-rejoin-31`。
+
+### 実施内容
+- e05adc9: pending 行に broker 内だけの `relay_id` を持たせて保存する。handover の再試行で同じ `mesh_key` を送り、受理が確認できた行だけを消す。`relay_id` の無い古い保存ファイルは `load` で採番し、全項目を読み終えた後に 1 回だけ保存する。
+- 変更ファイル（530da5f との差分、205 行追加 13 行削除）: `packages/broker/src/handlers.ts`、`packages/broker/src/relay.ts`、`packages/broker/src/state.ts`、`packages/broker/test/rejoin.test.ts`。
+- 追加した試験は `rejoin.test.ts` の 6 番台（同内容の別行、POST 待ち中に届いた同内容の行、受理応答の喪失後の再試行、`items` の無い旧 broker の部分受理と非 2xx、`relay_id` の再読込での維持）。
+
+### テスト・検証（e05adc9 の内容で実行）
+- `npm run typecheck` exit 0、`npm run build` exit 0。
+- `packages/broker` の vitest: 20 ファイル 249 件通過（`rejoin.test.ts` は 16 件）。`rejoin.test.ts` 単独を 3 回、すべて exit 0。
+- ルート `npm test` exit 0。vitest 集計は 20 ファイル 249 件、3 ファイル 36 件、52 ファイル 439 件、16 ファイル 113 件、8 ファイル 78 件、4 ファイル 44 件。
+- 試験後の残留プロセスなし（pgrep で確認）。
+
+### 未実施・未確認
+- e05adc9 の独立した再レビュー。
+- 別ホスト 2 台の実機での確認、Perry native build、Node 配布物での実行。
+- 統合 branch への合流（e05adc9 は統合 branch に入っていない）。
+
+### 互換性の制約（変更なし）
+- 応答に `items` を返さない旧 broker、404 で `/send-message` へ迂回する相手では重複防止を保証しない。exactly-once は主張しない。
+
+### 再開手順
+1. `git ls-remote --heads` で `br/br-e-rejoin-31` の GitHub 側 SHA がローカル HEAD と一致するか確かめる。
+2. sam-http の指示に従い、#32 の修正がそろってから統合 branch へ合流する。合流後に build・typecheck・`npm test` を実行する。
+
 ## 2026-12-27 Issue #32 [BR-D] 再登録の世代境界（当時の記録。上の節が最新）
 
 - 対象: worktree `wt-br-d-reregister-32` / branch `br/br-d-reregister-32` / 基点 0f4af0e。
@@ -69,11 +120,48 @@
 
 ## 2026-12-27 Issue #34 review fixes (br/br-c-spawn-lock-34)
 
-Latest state, not a completion of the whole issue.
+Latest state: review fixes are committed locally. This is not a completion of the whole issue, and nothing was pushed.
 
-- Branch `br/br-c-spawn-lock-34`, worktree `wt-br-c-spawn-lock-34`. Base of the review fix commit is `5472233`. A further local commit adds the real-process tests (see `git log`).
-- Done in `3a7aca2` (already on the branch before this note): `ensureBroker` treats only `status === "ok"` as a running broker; non-broker JSON 200 on the local autoStart path goes to `startLocalBroker` and can fail as `port_in_use`. `release` renames before unlink. Lock and fail file names include a sanitized hostname. Unused messenger imports removed. Timing comment set to 25200 ms.
-- Added, not yet in that commit until the commit below: `packages/core/test/spawn-lock-procs.test.ts`, `spawn-lock-client.mjs`, `spawn-lock-fake-broker.mjs`.
-- Verified: the three new/changed test files passed 3 times; `packages/core` vitest 115 passed; `packages/client` vitest 30 passed; `npm run typecheck` exit 0; `npm test` exit 0 (root vitest 168 passed, server 3 passed). Process tests check their own pids are gone in `afterEach`.
-- Not verified: Node/Perry distribution artifacts. Not changed: timeout plural wording, concurrent fail-file writes, repeated-call spawn spacing.
-- Resume: if the commit is missing, commit only the three new test files on this branch. Do not push.
+- Branch `br/br-c-spawn-lock-34`, worktree `wt-br-c-spawn-lock-34`. Review base `5472233`. Local commits on top: `3a7aca2` (implementation), `985add0` (real-process tests), `67d3b04` (host-token expectation). Working tree clean as of the status check in this note.
+- `ensureBroker` treats only `status === "ok"` as a running broker. Non-broker JSON 200 on the local autoStart unnamed path goes to `startLocalBroker` and can fail as `port_in_use`. Other paths still throw `BROKER_UNREACHABLE`. `release` renames, checks the nonce, and restores a newer lock. Lock and fail file names include a sanitized hostname. Unused messenger imports removed. Timing comment is 25200 ms.
+- Tests: `ensure-broker-foreign.test.ts`, `spawn-lock-procs.test.ts` plus `spawn-lock-client.mjs` and `spawn-lock-fake-broker.mjs`, and lock-name expectations in `broker-start.test.ts`.
+- Verified 2026-12-27: the three changed test files passed 3 times (21 tests each run). Then `packages/core` vitest 19 files / 134 tests passed, `packages/client` vitest passed, `npm run typecheck` and `npm run build` ran inside the same command, and root `npm test` exited 0. Observed package counts in that `npm test`: client 52 files / 439 tests, core 19 files / 134 tests, nuxt 8 files / 78 tests, protocol 4 files / 44 tests. Process tests assert their own pids are gone in `afterEach`. A one-line expectation fix (`67d3b04`) was committed after an earlier failure; the repeated runs above are after that fix.
+- Not verified: Node/Perry distribution artifacts. Not changed: timeout plural wording, concurrent fail-file writes, repeated-call spawn spacing. Do not push.
+
+## 2026-12-27 Issue #31 [BR-E] fallback broker の再合流（完了・ローカルコミット済み）（当時の記録。上の節が最新）
+
+- 対象: worktree `wt-br-e-rejoin-31`、branch `br/br-e-rejoin-31`。
+- 基点: `27c509c`（Merge branch `release/0.14.5`）。
+- 実装コミット: `5a2494d6bd9fc88c3b4f1405dbcfe4773767005b`
+  `broker: fallback handover keeps what was not confirmed, dedups by mesh_key, checks the target first (#31)`。
+- 作業ツリーは実装コミット時点で clean。push はしていない。
+
+### 実施内容
+
+- fallback の handover 前に発見先の `/health` と認証付き `/list-peers` を確認する。不通・認証不適合なら relay せず居残る。
+- relay は `mesh_key`（`<broker id>:<message id>`）を付け、応答の `items` で confirmed なものだけ消す。POST 待ち中に受理した分は snapshot に含めず残す。
+- 受理側は `relayKeys`（保存項目 `relay_keys`、読み込み時末尾 4000 件）で再受理を duplicate とする。drain 中の新規 `/send-message` は再送可能な拒否。
+- 旧 broker（`items` 無し、または 404 で `/send-message` 迂回）では重複防止を保証しない。コメントに書いた。exactly-once は主張しない。
+- held は既存契約どおり relay 対象に含めない。保存されていない停止中データは回収しない。
+
+### 確認できた事実
+
+- `git diff --stat 27c509c HEAD`（実装コミット）: handlers.ts +34/-、index.ts +20/-、relay.ts +198/-、state.ts +8、rejoin.test.ts +480、protocol http.ts +16。合計 6 files, 709 insertions, 47 deletions。
+- このセッションで `cd wt-br-e-rejoin-31 && npm test` は終了コード 0。標準出力は途中で切れており、全ワークスペースの最終件数行は見ていない。件数を成功の根拠にしない。
+- 先行セッションで broker の `npx vitest run`（rejoin 10 件を含む）と `npm run typecheck` / `npm run build` が成功した記録がある。このセッションでは再実行していない。
+
+### 変更ファイル（実装コミット）
+
+- `packages/broker/src/relay.ts`
+- `packages/broker/src/index.ts`
+- `packages/broker/src/handlers.ts`
+- `packages/broker/src/state.ts`
+- `packages/broker/test/rejoin.test.ts`
+- `packages/protocol/src/http.ts`
+
+`packages/core` と `packages/client` は未変更。
+
+### 残作業
+
+- push と GitHub Issue 更新は依頼範囲外。未実施。
+- 引継ぎ追記コミットは、この文書を書いた後にローカルのみ行う。
