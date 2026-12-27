@@ -160,11 +160,15 @@ export function createInbox(opts: {
   }
   /** `entry` (carried) was handled: the copy of it the live broker gave again meanwhile is acknowledged, not handed over. */
   async function ackCopy(entry: InboundMessage) {
-    const from = carriedFrom.get(entry);
-    if (from === undefined || from !== (fetchedUrl ?? "")) return;
-    const sig = signature(from, entry);
-    const live = localBuffer.find((b) => b !== entry && signature(from, b) === sig);
+    const live = liveCopy(entry);
     if (live) await acknowledge(live.id);
+  }
+  /** the copy of `entry` (carried) that the live broker gave again and that waits in the buffer, if any */
+  function liveCopy(entry: InboundMessage): InboundMessage | undefined {
+    const from = carriedFrom.get(entry);
+    if (from === undefined || from !== (fetchedUrl ?? "")) return undefined;
+    const sig = signature(from, entry);
+    return localBuffer.find((b) => b !== entry && signature(from, b) === sig);
   }
   let dispatching = false;
   let stopped = false;
@@ -374,6 +378,11 @@ export function createInbox(opts: {
               // the old broker did not get its acknowledge and may give it again (#45)
               noteHanded(entry);
               await ackCopy(entry);
+            } else {
+              // left unread: the copy the live broker gave again meanwhile is the same message, so the handlers do
+              // not get it a second time; check_messages takes it (#45)
+              const live = liveCopy(entry);
+              if (live) kept.add(live.id);
             }
             continue;
           }
@@ -696,6 +705,11 @@ export function createInbox(opts: {
 
   function restore(messages: InboundMessage[]): void {
     if (messages.length === 0) return;
+    // nobody read them: one the broker gives again is shown (it replaces the copy put back here) (#45)
+    for (const m of messages) {
+      const from = carriedFrom.get(m);
+      if (from !== undefined) handedOut.delete(signature(from, m));
+    }
     carried.unshift(...messages);
     carriedNotified = false;
     if (carried.length > MAX_BUFFER) carried.splice(0, carried.length - MAX_BUFFER);

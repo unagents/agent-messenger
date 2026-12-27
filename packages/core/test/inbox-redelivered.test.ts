@@ -147,4 +147,73 @@ describe("inbox: a message read from carried is not shown again when its broker 
     expect(s.acks).toEqual([{ url: "http://a", id: "me2", ids: [7] }]);
     s.inbox.stop();
   });
+
+  it("a cancelled check_messages put it back (restore): given again, it is shown once, not lost", async () => {
+    const s = setup();
+    s.inbox.onMessage(() => KEEP_UNREAD);
+    s.next["http://a"] = [msg(5, "x")];
+    await s.inbox.poll(false);
+    s.peer.id = "me2";
+    await s.inbox.poll(false);
+    const taken = await s.inbox.checkMessages();
+    expect(taken.map((m) => m.text)).toEqual(["x"]);
+    // the call was cancelled: nobody read it
+    s.inbox.restore(taken);
+    s.next["http://a"] = [msg(5, "x")];
+    await s.inbox.poll(false);
+    expect((await s.inbox.checkMessages()).map((m) => m.text)).toEqual(["x"]);
+    expect(s.acks).toEqual([{ url: "http://a", id: "me2", ids: [5] }]);
+    expect(await s.inbox.checkMessages()).toEqual([]);
+    s.inbox.stop();
+  });
+
+  it("given again while the handler still runs across the re-register: the handler gets it once", async () => {
+    const s = setup();
+    let release = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    s.inbox.onMessage(async (m: InboundMessage) => {
+      s.seen.push(m.text);
+      await gate;
+    });
+    s.next["http://a"] = [msg(7, "x")];
+    const first = s.inbox.poll(false);
+    await new Promise((r) => setTimeout(r, 20));
+    s.peer.id = "me2";
+    // the fetch that finds the re-register gets the held message back while the handler is still running
+    s.next["http://a"] = [msg(7, "x")];
+    await s.inbox.poll(false);
+    release();
+    await first;
+    await new Promise((r) => setTimeout(r, 20));
+    expect(s.seen).toEqual(["x"]);
+    expect(s.acks).toEqual([{ url: "http://a", id: "me2", ids: [7] }]);
+    expect(await s.inbox.checkMessages()).toEqual([]);
+    s.inbox.stop();
+  });
+
+  it("given again while the handler still runs, and the handler leaves it unread: once to the handler, once to check_messages", async () => {
+    const s = setup();
+    let release = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    s.inbox.onMessage(async (m: InboundMessage) => {
+      s.seen.push(m.text);
+      await gate;
+      return KEEP_UNREAD;
+    });
+    s.next["http://a"] = [msg(7, "x")];
+    const first = s.inbox.poll(false);
+    await new Promise((r) => setTimeout(r, 20));
+    s.peer.id = "me2";
+    s.next["http://a"] = [msg(7, "x")];
+    await s.inbox.poll(false);
+    release();
+    await first;
+    await new Promise((r) => setTimeout(r, 20));
+    expect(s.seen).toEqual(["x"]);
+    expect(s.acks).toEqual([]);
+    expect((await s.inbox.checkMessages()).map((m) => m.text)).toEqual(["x"]);
+    expect(s.acks).toEqual([{ url: "http://a", id: "me2", ids: [7] }]);
+    expect(await s.inbox.checkMessages()).toEqual([]);
+    s.inbox.stop();
+  });
 });
