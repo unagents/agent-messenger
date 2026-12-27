@@ -1,7 +1,7 @@
 /**
  * Issue #45, reproduction of the paths the review named (not fixes): acknowledge failure before a switch, the carried
  * limit, KEEP_UNREAD without check_messages, and answers stashed across a switch. Each expectation is the wanted
- * behaviour. A, C, D1 and D2 hold with the broker-made `uid`; B is `it.fails` (see there).
+ * behaviour. A, C, D1 and D2 hold with the broker-made `uid`; B holds since `carried` keeps what it has (see there).
  */
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
@@ -64,9 +64,9 @@ describe("inbox #45 reproduction (wanted behaviour; failures are findings)", () 
     s.inbox.stop();
   });
 
-  // known finding, not part of the uid change: `carried` is bounded (MAX_BUFFER 200), so the oldest 50 of the 250 are
-  // dropped although their broker got the acknowledge. When a fix lands, `it.fails` turns red: change it back to `it`.
-  it.fails("B: carried over twice past the limit (150 + 100): nothing acknowledged on its broker is lost", async () => {
+  // `carried` is bounded (MAX_BUFFER 200). What is in it was acknowledged on its broker and stays; of the 100 only the
+  // 50 that fit are carried and acknowledged, the other 50 are not acknowledged (their broker keeps them).
+  it("B: carried over twice past the limit (150 + 100): what was acknowledged is kept, what does not fit is not acknowledged", async () => {
     const s = setup();
     s.next["http://a"] = Array.from({ length: 150 }, (_, i) => msg(i + 1, `a${i + 1}`));
     await s.inbox.poll(false);
@@ -76,10 +76,16 @@ describe("inbox #45 reproduction (wanted behaviour; failures are findings)", () 
     s.next["http://b"] = Array.from({ length: 100 }, (_, i) => msg(i + 1, `b${i + 1}`));
     await s.inbox.poll(false);
     await s.inbox.carryOver();
-    const ackedOnB = s.acks.filter((a) => a.url === "http://b").flatMap((a) => a.ids).length;
+    const ackedOnB = s.acks.filter((a) => a.url === "http://b").flatMap((a) => a.ids);
     s.switchTo("http://c");
     const out = (await s.inbox.checkMessages()).map((m) => m.text);
-    expect({ ackedOnA, ackedOnB, read: out.length, first: out[0] }).toEqual({ ackedOnA: 150, ackedOnB: 100, read: 250, first: "a1" });
+    expect({ ackedOnA, ackedOnB, read: out.length, first: out[0], last: out[199] }).toEqual({
+      ackedOnA: 150,
+      ackedOnB: Array.from({ length: 50 }, (_, i) => i + 1),
+      read: 200,
+      first: "a1",
+      last: "b50",
+    });
     s.inbox.stop();
   });
 

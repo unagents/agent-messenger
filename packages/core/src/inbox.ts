@@ -171,7 +171,7 @@ export function createInbox(opts: {
   /** `entry` (carried) was handled: the copy of it the live broker gave again meanwhile is acknowledged, not handed over. */
   async function ackCopy(entry: InboundMessage) {
     const live = liveCopy(entry);
-    if (live) await acknowledge(live.id);
+    if (live) await acknowledge(live.id, live);
   }
   /** the copy of `entry` (carried) that the live broker gave again and that waits in the buffer, if any */
   function liveCopy(entry: InboundMessage): InboundMessage | undefined {
@@ -264,11 +264,20 @@ export function createInbox(opts: {
     }
   }
 
-  async function acknowledge(messageId: number) {
+  /**
+   * Acknowledge a message that is done (handled, delivered, or a ping) and take it out. The buffered object is fixed
+   * before the acknowledge awaits and removed by identity: a re-register / broker switch during the await moves it to
+   * `carried` and may put another message with the same numeric id into the buffer, and that one must stay (#45).
+   */
+  async function acknowledge(messageId: number, entry?: InboundMessage) {
+    const target = entry ?? localBuffer.find((b) => b.id === messageId);
     kept.delete(messageId);
     await postAck([messageId]);
-    const i = localBuffer.findIndex((b) => b.id === messageId);
+    if (!target) return;
+    const i = localBuffer.indexOf(target);
     if (i !== -1) localBuffer.splice(i, 1);
+    const c = carried.indexOf(target);
+    if (c !== -1) carried.splice(c, 1);
   }
 
   /** Mark an entry that carries `meta` (design 6.4) and remember the version its sender spoke. */
@@ -414,7 +423,11 @@ export function createInbox(opts: {
           }
           retryWait.delete(entry.id);
           if (stopped) break;
-          await acknowledge(entry.id);
+          // handled: remembered before the acknowledge, which may fail and be dropped by a re-register (#45)
+          noteHanded(entry);
+          await acknowledge(entry.id, entry);
+          // a switch during the acknowledge: the id is the old registration's, the listeners know the live one's ids
+          if (switchCount !== switchSeen) continue;
           for (const fn of [...ackListeners]) {
             try {
               fn(entry.id);
@@ -499,7 +512,11 @@ export function createInbox(opts: {
       // old one here): left in the buffer, their ids would hide the new broker's same ids and be acknowledged there
       // (form 117 (2), M4 decision 1)
       switchCount++;
-      const moved = localBuffer.filter((m) => m.mode !== "ping");
+      // `carried` is bounded: what is in it stays (it may be the only copy left), of the buffer only what fits is
+      // moved. The rest was not acknowledged, so its broker still holds it (#45)
+      const unreadOld = localBuffer.filter((m) => m.mode !== "ping");
+      const moved = unreadOld.slice(0, carried.length < MAX_BUFFER ? MAX_BUFFER - carried.length : 0);
+      if (moved.length < unreadOld.length) log(`Carried messages are at the limit (${MAX_BUFFER}): ${unreadOld.length - moved.length} unread left at their broker, not acknowledged`);
       carried.push(...moved);
       carriedNotified = false;
       localBuffer.length = 0;
@@ -573,12 +590,17 @@ export function createInbox(opts: {
         // same as ping: the notice goes out on the channel (held until confirm), it is never counted as unread
         // and it is not left for check_messages
         await notifier.peerDown(entry);
+        noteHanded(entry);
         await acknowledge(msg.id);
         continue;
       }
       pushBuffer(entry);
       if (!push || msg.mode !== "push") continue;
-      if (notifier && (await notifier.push(entry))) await acknowledge(msg.id);
+      if (notifier && (await notifier.push(entry))) {
+        // delivered: remembered before the acknowledge, which may fail and be dropped by a re-register (#45)
+        noteHanded(entry);
+        await acknowledge(msg.id, entry);
+      }
     }
     // with handlers, `dispatch` runs after the serialized section (see `poll` / `fetchForHandlers`)
     if (handlers.length === 0 && push) await notifyUnread();
@@ -597,7 +619,10 @@ export function createInbox(opts: {
       for (const entry of localBuffer.slice()) {
         if (stopped) return;
         if (entry.mode !== "push" || doneIds.has(entry.id)) continue;
-        if (await notifier.push(entry)) await acknowledge(entry.id);
+        if (await notifier.push(entry)) {
+          noteHanded(entry);
+          await acknowledge(entry.id, entry);
+        }
       }
       await notifyUnread();
     });
@@ -638,7 +663,7 @@ export function createInbox(opts: {
     }
     // pings that entered the buffer through the handler path are dropped here
     for (const b of localBuffer.slice()) {
-      if (b.mode === "ping") await acknowledge(b.id);
+      if (b.mode === "ping") await acknowledge(b.id, b);
     }
     if (localBuffer.length === 0 && carried.length === 0) return [];
     const ids = localBuffer.map((m) => m.id);
@@ -668,8 +693,12 @@ export function createInbox(opts: {
       // old broker unreachable: keep what we already hold
     }
     // pings carry no text worth keeping
-    const keep = localBuffer.filter((m) => m.mode !== "ping");
-    const ids = localBuffer.map((m) => m.id);
+    const unread = localBuffer.filter((m) => m.mode !== "ping");
+    // `carried` is bounded. What is in it stays (acknowledged on its broker, so it is the only copy left); of the buffer
+    // only what fits is carried and acknowledged. The rest is not acknowledged: its broker keeps it (#45)
+    const keep = unread.slice(0, carried.length < MAX_BUFFER ? MAX_BUFFER - carried.length : 0);
+    if (keep.length < unread.length) log(`Carried messages are at the limit (${MAX_BUFFER}): ${unread.length - keep.length} unread left at their broker, not acknowledged`);
+    const ids = localBuffer.filter((m) => m.mode === "ping" || keep.indexOf(m) !== -1).map((m) => m.id);
     // a switch like the one found in the fetch: a handler running now meets the switchCount guard in dispatch (its
     // old id is not acknowledged on the new broker; handled, it leaves `carried`). The move to `carried` happens in
     // the same step, before the acknowledge below awaits (form 118 (1), M6 decision 2)
