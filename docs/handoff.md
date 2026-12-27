@@ -1,6 +1,43 @@
 # handoff
 
-## 2026-12-28 0 時台 JST 追記 15（#37 子 branch の最新）: 6fd2b01 の独立レビュー（高 0・中 6・低 4）のうち中 4 件に対応 711dc00（ps の失敗を「居ない」と読まない、接続先を address と port で照合、第三の peer の配信済み未 ACK の確認、negative-e2e の fallback の後始末）（br/br-g-e2e-37）
+## 2026-12-28 0 時台後半 JST 追記 16（#37 子 branch の最新）: 未対応だった中 2・5 と低（名前の完全一致、client state の置き場所）に対応 7a61792（br/br-g-e2e-37）
+
+対象: worktree `wt-br-g-e2e-37`、branch `br/br-g-e2e-37`。試験コードの head は 7a61792（7c6cdec の上）。この追記の commit はその上に載る。この追記を書いた時点で GitHub の同 branch と PR #47 の head は 7c6cdec（7a61792 以降は未 push）。push の有無は `git ls-remote https://github.com/unagents/agent-messenger.git refs/heads/br/br-g-e2e-37` で確かめること。`origin` は Gitea の mirror なので push 先にしない。下の追記 15 以前は当時の記録で、食い違う箇所はこの節が最新。
+
+### 受けた指示（agent-messenger、sam-http、2026-12-27T15:18:59Z）
+- 中 2・5 は #37 の範囲内。試験が生成し所有する子プロセスだけを起動時点から追跡し、PID が不確実なら第三者に signal を出さず、起動直後の失敗でも後始末できる構造に絞って直す。
+- 低は、名前の完全一致、state が試験専用領域に限られることの確認、コメントと検査の整合のみ。
+- `packages/*/src` と既存の `resolve.test.ts` には触れない。対象 E2E と全体試験は最終版で 1 回。差分の最終レビューで高・中の実害が無いことを確かめる。同じレビューを繰り返さない。安全に限定できない経路は検査を失敗させる。
+- 追加要件を作らず完了報告する（最終 SHA、PR、Development、実測、未実証）。merge は sam が判断する。
+
+### 実施内容（7a61792。試験 4 ファイルのみ、53 行追加・31 行削除）
+- `helpers.ts`: `startBrokerPort` に `onSpawn` を足した。spawn した各プロセス（再試行の各回）を、port を待つ前に呼び出し側へ渡す。3 試験の broker の起動はすべてこれで `stop` を登録する形に変えた（以前は helper が戻ってから登録していたので、起動が失敗すると登録されなかった）。
+- `helpers.ts`: `peerNames` を足した。`list_peers` の出力の `Name: <name>` の行から名前を行単位で取り出す。3 試験の名前の検査 6 か所を、部分一致からこの完全一致に変えた。
+- `negative-e2e.test.ts` と `recovery-e2e.test.ts` の fallback broker（client が起動するので試験は handle を持たない）: wrapper が stop file を見る（broker を読み込む前に 1 回、その後 100 ms ごと）。在れば自分で exit 0 する。後始末はまず stop file を書き、記録した pid がすべて居なくなるのを 3 秒待つ。居なくなれば signal は 1 つも送らない。残ったときだけ、従来どおり command line が試験の wrapper を含む pid に SIGTERM、5 秒後に SIGKILL を送り、それでも残れば後始末を error にする。pid file は見るたびに読み直す（`recovery-e2e` は以前、後始末の開始時に 1 回読むだけだった）。
+- 3 試験とも `AGENT_MESSENGER_CLIENT_STATE` を試験の一時 directory の中の `client-state.json` にした（以前は `baseEnv()` の値で、`tmpdir()` 直下の `am-test-no-client-state-<pid>.json`）。
+
+### 確認できた事実
+- 7a61792 と同じ内容の作業ツリーで、ルートの `npm run typecheck` は exit 0、ルートの `npm test` は exit 0（257・55・466・320・81・44 件が通過）。各 1 回。実行後、試験由来の一時 directory（`am-neg-*`・`am-recovery-*`・`am-ev-*`）とプロセス（`broker-wrapper`、この worktree の broker / client の `dist/main.mjs`）は 0。
+- その前に E2E 3 ファイルだけを 1 回実行し、13 件通過、残留 0。
+- `git diff --stat 7c6cdec 7a61792 -- packages/*/src packages/client/test/resolve.test.ts` は空（どちらも変えていない）。
+- 7a61792 の差分 4 ファイルを全文読んだ。高・中に当たる実害は見つけていない（作業者自身の確認。独立レビューには出していない）。
+- この `npm test` の `negative-e2e` の実測: strict は observedMs 12009、recoveredMs 81、起動回数 2。preferred control は movedMs 1554。`recovery-e2e` の s1-flap は downToReachableMs 606。全文は開発機の `/tmp/br-g-37-test-final.log`（再起動で消え得る）。
+- PR #47 は OPEN、base `int/broker-recovery-30`、MERGEABLE / CLEAN、closing issue は #37、`gh pr checks 47` は「no checks reported」（head が 7c6cdec の時点で読んだ値）。
+
+### 未実施・未確認
+- fallback broker が stop file に従わずに残った場合の signal の経路は、`ps` で command line を確かめてから signal を送るまでの間の pid の再利用を防いでいない（コメントに明記）。この経路と、`ps` が exit 1 以外で失敗する経路は、実際に起こして試していない。
+- wrapper が pid file に書く前に残る場合は検出できない。
+- `stop()` の再入ガードと `p.kill` の戻り値 false の扱いは変えていない（sam の指示の範囲外）。`stop()` のコメント「Only this pid is signalled」も変えていない。
+- `resolve.test.ts` の失敗（追記 14）の原因は未確定のまま。手当てはしていない。この節の `npm test` 1 回では出ていない。
+- 追記 14 の「未実施・未確認」のうち、native binary、Windows / Linux、別の物理 host 2 台、既定値での所要時間は引き続きそのまま。
+- この追記を書いた時点で、7a61792 の push、PR #47 の本文への反映、sam への完了報告はまだ。済んだら下に「後から更新」の行を足す。
+
+### 次に再開する手順
+1. `git ls-remote https://github.com/unagents/agent-messenger.git refs/heads/br/br-g-e2e-37` と `git rev-parse HEAD` を比べる。GitHub が古ければ `git push https://github.com/unagents/agent-messenger.git br/br-g-e2e-37:br/br-g-e2e-37`（force なし）で送る。
+2. PR #47 の本文に 7a61792 の節を「未実施・未確認」の直前へ足し、読み戻す。
+3. sam (agent-messenger) へ完了報告を送る（最終 SHA、PR、Development、実測、未実証）。送信済みなら再送しない。merge は sam が判断するので、こちらでは merge しない。
+
+## 2026-12-28 0 時台 JST 追記 15（#37 子 branch の当時の記録。最新は上の追記 16）: 6fd2b01 の独立レビュー（高 0・中 6・低 4）のうち中 4 件に対応 711dc00（ps の失敗を「居ない」と読まない、接続先を address と port で照合、第三の peer の配信済み未 ACK の確認、negative-e2e の fallback の後始末）（br/br-g-e2e-37）
 
 対象: worktree `wt-br-g-e2e-37`、branch `br/br-g-e2e-37`。試験コードの head は 711dc00（0bf6e0f の上）。この追記の commit はその上に載る。この追記を書いた時点で GitHub の同 branch と PR #47 の head は 0bf6e0f（711dc00 以降は未 push）。push の有無は `git ls-remote https://github.com/unagents/agent-messenger.git refs/heads/br/br-g-e2e-37` で確かめること。`origin` は Gitea の mirror なので push 先にしない。下の追記 14 以前は当時の記録で、食い違う箇所はこの節が最新。
 
