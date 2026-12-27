@@ -78,6 +78,8 @@ export function httpRequest(
     const path = `${u.pathname}${u.search}`;
     const chunks: Buffer[] = [];
     let settled = false;
+    // true once the request bytes were handed to the socket: a failure after that leaves the outcome unknown (Issue #36)
+    let written = false;
     const sock = netConnect(port, host);
     const finish = (err: Error | null) => {
       if (settled) return;
@@ -85,13 +87,13 @@ export function httpRequest(
       clearTimeout(timer);
       if (err) {
         sock.destroy();
-        reject(err);
+        reject(Object.assign(err, { requestSent: written }));
         return;
       }
       try {
         resolve(parseResponse(Buffer.concat(chunks)));
       } catch (e) {
-        reject(e instanceof Error ? e : new Error(String(e)));
+        reject(Object.assign(e instanceof Error ? e : new Error(String(e)), { requestSent: written }));
       }
     };
     const timer = setTimeout(() => finish(new Error(`request timeout after ${timeoutMs}ms`)), timeoutMs);
@@ -103,6 +105,7 @@ export function httpRequest(
         `Content-Length: ${Buffer.byteLength(body)}`,
       ];
       for (const k of Object.keys(headers)) lines.push(`${k}: ${headers[k]}`);
+      written = true;
       sock.write(lines.join("\r\n") + "\r\n\r\n" + body);
     });
     sock.on("data", (d: Buffer) => {
@@ -168,7 +171,12 @@ export function createBrokerClient(token: string): BrokerClient {
       if (!res.ok) {
         throw new Error(`Broker error (${path}): ${res.status} ${res.body}`);
       }
-      return JSON.parse(res.body) as never;
+      try {
+        return JSON.parse(res.body) as never;
+      } catch (e) {
+        // a 2xx whose body cannot be read: the broker did something, we cannot tell what
+        throw Object.assign(e instanceof Error ? e : new Error(String(e)), { requestSent: true });
+      }
     },
     async health(url = brokerUrl, timeoutMs = 2000) {
       if (!url) return null;

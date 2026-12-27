@@ -4,7 +4,7 @@ import { createBrokerClient } from "./broker.js";
 import { isBroker, startLocalBroker } from "./broker-start.js";
 import type { BrokerInfo } from "./broker-info.js";
 import type { BrokerClient } from "./broker.js";
-import { DEFAULT_HTTP_PORT, INVALID_ARGUMENT, KEEPALIVE_TIMEOUT_MS, NOT_CONNECTED, PUSH_BODY_TOO_LONG, pushBodyError, REQUEST_FAILED, RESOLVE_RETRY_MS, STREAM_TOUCH_MS } from "./constants.js";
+import { DEFAULT_HTTP_PORT, INVALID_ARGUMENT, KEEPALIVE_TIMEOUT_MS, NOT_CONNECTED, PUSH_BODY_TOO_LONG, pushBodyError, REQUEST_FAILED, RESOLVE_RETRY_MS, SEND_UNCONFIRMED, sendUnconfirmedText, STREAM_TOUCH_MS } from "./constants.js";
 import { isLocalHost, loadConfig } from "./config.js";
 import type { ClientConfig, Env } from "./config.js";
 import { createEventStream } from "./event-stream.js";
@@ -43,7 +43,7 @@ export const PROTOCOL_LOAD_FAILED = "PROTOCOL_LOAD_FAILED";
 /** connect() after close() (design 形95) */
 export const CLOSED = "CLOSED";
 /** A send / read method of AgentMessenger called before connect (design 5.2, 5.10). */
-export { NOT_CONNECTED };
+export { NOT_CONNECTED, SEND_UNCONFIRMED };
 
 /**
  * Library API: connect one peer to the broker (resolution, heartbeat, re-resolution) and
@@ -873,14 +873,22 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     // refuse a too-long push before sending, so an old broker without the check never gets it
     const tooLong = pushBodyError(mode, plan.text);
     if (tooLong !== undefined) throw Object.assign(new Error(`Failed to send: ${tooLong}`), { code: PUSH_BODY_TOO_LONG });
-    const r = await broker.post("/send-message", {
-      from_id: id,
-      from_name: peer.name,
-      to,
-      text: plan.text,
-      mode,
-      ...(plan.meta === undefined ? {} : { meta: plan.meta }),
-    });
+    const r = await broker
+      .post("/send-message", {
+        from_id: id,
+        from_name: peer.name,
+        to,
+        text: plan.text,
+        mode,
+        ...(plan.meta === undefined ? {} : { meta: plan.meta }),
+      })
+      .catch((e: unknown) => {
+        // the request left and no answer came back: accepted or not is unknown. Said as such, and never resent here (Issue #36).
+        // A send that never left (connection refused) and a broker refusal pass through unchanged.
+        const unconfirmed = sendUnconfirmedText(e);
+        if (unconfirmed === undefined) throw e;
+        throw Object.assign(new Error(`Failed to send: ${unconfirmed}`), { codeHint: SEND_UNCONFIRMED });
+      });
     if (!r.ok) throw Object.assign(new Error(`Failed to send: ${r.error}`), r.code === undefined ? { codeHint: REQUEST_FAILED } : { code: r.code });
     const out: SendResult = { to_id: r.to_id, to_name: r.to_name ?? "", message_id: r.message_id };
     if (plan.warning) out.warning = plan.warning;

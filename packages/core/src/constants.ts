@@ -132,3 +132,15 @@ export const NOT_CONNECTED = "NOT_CONNECTED";
 export const INVALID_ARGUMENT = "INVALID_ARGUMENT";
 /** The broker refused a request and gave no code of its own (message `REQUEST_FAILED: …`). */
 export const REQUEST_FAILED = "REQUEST_FAILED";
+/**
+ * A send whose request went out but whose answer never came back (timeout, connection lost, unreadable answer): the broker
+ * may or may not have accepted the message. Nothing is resent. A send that never left (connection refused) and a send the
+ * broker refused keep their own errors (Issue #36).
+ */
+export const SEND_UNCONFIRMED = "SEND_UNCONFIRMED";
+/** The SEND_UNCONFIRMED text for a failed POST whose request had left (`requestSent`), `undefined` for any other failure. */
+export function sendUnconfirmedText(e: unknown): string | undefined {
+  if ((e as { requestSent?: unknown } | null)?.requestSent !== true) return undefined;
+  const why = e instanceof Error ? e.message : String(e);
+  return `${SEND_UNCONFIRMED}: no answer from the broker after the request was sent (${why}). The message may or may not have been accepted; it was not resent.`;
+}
