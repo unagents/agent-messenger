@@ -84,6 +84,8 @@ const MAX_DONE = 1000;
 /** handler retry: 1 s like the 0.12 poll, doubled while it keeps failing, up to this */
 const RETRY_MIN_MS = 1000;
 const RETRY_MAX_MS = 30000;
+/** form of a message `uid` taken for the duplicate check (#45); the broker makes 32 hex characters */
+const UID_PATTERN = /^[0-9a-f]{32}$/;
 
 function errorMessage(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -119,6 +121,64 @@ export function createInbox(opts: {
   const carried: InboundMessage[] = [];
   /** an unread notice already covers the carried messages (their ids are from another broker, so they are not in `notifiedIds`) */
   let carriedNotified = false;
+  /**
+   * The `uid` of a message (#45): made by the broker that stores it, and unchanged when that broker holds the message
+   * for the name and gives it to the next registration. Missing (an older broker), not of this form, or a ping: null,
+   * and the message is never taken for one seen before.
+   */
+  function uidOf(m: { uid?: unknown; mode?: string }): string | null {
+    return m.mode !== "ping" && typeof m.uid === "string" && UID_PATTERN.test(m.uid) ? m.uid : null;
+  }
+  /**
+   * uids of the messages the user side already got (check_messages, or a handler that handled it across a switch).
+   * The acknowledge of one may not have reached its broker (carried: never sent; buffered: it failed and the
+   * registration changed): that broker holds it for the name and gives it to the next registration with the same uid.
+   * One that arrives again is acknowledged there and not shown again (#45). Bounded.
+   */
+  const handedOut = new Set<string>();
+  /** messages a handler left unread (KEEP_UNREAD): the copy its broker gives again after a switch is not handed to the handlers a second time (#45) */
+  const leftUnread = new WeakSet<InboundMessage>();
+  function remember(uid: string) {
+    handedOut.delete(uid);
+    handedOut.add(uid);
+    if (handedOut.size > MAX_DONE) handedOut.delete(handedOut.values().next().value as string);
+  }
+  /** A message went to the user side. */
+  function noteHanded(m: InboundMessage) {
+    const uid = uidOf(m);
+    if (uid !== null) remember(uid);
+  }
+  /**
+   * `m` just came from the live broker. True: the user side got it before; it is acknowledged here and not shown
+   * again. A copy still unread in `carried` is dropped instead (no acknowledge): the broker's one is the one read; when
+   * a handler had left that copy unread, the broker's one is kept for check_messages too.
+   */
+  async function redelivered(m: Message): Promise<boolean> {
+    const uid = uidOf(m);
+    if (uid === null) return false;
+    if (handedOut.has(uid)) {
+      log(`Message ${m.id} from ${m.from_id} came again from the broker after it was read: acknowledged, not shown again`);
+      await postAck([m.id]);
+      return true;
+    }
+    for (let i = carried.length - 1; i >= 0; i--) {
+      if (uidOf(carried[i]) !== uid) continue;
+      if (leftUnread.has(carried[i])) kept.add(m.id);
+      carried.splice(i, 1);
+    }
+    return false;
+  }
+  /** `entry` (carried) was handled: the copy of it the live broker gave again meanwhile is acknowledged, not handed over. */
+  async function ackCopy(entry: InboundMessage) {
+    const live = liveCopy(entry);
+    if (live) await acknowledge(live.id, live);
+  }
+  /** the copy of `entry` (carried) that the live broker gave again and that waits in the buffer, if any */
+  function liveCopy(entry: InboundMessage): InboundMessage | undefined {
+    const uid = uidOf(entry);
+    if (uid === null) return undefined;
+    return localBuffer.find((b) => b !== entry && uidOf(b) === uid);
+  }
   let dispatching = false;
   let stopped = false;
 
@@ -204,11 +264,20 @@ export function createInbox(opts: {
     }
   }
 
-  async function acknowledge(messageId: number) {
+  /**
+   * Acknowledge a message that is done (handled, delivered, or a ping) and take it out. The buffered object is fixed
+   * before the acknowledge awaits and removed by identity: a re-register / broker switch during the await moves it to
+   * `carried` and may put another message with the same numeric id into the buffer, and that one must stay (#45).
+   */
+  async function acknowledge(messageId: number, entry?: InboundMessage) {
+    const target = entry ?? localBuffer.find((b) => b.id === messageId);
     kept.delete(messageId);
     await postAck([messageId]);
-    const i = localBuffer.findIndex((b) => b.id === messageId);
+    if (!target) return;
+    const i = localBuffer.indexOf(target);
     if (i !== -1) localBuffer.splice(i, 1);
+    const c = carried.indexOf(target);
+    if (c !== -1) carried.splice(c, 1);
   }
 
   /** Mark an entry that carries `meta` (design 6.4) and remember the version its sender spoke. */
@@ -317,6 +386,8 @@ export function createInbox(opts: {
             // the ones behind it wait for the retry too (order): stop here from the first pass on
             break;
           }
+          // left unread: noted on the message itself, for the copy its broker may give again after a switch (#45)
+          if (keep) leftUnread.add(entry);
           // the broker switched while the handler ran: the entry went to `carried`; its id means nothing on the new
           // one (neither kept nor acknowledged). Handled (not kept), it leaves `carried` too, so check_messages does not
           // hand it out a second time (form 118 (1))
@@ -324,6 +395,14 @@ export function createInbox(opts: {
             if (!keep) {
               const at = carried.indexOf(entry);
               if (at !== -1) carried.splice(at, 1);
+              // the old broker did not get its acknowledge and may give it again (#45)
+              noteHanded(entry);
+              await ackCopy(entry);
+            } else {
+              // left unread: the copy the live broker gave again meanwhile is the same message, so the handlers do
+              // not get it a second time; check_messages takes it (#45)
+              const live = liveCopy(entry);
+              if (live) kept.add(live.id);
             }
             continue;
           }
@@ -333,6 +412,8 @@ export function createInbox(opts: {
             if (!keep) {
               const at = localBuffer.indexOf(entry);
               if (at !== -1) localBuffer.splice(at, 1);
+              // handled but never acknowledged: the broker holds it for the name and gives it again (#45)
+              noteHanded(entry);
             }
             continue;
           }
@@ -342,7 +423,11 @@ export function createInbox(opts: {
           }
           retryWait.delete(entry.id);
           if (stopped) break;
-          await acknowledge(entry.id);
+          // handled: remembered before the acknowledge, which may fail and be dropped by a re-register (#45)
+          noteHanded(entry);
+          await acknowledge(entry.id, entry);
+          // a switch during the acknowledge: the id is the old registration's, the listeners know the live one's ids
+          if (switchCount !== switchSeen) continue;
           for (const fn of [...ackListeners]) {
             try {
               fn(entry.id);
@@ -400,6 +485,13 @@ export function createInbox(opts: {
     for (let i = 0; i < msgs.length; i++) {
       const m = msgs[i];
       if (m.mode === "ping" || isDone(m.id) || localBuffer.some((b) => b.id === m.id)) continue;
+      // read before and given again to a registration that is gone by now: not kept for check_messages. No
+      // acknowledge here (the id is the old registration's); the live one gets it again and acknowledges it (#45)
+      const uid = uidOf(m);
+      if (uid !== null && handedOut.has(uid)) continue;
+      // still unread in `carried` (moved there by an earlier switch) and given again by its broker: the carried copy is
+      // the one read, a second copy would be shown twice. No acknowledge here (#45)
+      if (uid !== null && carried.some((c) => uidOf(c) === uid)) continue;
       pushBuffer({ ...m, from_hostname: m.from_hostname ?? "", from_summary: "", from_cwd: "" });
     }
   }
@@ -427,13 +519,17 @@ export function createInbox(opts: {
       // old one here): left in the buffer, their ids would hide the new broker's same ids and be acknowledged there
       // (form 117 (2), M4 decision 1)
       switchCount++;
-      carried.push(...localBuffer.filter((m) => m.mode !== "ping"));
+      // `carried` is bounded: what is in it stays (it may be the only copy left), of the buffer only what fits is
+      // moved. The rest was not acknowledged, so its broker still holds it (#45)
+      const unreadOld = localBuffer.filter((m) => m.mode !== "ping");
+      const moved = unreadOld.slice(0, carried.length < MAX_BUFFER ? MAX_BUFFER - carried.length : 0);
+      if (moved.length < unreadOld.length) log(`Carried messages are at the limit (${MAX_BUFFER}): ${unreadOld.length - moved.length} unread left at their broker, not acknowledged`);
+      carried.push(...moved);
       carriedNotified = false;
       localBuffer.length = 0;
       kept.clear();
       retryWait.clear();
       notifiedIds.clear();
-      if (carried.length > MAX_BUFFER) carried.splice(0, carried.length - MAX_BUFFER);
       for (const fn of [...switchListeners]) {
         try {
           fn();
@@ -471,6 +567,8 @@ export function createInbox(opts: {
         return false;
       }
       if (isDone(msg.id)) continue;
+      // read before a switch and given again by the broker it came from (held for the name): not shown twice (#45)
+      if (await redelivered(msg)) continue;
       const sender = await lookupSender(msg.from_id);
       if (stopped) return true;
       if (registrationChanged()) {
@@ -498,12 +596,17 @@ export function createInbox(opts: {
         // same as ping: the notice goes out on the channel (held until confirm), it is never counted as unread
         // and it is not left for check_messages
         await notifier.peerDown(entry);
+        noteHanded(entry);
         await acknowledge(msg.id);
         continue;
       }
       pushBuffer(entry);
       if (!push || msg.mode !== "push") continue;
-      if (notifier && (await notifier.push(entry))) await acknowledge(msg.id);
+      if (notifier && (await notifier.push(entry))) {
+        // delivered: remembered before the acknowledge, which may fail and be dropped by a re-register (#45)
+        noteHanded(entry);
+        await acknowledge(msg.id, entry);
+      }
     }
     // with handlers, `dispatch` runs after the serialized section (see `poll` / `fetchForHandlers`)
     if (handlers.length === 0 && push) await notifyUnread();
@@ -522,7 +625,10 @@ export function createInbox(opts: {
       for (const entry of localBuffer.slice()) {
         if (stopped) return;
         if (entry.mode !== "push" || doneIds.has(entry.id)) continue;
-        if (await notifier.push(entry)) await acknowledge(entry.id);
+        if (await notifier.push(entry)) {
+          noteHanded(entry);
+          await acknowledge(entry.id, entry);
+        }
       }
       await notifyUnread();
     });
@@ -550,6 +656,7 @@ export function createInbox(opts: {
     }
     for (const m of messages) {
       if (isDone(m.id)) continue;
+      if (!localBuffer.some((b) => b.id === m.id) && (await redelivered(m))) continue;
       if (m.mode === "ping") {
         await acknowledge(m.id);
         continue;
@@ -562,11 +669,26 @@ export function createInbox(opts: {
     }
     // pings that entered the buffer through the handler path are dropped here
     for (const b of localBuffer.slice()) {
-      if (b.mode === "ping") await acknowledge(b.id);
+      if (b.mode === "ping") await acknowledge(b.id, b);
     }
     if (localBuffer.length === 0 && carried.length === 0) return [];
+    if (carried.length >= MAX_BUFFER) {
+      // `carried` is at its limit (only `restore` takes it there or over): this read gives the carried ones alone. The
+      // buffered ones are not acknowledged and wait for the next read, so a read that is cancelled and put back again
+      // and again does not grow `carried` by what arrived meanwhile (#45)
+      for (const m of carried) noteHanded(m);
+      const first = carried.slice();
+      carried.length = 0;
+      carriedNotified = false;
+      notifiedIds.clear();
+      return first;
+    }
     const ids = localBuffer.map((m) => m.id);
     if (ids.length > 0) await postAck(ids);
+    // what is handed out is remembered by uid: its acknowledge may not have reached its broker (carried: never sent;
+    // buffered: the one above may have failed), and that broker gives it again after a re-register (#45)
+    for (const m of carried) noteHanded(m);
+    for (const m of localBuffer) noteHanded(m);
     const out = [...carried, ...localBuffer];
     carried.length = 0;
     carriedNotified = false;
@@ -588,8 +710,12 @@ export function createInbox(opts: {
       // old broker unreachable: keep what we already hold
     }
     // pings carry no text worth keeping
-    const keep = localBuffer.filter((m) => m.mode !== "ping");
-    const ids = localBuffer.map((m) => m.id);
+    const unread = localBuffer.filter((m) => m.mode !== "ping");
+    // `carried` is bounded. What is in it stays (acknowledged on its broker, so it is the only copy left); of the buffer
+    // only what fits is carried and acknowledged. The rest is not acknowledged: its broker keeps it (#45)
+    const keep = unread.slice(0, carried.length < MAX_BUFFER ? MAX_BUFFER - carried.length : 0);
+    if (keep.length < unread.length) log(`Carried messages are at the limit (${MAX_BUFFER}): ${unread.length - keep.length} unread left at their broker, not acknowledged`);
+    const ids = localBuffer.filter((m) => m.mode === "ping" || keep.indexOf(m) !== -1).map((m) => m.id);
     // a switch like the one found in the fetch: a handler running now meets the switchCount guard in dispatch (its
     // old id is not acknowledged on the new broker; handled, it leaves `carried`). The move to `carried` happens in
     // the same step, before the acknowledge below awaits (form 118 (1), M6 decision 2)
@@ -602,7 +728,6 @@ export function createInbox(opts: {
     notifiedIds.clear();
     doneIds.clear(); // message ids are per broker
     ackPending.length = 0;
-    if (carried.length > MAX_BUFFER) carried.splice(0, carried.length - MAX_BUFFER);
     // the buffered ids belong to the registration the last fetch used. When the fetch above failed or gave up after a
     // re-register / broker switch, the live (url, peer id) is another one: there the same ids may name other messages,
     // so they are not acknowledged (the messages stay readable from `carried`) (#32)
@@ -635,9 +760,15 @@ export function createInbox(opts: {
 
   function restore(messages: InboundMessage[]): void {
     if (messages.length === 0) return;
+    // nobody read them: one the broker gives again is shown (it replaces the copy put back here) (#45)
+    for (const m of messages) {
+      const uid = uidOf(m);
+      if (uid !== null) handedOut.delete(uid);
+    }
+    // not cut at MAX_BUFFER: these were acknowledged at their broker, so this is the only copy left. While `carried`
+    // is over the limit a switch moves nothing more into it (#45)
     carried.unshift(...messages);
     carriedNotified = false;
-    if (carried.length > MAX_BUFFER) carried.splice(0, carried.length - MAX_BUFFER);
   }
 
   function onAcked(fn: (id: number) => void): () => void {

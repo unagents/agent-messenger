@@ -1,6 +1,275 @@
 # handoff
 
-## 2026-12-27 JST 夜 追記（統合 branch の最新。この節が最新）: #36 を PR #44 で int/broker-recovery-30 へ合流
+## 2026-12-27 JST 夜 追記 8（最新）: d3a992f の再レビューの指摘 2 件を修正 18a3392、(c) の試験 8a6e042、旧 broker の対照。PR #46 は merge 保留のまま
+
+対象: worktree `wt-br-d-dedupe-45`、branch `br/br-d-dedupe-45`、PR #46（base `int/broker-recovery-30` bf0d546）。コードの head は 18a3392（その上はこの文書 commit）。
+
+### 実施内容
+- 8a6e042: `packages/core/test/inbox-kept-switch.test.ts`（新規 1 件）。追記 7 の (c)「`kept` の誤解除」の 1 手順（旧登録の handler が id 5 を処理中に再登録、新登録が同じ数値 id 5 の別メッセージを未読のまま持つ）を固定した。コードの修正なしで通過した。
+- d3a992f の独立再レビュー: 道具を使う委任は 2 回とも結果を返さずに終わった（未完了）。コードを貼って読解だけで行う委任で結果を得た。指摘 A・B を未追跡の一時試験で再現した。
+  - A: 取り消された `check_messages`（`restore`）と新着 100 件を 3 回繰り返すと、返る件数が 100 → 200 → 300 と増えた（`carried` に上限なし）。
+  - B: 未読 X が `carried` にある状態で再登録し、取得中に broker の URL が変わると、X が 2 件返った（ack 0 件）。
+- 18a3392 の変更: `packages/core/src/inbox.ts`（14 行）、`packages/core/test/inbox-restore-bound.test.ts`（新規 4 件）。
+  - A: `checkMessagesOnce` で `carried` が 200 件（`MAX_BUFFER`）以上のとき、`carried` だけを返す。buffer の新着は ack せずに残し、次の読み取りで返す。
+  - B: `stashOld` で、同じ uid の未読が `carried` にあるメッセージを保持しない（ack もしない）。
+- 18a3392 の差分の独立レビュー（コード貼付、読解のみ）: 重大な新規不具合は確定されなかった。残った指摘は下の「既知の制約」。
+
+### 確認できた事実（実測）
+- `inbox-restore-bound.test.ts`: 4 件通過。A は返る件数 [100, 200, 200]、ack は 200 件だけ、その後の読み取りで 200 件（t1〜t200）、次に 100 件（t201〜t300）、計 300 件が重複なし。B は X が 1 件、ack 0 件。uid なしの対照は 2 件返る（抑止しない）。
+- 18a3392 で `npm test` 全体は終了コード 0、件数は 257 / 55 / 453 / 320 / 81 / 44（すべて通過）。`npm run typecheck` は終了コード 0。
+- commit 前の core 全体の実行 3 回のうち 1 回で、`discovery-reachability.test.ts` の所要時間の検査が 1 件失敗した（3000 ms 未満の期待に対して 6210 ms）。単独 2 回は 22 件通過、core 全体の再実行は 320 件通過。この試験は `inbox` を参照しない。原因は特定していない（そのときの load average は 4.9）。
+- #37 の `recovery-e2e.test.ts`（`br/br-g-e2e-37` c018ab7 のものを一時的に置いた）を 18a3392 で 3 回実行: build 終了コード 0、3 回とも 1 件通過、41.81 秒 / 41.91 秒 / 41.98 秒。実行後にファイルを消した。
+- 旧 broker（`wt-br-int` の dist、bf0d546、uid なし）× 新 core（2b7ea05 の時点）の E2E 対照:
+  - 元の期待値では失敗する。`held-s3-a2b` が B の check 8 回目と 11 回目に 1 回ずつ出る（held は 1 回以下の期待に対して 2 回）。
+  - held の検査だけを「1 回以上」に替えた一時複製で 2 回実行し、2 回とも通過。`heldCount` は 2、登録は a・b とも 5 回、再解決 4 回、fallback 起動 計 2。喪失なし。
+  - これは期待値を変えた対照で、#37 の E2E の合格には数えない。旧 broker での重複は既知の制約。broker 側の ACK 記録は直接見ていない。
+
+### 既知の制約・未修正（18a3392 のレビューより、読解のみ）
+- `check_messages` が返してから `restore` までの間に切替が割り込めば、`carried` は 200 件を超えて増える。呼出し側（`packages/core/src/tools/defs.ts` の `check_messages`）は `checkMessages()` の await の直後に `restore` を呼び、切替（`carryOverOnce`）は先に `pollOnce` の通信を待つので、本番では成立しない見込み。試験では固定していない。
+- `carried` が 200 件以上の読み取りで `notifiedIds.clear()` をするので、buffer に残した未読が再通知されうる（残りがあることを知らせる方向。変えていない）。
+- `checkMessagesOnce` は `/get-buffered-messages` の分を `pushBuffer` でなく `localBuffer.push` で入れるので、1 回の返却件数は 200 件に縛られない（最大で `carried` 199 件 + buffer の件数）。
+- (c) は 1 手順を試験で固定しただけで、他の成立手順が無いことは読解による判断。
+
+### 未実施・未確認
+- 道具を使った（コードを自分で読む・試験を実行する）独立レビュー。得られたレビューは貼付コードの読解だけ。
+- 18a3392 での旧 broker の対照 E2E（実行は 2b7ea05 の時点だけ）。
+- #37 の終了条件の合格判定、`recovery-e2e.test.ts` をこの branch・統合 branch へ入れるかの判断。
+- PR #46 の merge、統合 branch への合流（sam の了承待ち）。Gitea の mirror 設定の確認（触らない）。
+
+### 再開手順
+追記 7 の再開手順と同じ。件数の期待値は 257 / 55 / 453 / 320 / 81 / 44。push 後の GitHub の head は `git ls-remote` で確かめる（この追記を書いた時点では push 前で、GitHub は 2b7ea05）。
+
+## 2026-12-27 JST 夜 追記 7: 独立レビューの指摘 2 件を修正 d3a992f、全体試験と #37 の E2E 3 回が通過。PR #46 は merge 保留のまま
+
+対象: worktree `wt-br-d-dedupe-45`、branch `br/br-d-dedupe-45`、PR #46（base `int/broker-recovery-30`）。コードの head は d3a992f（その上はこの文書 commit）。push 先の規則と復旧の記録は下の追記 5。
+
+### 実施内容
+- 追記 6 の後の commit（古い順）: fc5b50d（core: acknowledge の前に uid を覚える、同じ object で取り除く、carried の上限を超えた未読を acknowledge しない）、c35e175（broker: relay 経路の uid の試験、`docs/protocol-and-library.md` に uid を記載）、d3a992f（下記）。
+- c35e175 を対象に独立レビューを委任した。指摘は中 3 件・低 1 件。`packages/core/src/inbox.ts` と突き合わせた結果:
+  - (a) 登録が変わる最中の取得（`stashOld`）で、既読の uid のメッセージが再表示される: 再現した。修正した。
+  - (b) `restore` で戻したメッセージが `carried` の上限 200 件（`MAX_BUFFER`）で切り捨てられる: 再現した。修正した。
+  - (c) `kept` の誤解除: 再現する経路を見つけられなかった（読解だけ。試験は書いていない）。コードは変えていない。
+  - (d) 低: 1000 件での追い出し: 上限どおりの動作と判断し、変えていない。
+- d3a992f の変更: `inbox.ts`（9 行: `stashOld` で `handedOut` にある uid を保持しない。`restore` と切替の 2 か所にあった `carried` の 200 件での切り捨てを除いた）、`packages/core/test/inbox-switch-race.test.ts`（新規 5 件）。
+- GitHub の URL を明示した通常 push で `br/br-d-dedupe-45` を fc5b50d から d3a992f へ進めた（fast-forward、force なし）。
+
+### 確認できた事実（実測）
+- `inbox-switch-race.test.ts`: 修正前は 4 件失敗・1 件通過（`expected [ 'x' ] to deeply equal []` が 1 件、`expected 200 to be 250` が 3 件。通過した 1 件は uid なしの対照）。修正後は 5 件通過。
+- d3a992f で `npm test` 全体は終了コード 0。出力の件数は 257 / 55 / 453 / 315 / 81 / 44（すべて通過、失敗の行なし）。`npm run typecheck` は終了コード 0。
+- `packages/*/test` の `it.fails` は 0 件（追記 3 の再現試験 B の expected fail は残っていない）。
+- #37 の `recovery-e2e.test.ts`（`br/br-g-e2e-37` c018ab7 のものを未追跡ファイルとして一時的に置いた）を d3a992f で 3 回実行: build 終了コード 0、3 回とも 1 件通過・終了コード 0、42.04 秒 / 41.79 秒 / 41.92 秒。実行後にそのファイルを消し、`git status --short` は空。
+- 試験の前後で `pgrep` に一致したプロセスは PID 43718 の 1 つだけ（追記 6 と同じ、試験の前から動いていたもの。止めていない）。
+- push の後の読み取り: GitHub の `br/br-d-dedupe-45` は d3a992f、`int/broker-recovery-30` は bf0d546。PR #46 は OPEN、MERGEABLE / CLEAN、head d3a992f、未 merge。
+- `docs/protocol.md` はこの repo に無い。uid の記載は `docs/protocol-and-library.md` にある（`uid` を含む行は 2 行）。
+
+### 未実施・未確認
+- d3a992f の独立したレビュー（レビューの対象は c35e175 まで）。
+- (c) の再現試験。
+- d3a992f での uid なしの対照の E2E（対照の実行は追記 6 の c018ab7 の 1 回だけ）。
+- 旧 broker（`uid` を返さない）と新 client の実機での組合せ（単体試験の対照だけ）。
+- #37 の終了条件の合格判定（#37 の担当と親が行う）。`recovery-e2e.test.ts` をこの branch・統合 branch へ入れるかの判断。
+- PR #46 の merge、統合 branch への合流（sam の了承待ち）。
+- Gitea の mirror 設定の確認（sam の指示で触らない）。
+
+### 再開手順
+1. agent-messenger の `check_messages` で sam の指示を読む。
+2. `git ls-remote --heads https://github.com/unagents/agent-messenger.git int/broker-recovery-30 br/br-d-dedupe-45` で親 bf0d546 と head を確かめる。親が消えていたら push を繰り返さず sam へ報告する。push は GitHub の URL を明示する（`git push origin` は使わない）。
+3. `cd wt-br-d-dedupe-45 && npm test && npm run typecheck` で件数を確かめる。
+4. E2E を再実行するとき: `git show br/br-g-e2e-37:packages/client/test/recovery-e2e.test.ts > packages/client/test/recovery-e2e.test.ts && npm run build && (cd packages/client && npx vitest run test/recovery-e2e.test.ts)`。終わったらそのファイルを消す。
+5. PR #46 の merge は sam の了承の後。それまでは merge しない。
+
+## 2026-12-27 JST 夜 追記 6（当時の記録。最新は上の追記 7）: #37 の `recovery-e2e.test.ts` を uid 実装で実行して通過、uid なしの対照は失敗。PR #46 は merge 保留のまま
+
+対象: worktree `wt-br-d-dedupe-45`、branch `br/br-d-dedupe-45`、PR #46（base `int/broker-recovery-30`）。コードの head は 5b54ae0 のまま（その上は文書 commit だけ）。push 先の規則と復旧の記録は下の追記 5。
+
+### 実施内容
+- `br/br-g-e2e-37`（c018ab7）の `packages/client/test/recovery-e2e.test.ts`（399 行、2 つの stdio MCP ホストと実プロセスの broker、127.0.0.1 だけ）を、この worktree（head 04271af）に未追跡ファイルとして一時的に置き、`npm run build` の後 `packages/client` で `npx vitest run test/recovery-e2e.test.ts` を実行した。実行後にその 1 ファイルを消した。この branch には commit していない。
+- 対照として `wt-br-g-e2e-37`（c018ab7 = 親 bf0d546 + 試験の 1 commit。`packages/core/src/inbox.ts` に `uid` の記述 0 件）で同じ build と同じ試験を実行した。
+
+### 確認できた事実（実測、各 1 回の実行）
+- uid 実装（04271af）: build 終了コード 0、試験 1 件通過、終了コード 0、41.7 秒。`RECOVERY_E2E_REPORT` は `result: passed`、開始 11:47:31Z、終了 11:48:12Z。
+- 同じ report の値: held のメッセージ `held-s3-a2b` を含む check は rec-b の 15 回のうち 1 回（`checksB: [8]`）、`noticesB` 0、`checksA` 0。`heldRecovered` 1。fallback の state に残ったそのメッセージには `uid`（hex 32 桁）が付き、`delivered` 1、`acknowledged` 0（s4 の後）、s5 では `messages` と `held` は空。`registrations` a 5 / b 5、`reResolutions` a 4 / b 4、`fallbackSpawnedTotal` 2。猶予 `graceMs` 6000、`downToFallbackMs` 8112（s3）と 8120（s5）、`upToBackMs` 8842、`downToAlternateMs` 7549、`downToReachableMs` 591。停止中の送信 4 件（s1・s2・s3・s5）は ECONNREFUSED で失敗として `lost` に記録された。
+- 対照（c018ab7、uid なし）: build 終了コード 0、試験 1 件失敗、終了コード 1。`recovery-e2e.test.ts:381` の `expect(occurrences(everything, held)).toBeLessThanOrEqual(1)` が `expected 2 to be less than or equal to 1`。
+- 試験の後に `pgrep` に一致したプロセスは 1 つ（PID 43718、12/23 07:39 起動、`wt-web/.scratch/sam-relay/.../messenger-broker@0.14.4/.../dist/main.mjs`）。試験の前から動いていたもので、止めていない。
+- 両 worktree とも実行後の `git status --short` は空。
+
+### 未実施・未確認
+- 実 broker で「`uid` を返さない broker のときは抑止されない」ことの対照（単体試験だけ）。旧 broker と新 client の実機での組合せ。
+- E2E の繰り返し実行（各 1 回だけ）。#37 の終了条件 3（否定試験）・4（OS 別実測など）と、条件 1・2 の合格判定（判定は #37 の担当と親が行う。この実行は #45 の修正の確認）。
+- `recovery-e2e.test.ts` は `br/br-g-e2e-37` にだけある（GitHub には無い。手元と `refs/backup/20261227/` にある）。この branch・統合 branch へ入れるかは未判断。
+- 5b54ae0 の独立したレビュー、relay 経路専用の試験、`docs/protocol.md` などへの `uid` の記載、再現試験 B の修正、統合 branch への合流。
+- Gitea の mirror 設定の確認と、`br/br-f-host-36`・`br/br-g-e2e-37` を GitHub へ戻すかどうかの判断（追記 5 のまま）。
+
+### 再開手順
+1. agent-messenger の `check_messages` で sam の指示を読む。
+2. `git ls-remote --heads https://github.com/unagents/agent-messenger.git int/broker-recovery-30 br/br-d-dedupe-45` で親 bf0d546 と head を確かめる。親が消えていたら push を繰り返さず sam へ報告する。push は GitHub の URL を明示する（`git push origin` は使わない）。
+3. E2E を再実行するとき: `git show br/br-g-e2e-37:packages/client/test/recovery-e2e.test.ts > packages/client/test/recovery-e2e.test.ts && npm run build && (cd packages/client && npx vitest run test/recovery-e2e.test.ts)`。終わったらそのファイルを消す。
+4. PR #46 の merge は sam の了承の後。それまでは merge しない。
+
+## 2026-12-27 JST 夜 追記 5（復旧の当時の記録。最新は上の追記 6）: GitHub の `int/broker-recovery-30` を bf0d546 で復元、PR #46 を再 open（merge 保留のまま）。全体試験を再実行
+
+対象: worktree `wt-br-d-dedupe-45`、branch `br/br-d-dedupe-45`、PR #46（base `int/broker-recovery-30`）。コードの head は 5b54ae0 のまま（その上は文書 commit だけ）。
+
+### 実施内容
+- sam-http から復旧の承認を受けた（11:41:32Z のメッセージ）。条件: 手元の bf0d546 と全 `br/*` を消さず保全、push 先は URL で明示、force・mirror push・mirror 設定変更・他 branch 削除・master / develop の変更は禁止、再消失したら繰り返し push せず報告、PR #46 は merge 保留。
+- 手元の保全: main リポで `int/broker-recovery-30` と `br/*` の 9 branch を `refs/backup/20261227/<branch>` に複製した（手元だけ。削除なし）。
+- Gitea の `push_mirrors` API は再度 HTTP 403 で、mirror の実設定は確認できなかった。指示の「確認できない場合」に従い、GitHub へ `git push https://github.com/unagents/agent-messenger.git bf0d5464861503ddb67cf461149d91ed7bc21606:refs/heads/int/broker-recovery-30` を force なしで実行した。Gitea へは push していない。
+- `gh pr reopen 46` で PR #46 を再 open した。merge はしていない。
+
+### 確認できた事実（実測）
+- 復元前の照合: GitHub と Gitea の branch 一覧はどちらも 96 本で差分 0 行、master はどちらも 27c509c。
+- push は終了コード 0（`[new branch]`）。GitHub の activity 記録に 11:42:14Z `branch_creation refs/heads/int/broker-recovery-30 0 -> bf0d546`。25 秒後と、その後の 2 回の読み直しでも bf0d546 のまま。この間に新しい branch_deletion の記録は無い。
+- PR #46: 再 open 後 OPEN、MERGEABLE、CLEAN、head 141ddc4、base `int/broker-recovery-30`、mergedAt null。
+- 変えていないもの: GitHub の master 27c509c、develop b5e6081、PR #21 は OPEN で head 6d5ca0b。
+- Gitea には `int/broker-recovery-30` が無いまま（復元後の読み取りで空）。Gitea には今回の誤 push でできた `br/br-d-dedupe-45`（141ddc4）がある。削除していない。
+- `npm test` 全体（head c58187f。コードは 5b54ae0 と同じ）: 終了コード 0。件数は 255 / 55 / 453 / 304 と expected fail 1 / 81 / 44。`npm run typecheck` は終了コード 0。
+- 手元の `br/*` と親 bf0d546 の関係: a-policy-35、b-health-33、c-spawn-lock-34、d-reregister-32、e-rejoin-31、f-core-36 は親に含まれる（PR #38〜#44 は MERGED）。GitHub へは戻していない。
+- 親に含まれない branch: `br/br-d-dedupe-45`（PR #46、GitHub にある）、`br/br-f-host-36`（f3950d4、親より 127 commit 先、PR の記録は無い、10:23:56Z の削除記録に名前がある、GitHub には無い）、`br/br-g-e2e-37`（c018ab7、親より 1 commit 先、PR の記録は無い、今日の削除記録に名前が無く、GitHub に以前あったかは未確認）。後の 2 本は手元と `refs/backup/20261227/` にあり、GitHub へは戻していない。
+
+### 事故の原因
+- 確認できたこと: Gitea の `origin` へだけ push した 6 秒後に、GitHub で `br/br-d-dedupe-45` が同じ SHA へ進み、Gitea に無かった `int/broker-recovery-30` が削除された。
+- 推定（未確認）: Gitea から GitHub への同期が、Gitea に無い branch を GitHub から消す。mirror の設定は 403 で読めていない。10:23:56Z の 9 件の削除が同じ原因かも未確認。
+- 残る危険: Gitea に `int/broker-recovery-30` が無いので、次に Gitea 側の同期が走ると GitHub からまた消える可能性がある。
+
+### 以後の push 先
+- この worktree の `origin` は Gitea。`git push origin` は使わない。
+- push は `git push https://github.com/unagents/agent-messenger.git <branch>` と URL を明示する。Gitea へは、同期の仕組みが確認できるまで push しない。
+- push の後は `git ls-remote --heads https://github.com/unagents/agent-messenger.git int/broker-recovery-30` で親が残っているかを読む。
+
+### 未実施・未確認
+- Gitea の mirror 設定の確認（権限が要る）。Gitea 側に親 branch を置くかどうかの判断。
+- `br/br-f-host-36`・`br/br-g-e2e-37` を GitHub へ戻すかどうかの判断。
+- #37 の実 broker E2E、5b54ae0 の独立したレビュー、旧 broker と新 client の実機での組合せ、relay 経路専用の試験、`docs/protocol.md` などへの `uid` の記載、再現試験 B の修正、統合 branch への合流（追記 3 のまま）。
+
+### 再開手順
+1. agent-messenger の `check_messages` で sam の指示を読む。
+2. `git ls-remote --heads https://github.com/unagents/agent-messenger.git int/broker-recovery-30 br/br-d-dedupe-45` と `gh pr view 46 -R unagents/agent-messenger --json state,headRefOid` で、親 bf0d546 と PR #46 の OPEN を確かめる。親が消えていたら push を繰り返さず sam へ報告する。
+3. #37 の実 broker E2E を行う（追記 3 の再開手順 3）。通過と sam の了承まで PR #46 は merge しない。
+
+## 2026-12-27 JST 夜 追記 4（事故の当時の記録。復旧後の最新は上の追記 5）: push 先の誤りの直後に GitHub の `int/broker-recovery-30` が削除され、PR #46 が CLOSED。復旧は未実施で sam の指示待ち
+
+対象: worktree `wt-br-d-dedupe-45`、branch `br/br-d-dedupe-45`、PR #46。この追記の commit は手元だけにあり、push していない。
+
+### 起きたこと（確認できた事実）
+- 追記 3 の文書 commit 141ddc4 を `git push origin br/br-d-dedupe-45` で push した。この worktree の `origin` は Gitea（`http://192.168.1.202/gitea/unagents/agent-messenger.git`）で、GitHub ではない。push 先の誤り。それまでの push は GitHub の URL を直接指定していた。
+- GitHub の activity 記録: 11:37:50Z に `refs/heads/int/broker-recovery-30` の branch_deletion（bf0d546 -> 0）と、`br/br-d-dedupe-45` の push（c197bf7 -> 141ddc4）が同じ秒に記録された。GitHub へは push していないのに head が進んだ。
+- PR #46 の timeline: 11:37:50Z `base_ref_deleted`、11:37:51Z `closed`。merge はされていない。PR の記録は head c197bf7、base bf0d546。
+- 同じ activity 記録に、10:23:56Z の branch_deletion が 9 件ある: `int/broker-recovery-30`（a273c32）と `br/` の 8 branch（a-policy-35、b-health-33、c-spawn-lock-34、d-reregister-32、e-rejoin-31、f-core-36、f-host-36。g-e2e-37 は記録に無い）。`int/broker-recovery-30` は 10:26:15Z に bf0d546 で作り直されている。つまり `br/*` が GitHub に無いのは今回の push より前から。
+- 11:38Z の時点で GitHub と Gitea の branch 一覧は一致し、どちらにも `int/broker-recovery-30` は無い。
+- 手元の main リポには `int/broker-recovery-30`（bf0d546）と `br/*` の全 branch がある。
+- Gitea の repo 情報は `mirror: False`（pull mirror ではない）。`push_mirrors` の API は HTTP 403 で読めなかった。
+
+### 原因（推定・未確認）
+- Gitea への push をきっかけに Gitea から GitHub への同期が走り、Gitea に無い branch を GitHub から消した可能性。mirror の設定を読めていないので確定していない。10:23:56Z の削除が同じ原因かどうかも未確認。
+
+### 未実施
+- `int/broker-recovery-30` の GitHub への復旧、PR #46 の再 open、Gitea にできた `br/br-d-dedupe-45` の扱い。いずれも sam へ報告して指示待ち。
+- #37 の実 broker E2E、5b54ae0 のレビューなど、追記 3 の未実施項目はそのまま。
+
+### 再開手順
+1. agent-messenger の `check_messages` で sam の指示を読む。指示が無いうちは復旧の push をしない。
+2. この worktree から `git push origin` をしない（Gitea へ行く）。GitHub へ push するときは URL `https://github.com/unagents/agent-messenger.git` を明示する。Gitea への push が GitHub の branch を消すかどうかが分かるまで、Gitea へも push しない。
+3. 復旧の了承が出たら: `git ls-remote --heads https://github.com/unagents/agent-messenger.git` で現状を読み、`int/broker-recovery-30` を bf0d546 で force なしに push し、PR #46 を再 open して state と base を読み戻す。merge 保留は変えない。
+4. その後に追記 3 の再開手順へ戻る。
+
+## 2026-12-27 JST 夜 追記 3（#45 子 branch の実装の記録。最新の状態は上の追記 4。統合 branch の最新は下の「#36 を PR #44 で」の節）: 案 A（broker が作る `Message.uid`）を実装 5b54ae0、署名方式は除去。PR #46 は merge 保留のまま
+
+対象: worktree `wt-br-d-dedupe-45`、branch `br/br-d-dedupe-45`、PR #46（base `int/broker-recovery-30`）。コードの head は 5b54ae0（その上はこの文書 commit）。
+
+### 実施内容
+- sam-http の指示を受けた: 案 A を採用、署名方式は除去、`uid` の無いもの・形式の違うものは抑止しない、一般の send API から `uid` を指定させない、#37 の実 broker E2E 通過まで PR #46 は merge 保留。
+- protocol（`packages/protocol/src/http.ts`）: `Message.uid?: string` を追加（optional）。
+- broker（`packages/broker/src/state.ts`、`handlers.ts`）: `newMessageUid()`（`randomBytes(16)` の hex 32 桁）と `isMessageUid()` を追加。`queue()` で `m.uid = newMessageUid()` を必ず上書きする（メッセージと一緒に来た値は引き継がない）。`load()` は `messages` と `held` のうち `uid` が無い・形式の違うものに 1 回だけ発番し、発番したら `saveNow()` する。
+- core（`packages/core/src/inbox.ts`）: 署名（`signature`・`carriedFrom`）を除去し、`uidOf()`（ping 以外で `/^[0-9a-f]{32}$/` に合う `uid` だけを採る）の一致で `handedOut`・carried の重複・`liveCopy` を判定する。`uid` が採れないメッセージは常に表示する。
+- 試験: `packages/broker/test/uid.test.ts`（新規 6 件）、`packages/core/test/inbox-uid.test.ts`（新規 11 件）、`packages/core/test/inbox-redelivered-repro.test.ts`（新規。A・C・D1・D2 は `it`、B は `it.fails`）、`packages/core/test/inbox-redelivered.test.ts`（helper の `uid` を hex 32 桁に変更）。
+
+### 確認できた事実
+- 5b54ae0 の commit 直前の実行: core の 3 ファイル（redelivered・repro・uid）は 23 件通過と expected fail 1 件、broker の `uid.test.ts` は 6 件通過、`npm run typecheck` は終了コード 0。
+- その前（試験ファイル冒頭のコメント 1 行を直す前、他は同じ内容）の `npm test` 全体は終了コード 0。出力の件数は 255 / 55 / 453 / 304 と expected fail 1 / 81 / 44。コメント修正後に全体は再実行していない。
+- broker の `uid.test.ts` で通過した項目: 保存した各メッセージに別の uid が付き `/poll-messages` が返す、`/send-message` に付けた uid は採らない、名前で held して次の登録へ渡しても uid は同じ、再起動後も queued と held の uid は同じ、uid の無い旧 state file は load で 1 回発番して保存する、mesh で引き取ったメッセージはこの broker の uid になる。
+- 既知の未修正（uid の変更とは別）: 再現試験 B。`carried` は上限 200 件（`MAX_BUFFER`）で、150 + 100 件を 2 回持ち越すと古い 50 件が落ちる。`it.fails` で記録してあり、直したら `it` に戻す。
+
+### 未実施・未確認
+- #37 の実 broker E2E（未実施）。通過まで PR #46 は merge しない。
+- 5b54ae0 の独立したレビュー（未実施）。
+- 旧 broker（`uid` を返さない）と新 client の実機での組合せ（単体試験だけ）。relay（fallback）経路で引き取ったメッセージの uid は、`queue()` を通る前提で読んだだけで、relay 専用の試験は書いていない。
+- `docs/protocol.md` など handoff 以外の文書への `uid` の記載（`docs` に `uid` の記述は無い。追記は未実施）。
+- 再現試験 B の修正。統合 branch への合流。
+
+### 再開手順
+1. `cd wt-br-d-dedupe-45 && git status && git log --oneline -3` で head を確かめる。agent-messenger の `check_messages` で sam-http の指示を読む。
+2. `npm test && npm run typecheck` を全体で再実行して件数を記録する。
+3. #37 の実 broker E2E を行う: 実 broker で、既読のメッセージが held から再登録へ渡されたとき表示されず ack されること、`uid` の無い broker では抑止されないことを対照つきで確かめる。
+4. 通過と sam-http の了承の後に PR #46 を merge する。それまでは merge しない。
+
+## 2026-12-27 JST 夜 追記 2（#45 子 branch の当時の記録。最新は上の追記 3。統合 branch の最新は下の「#36 を PR #44 で」の節）: PR #46 は merge 不可、設計提案を Issue #45 に提出
+
+対象: worktree `wt-br-d-dedupe-45`、branch `br/br-d-dedupe-45`、PR #46（base `int/broker-recovery-30`）。コードの head は 0920cfb のまま（その上は文書 commit だけ）。
+
+### 実施内容
+- sam-http の指示（2026-12-27T11:14:21Z）を受けた: PR #46 は merge しない。現在の署名だけから既読と確定する判定は不可。実装の前に設計を Issue に提案して報告する。公開 protocol の拡張はまだ確定しない。
+- Issue #45 に設計提案をコメントした: https://github.com/unagents/agent-messenger/issues/45#issuecomment-8118995715 。推奨は案 A（broker が `queue()` で発行する optional の `Message.uid`。client は `uid` が一致したときだけ抑止し、`uid` の無いメッセージは抑止しない）。案 B は state 世代の識別子 + id。採否は未決定。
+- コードの変更はしていない。
+
+### 確認できた事実（読み取り）
+- `sendMessage` は `id: this.state.nextMsgId++`、`from_id: body.from_id ?? "cli"`、`sent_at: new Date().toISOString()` で Message を作る（broker の handlers.ts）。`BrokerState.nextMsgId` の初期値は 1 で、state file が無ければ 1 から始まる（state.ts）。
+- 下の節の「レビュー #2: 成立条件が見当たらなかった」は、この指摘で改める。同じ URL に新しい state を置き、CLI 送信（`from_id` が `"cli"`）で同じ数値 id・同じ `sent_at`・同じ本文の独立したメッセージを作る反例を、現在の署名は既読と判定する。この反例の試験はまだ書いていない（未実証）。
+- `sendMessage`・`enqueue`・`meshAccept` は `queue(m)` を通る。`relay.ts` の `collect` は `delivered === 0` の `messages` と `pending` だけを送り、held は送らない。`meshOutbox` も `delivered === 0` だけを返す。`RelayedMessage` に `uid` に当たるフィールドは無く、`mesh_key` は optional。
+- 提案の表に書いた `notify`・`notifyPeerDown` が `queue` を通ること、`deliverHeld` と takeover が Message の object を書き換えずに渡すことは、このセッションでは読み直していない。実装の前に確認する。
+
+### テスト・検証
+- この追記の範囲では実行していない（コードの変更なし）。直近の結果は下の節の 0920cfb の記録。
+
+### 未実施・未確認
+- 案 A / 案 B の採否（sam-http の判断待ち）。採用後の実装と、提案に書いた試験 4 種（完全に同じ tuple の対照を含む）。
+- 同じ #45 範囲の再現とレビュー: ack 失敗後の切替、buffer 上限（`carryOverOnce` の 200 件）、KEEP_UNREAD、stashOld。`restore` の経路は未実証の扱い。
+- 0920cfb の独立した再レビュー。#37 の実 broker での対照。
+- 統合 branch への合流（PR #46 は OPEN のまま。merge しない）。
+
+### 再開手順
+1. `gh issue view 45 -R unagents/agent-messenger --comments` で提案への返答を読む。agent-messenger の `check_messages` で sam-http の指示を読む。
+2. 採否が出るまでは、`packages/core/test/inbox-redelivered.test.ts` に上の 4 項目の再現試験を足し、現在の `inbox.ts` での合否を記録する（合格・失敗をそのまま書く）。
+3. 案 A が採用されたら、`notify`・`notifyPeerDown`・`deliverHeld`・takeover の実コードを読んでから、protocol の `Message` → broker の `queue` / `load` → core の `inbox.ts` の順に実装する。
+
+## 2026-12-27 JST 夜 追記（#45 子 branch の当時の記録。上の節が最新）: Issue #45 既読メッセージの再表示の修正 0414a2d・レビュー対応 0920cfb（子 PR #46）
+
+対象: worktree `wt-br-d-dedupe-45`、branch `br/br-d-dedupe-45`、PR #46（base `int/broker-recovery-30`）。この追記は 0920cfb の次の文書 commit に入っている。統合 branch へは未合流。
+
+### 実施内容
+- 0414a2d: `packages/core/src/inbox.ts`。carried から利用側（check_messages または handler）へ渡したメッセージの署名 [取得元 broker URL, id, from_id, sent_at, mode, text] を `handedOut`（上限 1000 件、process 内のみ）に覚え、同じ署名が現 broker から届いたら現登録で ack して表示しない。broker と公開 protocol は変更していない。試験 `packages/core/test/inbox-redelivered.test.ts` を 5 件追加。
+- 独立レビュー（run 10645。依頼文に埋め込んだ抜粋だけを読むレビュー）が「必ず直す」を 4 件返した。実コードと照合した結果は下の「確認できた事実」。その前の run 10513 は道具呼び出しだけを返し、指摘は 0 件だった。
+- 0920cfb（0414a2d との差分は 2 ファイル、86 行追加 3 行削除）:
+  - handler が切替をまたいで KEEP_UNREAD を返したとき、その間に現 broker が再配布した同じメッセージを `kept` に入れる。handler へは再度渡さず、check_messages が 1 回だけ返す。
+  - `restore`（取り消された check_messages の戻し）で、戻すメッセージの署名を `handedOut` から外す。
+  - 試験を 3 件追加（restore 後の再配布、handler 実行中の再配布の通常と KEEP_UNREAD）。計 8 件。
+
+### 確認できた事実
+- レビュー #1（restore 後に未読が再配布で ack されて消える）: `check_messages` は取り消し時に `ctx.inbox.restore(list)` を呼ぶ（defs.ts）。ただし追加した restore の試験は、`inbox.ts` を 0414a2d に戻しても合格した。この順序では喪失は再現せず、`restore` の修正の効果は試験で示せていない。
+- レビュー #2（同じ URL で id が再利用され、新規の未読を既読扱いにする）: 直していない。メッセージ id は `this.state.nextMsgId++`、`sent_at` は `new Date().toISOString()`、peer id は `generateId` の乱数 8 文字。今回読んだ範囲では成立条件が見当たらなかった。
+- レビュー #3（`getUrl` の無い broker での衝突）: 直していない。`BrokerClient` の `getUrl(): string` は必須で、`createInbox` の呼び出しは messenger.ts の 1 か所。`options.brokerClient` で `getUrl` の無い実装を渡す利用者がいるかは未確認。
+- レビュー #4（handler 実行中の a→b→a で handler へ 2 度渡る）: handler 実行中の再配布（通常）の試験は 0414a2d の `inbox.ts` でも合格した。KEEP_UNREAD の試験だけが 0414a2d で失敗し、0920cfb で合格する。
+- GitHub の `br/br-d-dedupe-45` は 0414a2d から 0920cfb へ進んだ（force なしの push）。PR #46 は OPEN、MERGEABLE / CLEAN、head 0920cfb。CI の check は報告されていない。
+- この worktree の `origin` は Gitea の mirror で、`br/br-d-dedupe-45` は無い。push 先は `https://github.com/unagents/agent-messenger.git`。
+
+### テスト・検証
+- 0414a2d の checkout（dirty 0）: `npm run build`・`npm run typecheck`・ルート `npm test` が exit 0。vitest 集計は 249・55・453・286・81・44 件。
+- 0920cfb の内容（commit 直前の作業ツリー）: `npm run build`・`npm run typecheck`・ルート `npm test` が exit 0。vitest 集計は 20 ファイル 249 件、4 ファイル 55 件、54 ファイル 453 件、29 ファイル 289 件、10 ファイル 81 件、4 ファイル 44 件。
+- `inbox-redelivered.test.ts` 単独: 0920cfb の内容で 8 件合格。`inbox.ts` だけを 0414a2d に戻すと 7 件合格・1 件失敗（KEEP_UNREAD の試験）。
+
+### 未実施・未確認
+- 0920cfb の独立した再レビュー。
+- 統合 branch `int/broker-recovery-30` への合流（PR #46 は未 merge）。
+- run 10645 の「直した方がよい」は未対応で、実コードとの照合もしていない: ack 失敗の後に切替が起きると `localBuffer` 由来の既読が `handedOut` に残らない。`carryOverOnce` が carried の上限 200 件であふれた分も旧 broker へ ack する。`stashOld` で入った旧登録の id を現登録で ack する。`redelivered` が ack できなくても true を返す。`handedOut` の上限 1000 件と process 内のみの保持。
+- run 10645 が挙げた試験案のうち未追加のもの（state 作り直し、`getUrl` 無し、ack 失敗と切替、`carryOverOnce` の上限、`handedOut` の上限、`stashOld` の ack 先、`redelivered` の ack 失敗）。
+- 実 broker での再現確認（同名で再登録して held から再配布される経路）。試験は偽の broker で peer id を書き換えている。
+- Perry native build、Node 配布物での実行。master・release・本番への反映（指示により行わない）。
+
+### 再開手順
+1. `git ls-remote --heads https://github.com/unagents/agent-messenger.git br/br-d-dedupe-45` で GitHub 側の SHA を読み、ローカル `wt-br-d-dedupe-45` の HEAD と比べる。
+2. `gh pr view 46 -R unagents/agent-messenger --json state,mergeable,mergeStateStatus,headRefOid` で PR の状態を読む。
+3. sam-http の指示に従う。再レビューを行う場合は、上の「未実施・未確認」の「直した方がよい」を実コードと照合するところから始める。合流後は統合 branch で build・typecheck・`npm test` を実行する。
+
+## 2026-12-27 JST 夜 追記（統合 branch の最新。#45 子 branch の最新は上の節）: #36 を PR #44 で int/broker-recovery-30 へ合流
 
 対象: worktree `wt-br-int`、branch `int/broker-recovery-30`。この追記は merge commit a273c32 の次の文書 commit に入っている。
 
