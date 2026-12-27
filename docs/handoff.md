@@ -37,7 +37,8 @@
 - 実配布形態（native binary）、Web MCP、SDK / Nuxt での復旧・否定試験。OS 別の実測（実行は開発機の Mac 1 台のみ）。別ホスト 2 台の構成。稼働中の接続を相手が閉じる場合の個別の件。運用手順の差分の提出。
 - PR #47 の merge、Issue #37 の close、親の最終検証。
 - 試験ファイルの追加後に `npm run build` はやり直していない（src は変えていない）。
-- sam への成果報告は、この追記を書いた時点では未送信。
+- sam への成果報告は、追記 11 の commit（1b6b4f5）の push の後に agent-messenger で `sam` へ pull で送信した（2026-12-27 夜、await_reply 登録済み）。この行を書いた時点で返信は無い。判断を求めた点は 2 つ: `/register` の 401 を `UNAUTHORIZED` に分類するか、PR #47 の merge の前に 8f62fc5 の再レビューとレビュー未対応分のどこまでを必須にするか。
+- 報告の後の読み取りで、PR #47 は OPEN、MERGEABLE、head 1b6b4f5、`closingIssuesReferences` は [37]。
 
 ### 再開手順
 1. `check_messages` で sam の指示を読む。
