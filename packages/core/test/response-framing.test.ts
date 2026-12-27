@@ -89,6 +89,10 @@ describe("broker client: status line and framing of an answer (#36)", () => {
     ["the byte 0xb0 as the last chunk size", `${CHUNKED}b\r\n${BODY}\r\n\xb0\r\n\r\n`, "malformed HTTP response (chunk size"],
     ["the byte 0xa0 before the last chunk size", `${CHUNKED}b\r\n${BODY}\r\n\xa00\r\n\r\n`, "malformed HTTP response (chunk size"],
     ["a chunk size of 400 hex digits", `${CHUNKED}${"F".repeat(400)}\r\n${BODY}\r\n0\r\n\r\n`, "malformed HTTP response (chunk size"],
+    ["Content-Length without a colon", `HTTP/1.1 200 OK\r\nContent-Length 100\r\n\r\n${BODY}`, "malformed HTTP response (header line"],
+    ["Transfer-Encoding without a colon", `HTTP/1.1 200 OK\r\nTransfer-Encoding chunked\r\n\r\n${BODY}`, "malformed HTTP response (header line"],
+    ["a lone LF after the last chunk size", `${CHUNKED}b\r\n${BODY}\r\n0\n\r\n\r\n`, "malformed HTTP response (chunk size"],
+    ["a lone CR after the last chunk size", `${CHUNKED}b\r\n${BODY}\r\n0\r\r\n\r\n`, "malformed HTTP response (chunk size"],
   ])("not readable (%s): not a success, SEND_UNCONFIRMED for a send, one request", async (_name, raw, message) => {
     const s = await answering(raw);
     const e = await caught(postTo(s.url));

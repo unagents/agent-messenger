@@ -147,7 +147,8 @@ function parseResponse(raw: Buffer): HttpResponse {
     // a folded line continues the header before it; this client does not join them, so the framing headers cannot be trusted (Issue #36)
     if (/^[ \t]/.test(headLines[i])) throw new Error("malformed HTTP response (folded header line)");
     const c = headLines[i].indexOf(":");
-    if (c === -1) continue;
+    // a line that is no header is not dropped: `Content-Length 100` would turn into a read-to-close success (Issue #36)
+    if (c === -1) throw new Error("malformed HTTP response (header line without a colon)");
     const name = headLines[i].slice(0, c).trim().toLowerCase();
     const value = headLines[i].slice(c + 1).trim();
     // two different lengths: there is no length to check the body against (Issue #36)

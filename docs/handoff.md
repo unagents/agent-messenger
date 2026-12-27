@@ -1,6 +1,35 @@
 # handoff
 
-## 2026-12-27 JST 夜 追記その 4（#36 子 branch の最新。この節が最新）: 再レビュー 2 件への対応（br/br-f-core-36）
+## 2026-12-27 JST 夜 追記その 5（#36 子 branch の最新。この節が最新）: 41eef39 の再レビューへの対応（br/br-f-core-36）
+
+対象: worktree `wt-br-f-core-36`、branch `br/br-f-core-36`。子 PR #44（base `int/broker-recovery-30`）。この追記は、下の実施内容と同じ commit に入っている（41eef39 の次の commit）。
+
+### 受け取ったレビュー
+- 41eef39 の再レビュー（run 9553）: 「必ず直す」2 件。(1) chunk size の正規表現の `$` が末尾の単独 CR / LF の前でも一致する。(2) `:` の無い header 行を無視するので、`Content-Length 100` のような行が消え、close まで読む成功になる。
+
+### 実施内容
+- (1) は誤りと確かめた。node で chunk size の正規表現と status line の正規表現を `"0\n"`・`"0\r"`・`"0;x\n"`・`"HTTP/1.1 200 OK\n"` などに当てると、すべて false だった。コードは変えず、`0\n\r\n\r\n` と `0\r\r\n\r\n` の 2 入力を試験に足した。
+- (2) は `packages/core/src/broker.ts` の `parseResponse` を直した。`:` の無い header 行は `malformed HTTP response (header line without a colon)` で拒否する。`Content-Length 100` と `Transfer-Encoding chunked` の 2 入力を試験に足した。
+- 試験は `packages/core/test/response-framing.test.ts` に 4 件追加（計 25 件）。
+
+### 確認できた事実
+- `broker.ts` だけを 41eef39 の内容に戻すと `response-framing.test.ts` は 2 件失敗・23 件合格（失敗は `:` の無い header の 2 件）。修正後は 25 件 exit 0。
+- commit 前の作業ツリー（内容はこの commit と同じ）で `npm run build` exit 0、`npm run typecheck` exit 0、ルート `npm test` exit 0。vitest 集計は 20 ファイル 249 件、4 ファイル 55 件、54 ファイル 453 件、28 ファイル 281 件、10 ファイル 81 件、4 ファイル 44 件。
+- 41eef39 は GitHub の `br/br-f-core-36` に push 済みで、その checkout で build・typecheck・ルート `npm test` が exit 0 だった（28 ファイルの集計は 277 件）。`tsc --noEmit -p packages/nuxt` のエラーは 41eef39 で 61 件、基点 34f89b0 で 61 件、行・列番号を除いた差は新規 0 件・消滅 0 件。push 直後の PR #44 は OPEN、head 41eef39、mergeable は UNKNOWN（GitHub の計算前）、closing は #36。
+
+### 未実施・未確認
+- この commit の push、push 後の checkout での build・試験のやり直し、Nuxt の tsc エラーの基点との差。結果は再開手順 1 で確かめる。
+- この commit（`:` の無い header 行の拒否）の独立した再レビュー。
+- run 9553 の「直した方がよい」「判断を要する」は未対応: 1xx の中間応答（`100 Continue` の後の 200 を読まず、status 100 の非 2xx として扱う。send では `SEND_UNCONFIRMED` にならない）、chunk 拡張と trailer の構文検査、CLI が stderr の flush 前に `process.exit(1)` すること、core と CLI の判定規則の重複、head を utf8 で読むこと、`Transfer-Encoding` と `Content-Length` の併記。
+- 下の「追記その 4」の未実施のうち、push と再レビュー以外の項目はそのまま残っている（CLI `runSend` の process ごとの試験、共用 `post` の各呼び出し側への影響、run 9073・run 9374 の判断事項、branch の Development リンク、Web ホスト経路の検証、親への合流、#37、親の最終検証）。
+
+### 再開手順
+1. `git ls-remote --heads https://github.com/unagents/agent-messenger.git br/br-f-core-36 int/broker-recovery-30` で GitHub 側の SHA を読み、手元の HEAD と比べる。
+2. PR #44 の mergeable を読み、親 `int/broker-recovery-30` へ合流する。#36 は close しない。
+3. sam へ結果と判断事項（1xx・3xx・408・429 の扱い、文面、応答の形の厳しさ）を報告し、`check_messages` で返答を読む。
+4. Web / #37 を続ける。
+
+## 2026-12-27 JST 夜 追記その 4（当時の記録。上の節が最新）: 再レビュー 2 件への対応（br/br-f-core-36）
 
 対象: worktree `wt-br-f-core-36`、branch `br/br-f-core-36`。子 PR #44（base `int/broker-recovery-30`）。この追記は、下の実施内容と同じ commit に入っている（e61d039 の次の commit）。
 
