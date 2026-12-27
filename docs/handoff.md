@@ -1,5 +1,53 @@
 # handoff
 
+## 2026-12-28 03 時台 JST 追記 21（統合 branch int/broker-recovery-30 の最新）: 独立 review の指摘を cd4dd56e で修正、回帰、追補 review、子 Issue #31〜#35 の照合表、#30 と PR #49 の本文更新
+
+対象: branch `int/broker-recovery-30`、worktree `wt-br-int`、PR #49（develop 向け、OPEN）。下の追記 20 以前は当時の記録です。
+
+### 実施内容と確認できた事実
+
+- コードの最新は cd4dd56e です。その上に `docs/handoff.md` だけを変更した commit が載ります。回帰は cd4dd56e で実施しました。
+- cd4dd56e の変更（sam の判断による修正。6 ファイル）:
+  - inbox（#32）: 失敗した `/acknowledge-messages` と ACK の再試行を switch count に結び付け、同じ peer id の後の登録へ持ち越しません。`/get-buffered-messages` が失敗しても poll 済みの message を保持します。`checkMessages` の取得 round は読み取り全体で合計 3 回です。
+  - relay（#31）: snapshot と合わない per-item の結果では何も消しません。空の broker id は hostname にします。
+  - spawn lock（#34）: 試験だけを追加しました（host token の衝突、spawn 前と `/health` 待ち中の lock の置き換え）。source の変更はありません。
+  - 試験を足したファイル: `packages/core/test/inbox-reregister-inflight.test.ts`、`packages/core/test/broker-start.test.ts`、`packages/broker/test/rejoin.test.ts`（6g・6h・6i・6j）。
+- 回帰（cd4dd56e、macOS、2026-12-28 JST）: build と型検査のログにエラーはなく、`npm test` は全件合格でした（失敗 0）。broker 21 ファイル 266 件、messenger 4 ファイル 55 件、client 66 ファイル 579 件、core 35 ファイル 330 件、nuxt 10 ファイル 81 件、protocol 4 ファイル 44 件。
+- 独立 review（対象 cd4dd56e、読み取り専用の reviewer、reviewer は試験を実行していません）:
+  - 先行の review は `inbox.ts` 201〜657 行などを読まず、「判定不能」で終わりました。
+  - 追補の review（`inbox.ts` 1〜802 行、`inbox-reregister-inflight.test.ts`、`rejoin.test.ts` の 6g・6j、`messenger.ts` 885〜985 行）の最終判定は、高 0 件・中 0 件・低 1 件、「このままでよい」です。
+  - 先行 reviewer が未確認で残した 2 点（carryOver と並行する ACK、peer id 付け替え直後の `retryAcks`）は、どちらも「成立しない」と判定されました。
+  - 低 1 件: 6g は `items` の欠落・`null`・snapshot より長い配列を、6j は空白だけの id を検査していません。対応していません。
+  - 追補 reviewer が読んでいない範囲: `relayUndelivered` と `configFromEnv` / `resolveConfig` の実装。6g・6j の試験が題名どおりを検査していることだけを見ています。
+- 子 Issue #31〜#35: 終了条件と試験の照合表を各 Issue にコメントし、対応する試験が見つかった条件だけ本文にチェックを付けました（#31 は 3/5、#32 は 2/3、#33 は 3/3、#34 は 2/3、#35 は 2/3）。照合は試験の題名と条件の文言の対応付けで、試験本文を条件ごとに読み直した検証ではありません。5 件とも OPEN のままです。
+- チェックを付けていない条件:
+  - #31-2: held は relay の対象外で、条件にある「held の回収」を relay では行っていません。
+  - #31-3: mesh-order という名前の試験を特定できていません。
+  - #32-1: silent timeout を含む同時発生の試験が見つかりません。
+  - #34-3: Perry 配布の適用経路を確認していません。close 後の起動件数を直接数える試験が見つかりません。
+  - #35-1: 旧実装での再現を記録した試験も文書も見つかりません。
+- Issue #30 の本文と PR #49 の本文に、節「最新の状態（2026-12-28 JST 追記、cd4dd56e）」を足しました。元の本文は `/tmp/br-30-issues/orig-30.md`・`orig-pr49.md`、子 Issue の元の本文は `orig-31.md`〜`orig-35.md` にあります（/tmp なので再起動で消えます）。
+- Issue #30 の終了条件 4・5 と、実装 Issue ツリーの #31〜#35 は未チェックのままです。
+
+### 変更ファイル
+
+- cd4dd56e: `packages/broker/src/config.ts`、`packages/broker/src/relay.ts`、`packages/broker/test/rejoin.test.ts`、`packages/core/src/inbox.ts`、`packages/core/test/broker-start.test.ts`、`packages/core/test/inbox-reregister-inflight.test.ts`。
+- この追記の commit: `docs/handoff.md` だけ。この commit での build・試験は実行していません。
+
+### 未実施・未実証
+
+- 上の「チェックを付けていない条件」5 件の試験または証拠。
+- 追補 review の低 1 件（6g・6j の端の試験）。
+- `relayUndelivered` と `configFromEnv` / `resolveConfig` の実装は、追補 reviewer が読んでいません。
+- 現行 master と Web 候補（PR #21）での回帰、移行手順の記録。
+- native 版、他 OS、別物理 host をまたぐ構成、既定時間での動作、Web での独立 broker への自律切替、f7dd39b8 で 1 回出た `mesh3.test.ts` の失敗の原因。
+
+### 残作業と再開の手順
+
+1. agent-messenger で sam（sam-http）の返信を `check_messages` で読む。PR #49 の merge、子 Issue #31〜#35 の close、#30 の終了条件 4・5 の扱いは sam の判断です。
+2. 未チェックの条件へ対応する指示が来たら、`wt-br-int` で `git status` と `git log -3` を確かめてから着手する。push 先は `origin` の `int/broker-recovery-30` だけです。
+3. コードを変えたら build・型検査・`npm test` をその SHA でやり直し、PR #49 と #30 の「最新の状態」の節を更新する。
+
 ## 2026-12-28 01 時台 JST 追記 20（#36 Web の最新）: 独立した 2 broker が同じ message id を出す場合の Web Events の試験を 1 件追加 bc5eefd8（br/br-f-web-36-min）
 
 対象: worktree `wt-br-f-web-36`、branch `br/br-f-web-36-min`、PR #48（base `int/broker-recovery-30`）。この追記は bc5eefd8 の次の文書 commit に入っている。
