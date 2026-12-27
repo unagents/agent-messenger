@@ -3,6 +3,7 @@ import { mkdirSync, openSync } from "node:fs";
 import { NAME_TAKEN } from "@unagents/messenger-protocol";
 import type { MessageMeta, PeerScope, StreamError, StreamHandlers, StreamState, UnwatchResponse, WatchResponse } from "@unagents/messenger-protocol";
 import { createBrokerClient } from "./broker.js";
+import { startLocalBroker } from "./broker-start.js";
 import type { BrokerInfo } from "./broker-info.js";
 import type { BrokerClient } from "./broker.js";
 import { DEFAULT_HTTP_PORT, FALLBACK_ENV, INVALID_ARGUMENT, KEEPALIVE_TIMEOUT_MS, NOT_CONNECTED, PUSH_BODY_TOO_LONG, pushBodyError, REQUEST_FAILED, RESOLVE_RETRY_MS, STREAM_TOUCH_MS } from "./constants.js";
@@ -231,28 +232,8 @@ async function ensureBroker(
   }
   // a stopped connect never starts the local broker (design 形98 (1))
   if (signal?.aborted) throw abortedError();
-  log("Starting local broker daemon...");
-  mkdirSync(cfg.stateDir, { recursive: true });
-  const out = openSync(`${cfg.stateDir}/broker.log`, "a");
-  const argv = cfg.brokerCmd.trim().split(/\s+/);
-  const cmd = argv[0];
-  const args = argv.slice(1);
-  const proc = spawn(cmd, args, {
-    stdio: ["ignore", out, out],
-    detached: true,
-    // FALLBACK_ENV: this broker is a stop-gap; it hands over to a real broker once one shows up and exits
-    env: { ...env, AGENT_MESSENGER_PORT: new URL(broker.getUrl()).port, [FALLBACK_ENV]: "1" },
-  });
-  proc.unref();
-  for (let i = 0; i < 30; i++) {
-    if (signal?.aborted) throw abortedError(); // the broker already started stays (fallback rules as before)
-    await new Promise<void>((r) => setTimeout(r, 200));
-    if (await broker.health()) {
-      log("Broker started");
-      return;
-    }
-  }
-  throw new CodedError(`${BROKER_START_FAILED}: Failed to start broker daemon after 6 seconds`, BROKER_START_FAILED);
+  // one start per host and port, shared by every session (Issue #34): lock, health re-checks, bounded waits
+  await startLocalBroker({ url: broker.getUrl(), brokerCmd: cfg.brokerCmd, stateDir: cfg.stateDir, env, health: () => broker.health(), log, signal, aborted: abortedError });
 }
 
 export function createMessengerClient(options: MessengerClientOptions = {}): MessengerClient {
