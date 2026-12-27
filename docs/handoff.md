@@ -1,6 +1,35 @@
 # handoff
 
-## 2026-12-27 JST 夜 追記（この節が最新）: Issue #32 追加指摘の修正 1ec9662（子 PR #42）
+## 2026-12-27 JST 夜 追記（統合 branch の最新。この節が最新）: #32 追加指摘の修正 1ec9662 を PR #43 で int/broker-recovery-30 へ合流
+
+対象: worktree `wt-br-int`、branch `int/broker-recovery-30`。
+
+### 実施内容
+- PR #43（head `br/br-d-reregister-32` 357bc79、base `int/broker-recovery-30`）を merge commit で merge した。親は 0fb7152 から c46a287 へ進んだ。
+- 含まれる変更: 1ec9662（`carryOverOnce` 末尾の ACK を、取得に使った登録が変わっていないときだけ送る）、29b3ba5（docs）、357bc79（親を子へ取り込む merge。衝突は `docs/handoff.md` のみで、コードの衝突はなし）。
+- 親との差分（0fb7152..c46a287）: `docs/handoff.md`、`packages/core/src/inbox.ts`（8 行）、`packages/core/test/inbox-reregister-inflight.test.ts`（86 行）。
+
+### 確認できた事実
+- GitHub 側の `int/broker-recovery-30` は c46a287、ローカル `wt-br-int` も c46a287（fast-forward）。1ec9662 と e05adc9 を含む。master は 27c509c のまま。
+- c46a287 と 357bc79 は内容が同一（`git diff --quiet` exit 0）。
+
+### テスト・検証
+- 357bc79（c46a287 と同一内容）で実行: `npm run build` exit 0、`npm run typecheck` exit 0、ルート `npm test` exit 0。vitest 集計は 20 ファイル 249 件、3 ファイル 36 件、52 ファイル 449 件、23 ファイル 192 件、8 ファイル 78 件、4 ファイル 44 件。試験後の残留プロセスなし。
+- c46a287 の checkout 上では build・試験を実行していない。
+- PR #43 に CI の check は報告されていない。
+
+### 未実施・未確認
+- 1ec9662 の独立した再レビュー。
+- 親の最終検証（sam-http の指示: 全修正と #36/#37 の完了後に 1 回）。
+- 実 broker・別ホスト 2 台での確認、Perry native build、Node 配布物での実行。
+- master・release・本番への反映（指示により行わない）。
+
+### 再開手順
+1. `git ls-remote --heads` で `int/broker-recovery-30` の GitHub 側 SHA とローカル HEAD の一致を確かめる。
+2. #36/#37 を従来の範囲で進める。
+3. 全修正と #36/#37 がそろった後、親で build・typecheck・`npm test` の最終検証を 1 回実行し、結果を sam-http へ報告する。
+
+## 2026-12-27 JST 夜 追記（当時の記録。上の節が最新）: Issue #32 追加指摘の修正 1ec9662（子 PR #42）
 
 対象: worktree `wt-br-d-reregister-32`、branch `br/br-d-reregister-32`。
 
@@ -28,7 +57,7 @@
 1. `git ls-remote --heads` で `br/br-d-reregister-32` の GitHub 側 SHA がローカル HEAD と一致するか確かめる。
 2. sam-http の指示に従い、統合 branch `int/broker-recovery-30` へ合流し、build・typecheck・`npm test` を実行する。
 
-## 2026-12-27 JST 夕方 追記（統合 branch の最新）: #31・#32 のレビュー修正を int/broker-recovery-30 へ合流
+## 2026-12-27 JST 夕方 追記（当時の記録。上の節が最新）: #31・#32 のレビュー修正を int/broker-recovery-30 へ合流
 
 対象: worktree `wt-br-int`、branch `int/broker-recovery-30`。
 
