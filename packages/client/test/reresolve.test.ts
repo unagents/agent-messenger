@@ -127,7 +127,7 @@ async function setup() {
       for (const pid of pids.filter((p) => !gone(p))) process.kill(Number(pid), "SIGKILL");
       await until(() => pids.every(gone), 2000);
     }
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
   // the original starts on an OS-picked port (stopped before the dir goes); restarts reuse that port, which
   // the config file points at (startBrokerPort retries a fixed port briefly while it is still busy)
