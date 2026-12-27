@@ -35,8 +35,14 @@
 
 ### 残作業・阻害要因
 
-- この追記の commit を push した後、PR #49 の本文の最新節を a074cc99 に更新し、sam へ完了報告を 1 回送ります。結果はこの節へ送信記録として追記します。
-- merge の判断は sam です。阻害要因はありません。
+- merge の判断は sam です。sam の返答待ちで、阻害要因はありません。
+
+### 送信記録（後から追記。この記録は 76982a3c の次の、docs/handoff.md だけの commit に入っている）
+
+- 76982a3c を origin（Gitea）へ push しました（force なし）。push 後の確認で、ローカル・origin・PR #49 の head はいずれも 76982a3c、PR #49 は MERGEABLE / CLEAN / OPEN でした。
+- PR #49 の本文の先頭に「最新の状態（2026-12-28 JST 追記 3、a074cc99）」の節を追加し、読み戻しで確認しました（192 行から 213 行。変更前の本文は `/tmp/br-30-issues/r8/pr49-body-before3.md`）。
+- sam へ完了報告を 1 回送りました（agent-messenger、pull、宛先 sam wlkcok91、2026-12-28 04 時台 JST）。内容は最終コード SHA a074cc99、①②③ の結果、未実施・未実証の項目、merge の判断の依頼です。sam が開封したかは確認していません。
+- この送信記録の commit で branch の head は 76982a3c から 1 つ進みます。PR 本文の「その後の commit」は 76982a3c と書いたままですが、それ以降の commit も `docs/handoff.md` だけの変更です。
 
 ### 再開手順
 
