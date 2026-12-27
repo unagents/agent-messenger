@@ -10,7 +10,7 @@
  */
 import type { ChildProcess } from "node:child_process";
 import { createSocket } from "node:dgram";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, statSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -267,6 +267,8 @@ describe("broker outage story, two stdio hosts, no host restart (#37)", () => {
       const unreadB = noticesOfKind(b, "unread");
       const s2 = await a.callTool("send_message", { to: "rec-b", message: pullAB, delivery: "pull" });
       expect(s2.isError, `${step}: pull send a2b: ${textOf(s2)}`).not.toBe(true);
+      // every message of this round is in the broker's store from here on: only a state file written later counts below
+      const queuedAt = Date.now();
       expect(await until(() => noticesOfKind(b, "unread") > unreadB, 10000), `${step}: unread notice at rec-b`).toBe(true);
       expect(occurrences(await check(b), pullAB), `${step}: check at rec-b`).toBe(1);
 
@@ -280,13 +282,20 @@ describe("broker outage story, two stdio hosts, no host restart (#37)", () => {
         expect(againB.includes(t), `${step}: ${t} again at rec-b`).toBe(false);
       }
       // every message of this round was acknowledged on the live registration: the broker holds nothing unacknowledged
+      // (the state file is written 200 ms after a change: a snapshot older than this round's last send is not taken as proof)
       let left: string[] | null = null;
+      let writtenAt = 0;
       expect(
         await until(() => {
+          try {
+            writtenAt = statSync(stateOf[step]).mtimeMs;
+          } catch {
+            writtenAt = 0;
+          }
           left = unacked(stateOf[step]);
-          return left !== null && left.length === 0;
+          return writtenAt >= queuedAt && left !== null && left.length === 0;
         }, 5000),
-        `${step}: unacknowledged left at the broker: ${JSON.stringify(left)}`
+        `${step}: unacknowledged left at the broker: ${JSON.stringify(left)} (state file written ${Math.round(writtenAt - queuedAt)} ms after the last send)`
       ).toBe(true);
       steps[step] = { ...(steps[step] as object | undefined), listMs, roundMs: Date.now() - t0, unackedAtBroker: 0, sendTexts: { push: textOf(sp).slice(0, 160), pull: textOf(s1).slice(0, 160) } };
     };
@@ -335,7 +344,8 @@ describe("broker outage story, two stdio hosts, no host restart (#37)", () => {
       const fallbackMs = Date.now() - t;
       expect(fallbackMs).toBeGreaterThanOrEqual(GRACE_MS);
       await round("s3-all-down");
-      // the fallback does not multiply: one process is left of however many were spawned
+      // the fallback does not multiply: at most one start per host, and one process is left of however many were spawned
+      expect(s.fallbackPids().length, "fallback starts in step 3").toBeLessThanOrEqual(2);
       expect(await until(() => s.fallbackPids().filter((p) => !pidGone(p)).length === 1, 5000)).toBe(true);
       steps["s3-all-down"] = {
         ...(steps["s3-all-down"] as object),
@@ -397,6 +407,7 @@ describe("broker outage story, two stdio hosts, no host restart (#37)", () => {
       }
       await round("s5-down-again");
       expect(await until(() => s.fallbackPids().filter((p) => !pidGone(p)).length === 1, 5000)).toBe(true);
+      expect(s.fallbackPids().length - spawnedBefore, "fallback starts in step 5").toBeLessThanOrEqual(2);
       steps["s5-down-again"] = { ...(steps["s5-down-again"] as object), downToFallbackMs: fallback2Ms, fallbackSpawned: s.fallbackPids().length - spawnedBefore };
 
       // --- the whole run: the two hosts are the processes started at the top
@@ -419,6 +430,9 @@ describe("broker outage story, two stdio hosts, no host restart (#37)", () => {
         texts: [...checksB, lateB].filter((t) => t.includes(held)).map((t) => t.slice(0, 500)),
       };
       expect(occurrences(everything, held)).toBeLessThanOrEqual(1);
+      // the message the fallback accepted before the hand-over was recovered: read by rec-b once, never shown to rec-a
+      expect(occurrences([...checksB, lateB].join("\n"), held), "held message read by rec-b").toBe(1);
+      expect([...checksA, lateA].join("\n").includes(held), "held message shown to rec-a").toBe(false);
       report.lost = lost;
       report.registrations = { a: count(a.stderrText(), /Registered as peer/), b: count(b.stderrText(), /Registered as peer/) };
       report.reResolutions = { a: count(a.stderrText(), /Re-resolving broker/), b: count(b.stderrText(), /Re-resolving broker/) };

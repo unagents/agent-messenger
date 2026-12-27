@@ -292,6 +292,8 @@ describe("negative cases, real processes (#37 end condition 3)", () => {
       expect(c.stderrText()).not.toMatch(/Registered as peer/);
       expect(await peersAt(b.port)).toBe(0);
       expect(w.pids().length).toBe(0);
+      // the refusal came from this server: the host asked it at least once
+      expect(refusing.hits()).toBeGreaterThanOrEqual(1);
       expect(refusing.server.listening).toBe(true);
     }, 60_000);
   }
