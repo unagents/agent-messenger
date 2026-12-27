@@ -867,6 +867,8 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
   }
 
   async function sendMode(to: string, text: string, mode: "pull" | "push" | "ping", meta?: MessageMeta): Promise<SendResult> {
+    // a closed client sends nothing: the id is still known here after the unregister (Issue #36)
+    if (closed) throw hinted(CLOSED, "client closed");
     const id = requireRegistered();
     if (mode === "ping" && typeof text !== "string") throw hinted(INVALID_ARGUMENT, `ping subject must be a string (got ${typeof text})`);
     const plan = mode === "ping" ? { text, meta, warning: undefined } : planOutgoing(protocols, to, text, meta);
