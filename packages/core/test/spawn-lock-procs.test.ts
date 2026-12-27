@@ -165,6 +165,6 @@ describe("local broker start across processes (Issue #34)", () => {
     expect(a.lockPath).toContain("broker-start-host-a-7901.lock");
     expect(a.failPath).toContain("broker-start-host-a-7901.fail");
     const unsafe = startRecordPaths(dir, "7901", "other/host name");
-    expect(unsafe.lockPath.endsWith("broker-start-other-host-name-7901.lock")).toBe(true);
+    expect(unsafe.lockPath.endsWith("broker-start-other_host_name-7901.lock")).toBe(true);
   });
 });
