@@ -1,6 +1,34 @@
 # handoff
 
-## 2026-12-27 JST 夜 追記 5（最新）: GitHub の `int/broker-recovery-30` を bf0d546 で復元、PR #46 を再 open（merge 保留のまま）。全体試験を再実行
+## 2026-12-27 JST 夜 追記 6（最新）: #37 の `recovery-e2e.test.ts` を uid 実装で実行して通過、uid なしの対照は失敗。PR #46 は merge 保留のまま
+
+対象: worktree `wt-br-d-dedupe-45`、branch `br/br-d-dedupe-45`、PR #46（base `int/broker-recovery-30`）。コードの head は 5b54ae0 のまま（その上は文書 commit だけ）。push 先の規則と復旧の記録は下の追記 5。
+
+### 実施内容
+- `br/br-g-e2e-37`（c018ab7）の `packages/client/test/recovery-e2e.test.ts`（399 行、2 つの stdio MCP ホストと実プロセスの broker、127.0.0.1 だけ）を、この worktree（head 04271af）に未追跡ファイルとして一時的に置き、`npm run build` の後 `packages/client` で `npx vitest run test/recovery-e2e.test.ts` を実行した。実行後にその 1 ファイルを消した。この branch には commit していない。
+- 対照として `wt-br-g-e2e-37`（c018ab7 = 親 bf0d546 + 試験の 1 commit。`packages/core/src/inbox.ts` に `uid` の記述 0 件）で同じ build と同じ試験を実行した。
+
+### 確認できた事実（実測、各 1 回の実行）
+- uid 実装（04271af）: build 終了コード 0、試験 1 件通過、終了コード 0、41.7 秒。`RECOVERY_E2E_REPORT` は `result: passed`、開始 11:47:31Z、終了 11:48:12Z。
+- 同じ report の値: held のメッセージ `held-s3-a2b` を含む check は rec-b の 15 回のうち 1 回（`checksB: [8]`）、`noticesB` 0、`checksA` 0。`heldRecovered` 1。fallback の state に残ったそのメッセージには `uid`（hex 32 桁）が付き、`delivered` 1、`acknowledged` 0（s4 の後）、s5 では `messages` と `held` は空。`registrations` a 5 / b 5、`reResolutions` a 4 / b 4、`fallbackSpawnedTotal` 2。猶予 `graceMs` 6000、`downToFallbackMs` 8112（s3）と 8120（s5）、`upToBackMs` 8842、`downToAlternateMs` 7549、`downToReachableMs` 591。停止中の送信 4 件（s1・s2・s3・s5）は ECONNREFUSED で失敗として `lost` に記録された。
+- 対照（c018ab7、uid なし）: build 終了コード 0、試験 1 件失敗、終了コード 1。`recovery-e2e.test.ts:381` の `expect(occurrences(everything, held)).toBeLessThanOrEqual(1)` が `expected 2 to be less than or equal to 1`。
+- 試験の後に `pgrep` に一致したプロセスは 1 つ（PID 43718、12/23 07:39 起動、`wt-web/.scratch/sam-relay/.../messenger-broker@0.14.4/.../dist/main.mjs`）。試験の前から動いていたもので、止めていない。
+- 両 worktree とも実行後の `git status --short` は空。
+
+### 未実施・未確認
+- 実 broker で「`uid` を返さない broker のときは抑止されない」ことの対照（単体試験だけ）。旧 broker と新 client の実機での組合せ。
+- E2E の繰り返し実行（各 1 回だけ）。#37 の終了条件 3（否定試験）・4（OS 別実測など）と、条件 1・2 の合格判定（判定は #37 の担当と親が行う。この実行は #45 の修正の確認）。
+- `recovery-e2e.test.ts` は `br/br-g-e2e-37` にだけある（GitHub には無い。手元と `refs/backup/20261227/` にある）。この branch・統合 branch へ入れるかは未判断。
+- 5b54ae0 の独立したレビュー、relay 経路専用の試験、`docs/protocol.md` などへの `uid` の記載、再現試験 B の修正、統合 branch への合流。
+- Gitea の mirror 設定の確認と、`br/br-f-host-36`・`br/br-g-e2e-37` を GitHub へ戻すかどうかの判断（追記 5 のまま）。
+
+### 再開手順
+1. agent-messenger の `check_messages` で sam の指示を読む。
+2. `git ls-remote --heads https://github.com/unagents/agent-messenger.git int/broker-recovery-30 br/br-d-dedupe-45` で親 bf0d546 と head を確かめる。親が消えていたら push を繰り返さず sam へ報告する。push は GitHub の URL を明示する（`git push origin` は使わない）。
+3. E2E を再実行するとき: `git show br/br-g-e2e-37:packages/client/test/recovery-e2e.test.ts > packages/client/test/recovery-e2e.test.ts && npm run build && (cd packages/client && npx vitest run test/recovery-e2e.test.ts)`。終わったらそのファイルを消す。
+4. PR #46 の merge は sam の了承の後。それまでは merge しない。
+
+## 2026-12-27 JST 夜 追記 5（復旧の当時の記録。最新は上の追記 6）: GitHub の `int/broker-recovery-30` を bf0d546 で復元、PR #46 を再 open（merge 保留のまま）。全体試験を再実行
 
 対象: worktree `wt-br-d-dedupe-45`、branch `br/br-d-dedupe-45`、PR #46（base `int/broker-recovery-30`）。コードの head は 5b54ae0 のまま（その上は文書 commit だけ）。
 
