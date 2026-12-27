@@ -105,8 +105,15 @@ export function httpRequest(
         `Content-Length: ${Buffer.byteLength(body)}`,
       ];
       for (const k of Object.keys(headers)) lines.push(`${k}: ${headers[k]}`);
-      sock.write(lines.join("\r\n") + "\r\n\r\n" + body);
+      // set before the write: an error raised inside write() comes after bytes were queued. A write that throws
+      // queued nothing, so only that case is taken back (Issue #36)
       written = true;
+      try {
+        sock.write(lines.join("\r\n") + "\r\n\r\n" + body);
+      } catch (e) {
+        written = false;
+        finish(e instanceof Error ? e : new Error(String(e)));
+      }
     });
     sock.on("data", (d: Buffer) => {
       chunks.push(d);
@@ -134,6 +141,8 @@ function parseResponse(raw: Buffer): HttpResponse {
   if ((h["transfer-encoding"] ?? "").toLowerCase() === "chunked") {
     bodyBuf = dechunk(bodyBuf);
   } else if (h["content-length"] !== undefined) {
+    // Content-Length is 1*DIGIT: anything else is not a length this client can check the body against (Issue #36)
+    if (!/^\d+$/.test(h["content-length"])) throw new Error(`malformed HTTP response (Content-Length: ${h["content-length"]})`);
     const length = Number(h["content-length"]);
     // the connection closed before the declared body arrived: not an answer that can be read (Issue #36)
     if (Number.isFinite(length) && bodyBuf.length < length) throw new Error(`truncated HTTP response (${bodyBuf.length} of ${length} body bytes)`);
