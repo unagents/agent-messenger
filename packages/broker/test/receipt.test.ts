@@ -180,4 +180,21 @@ describe("no destination", () => {
     const gotA = await drain(again.id, []);
     expect(gotA.map((m) => [m.id, m.text])).toEqual([[m1.message_id, "kept"]]);
   });
+
+  test("a held message dropped over the limit: the sender gets one notice with the message id; the rest stays held", async () => {
+    const { post, drain } = await boot({ heldMaxPerName: 1 });
+    const a = await post("/register", { pid: 1, hostname: "hostA", cwd: "/a", name: "alpha" });
+    const b = await post("/register", { pid: 2, hostname: "hostB", cwd: "/b", name: "beta" });
+    const m1 = await post("/send-message", { from_id: b.id, to: "alpha", text: "old" });
+    const m2 = await post("/send-message", { from_id: b.id, to: "alpha", text: "new" });
+    await post("/unregister", { id: a.id });
+    const gotB = await drain(b.id, []);
+    expect(gotB).toHaveLength(1);
+    expect(gotB[0]).toMatchObject({ from_id: BROKER, mode: "push" });
+    expect(gotB[0]!.text).toContain("宛先なし: alpha 宛てに残していた");
+    expect(gotB[0]!.text).toContain(`1 件（message_id ${m1.message_id}）`);
+    const again = await post("/register", { pid: 3, hostname: "hostA", cwd: "/a", name: "alpha" });
+    const gotA = await drain(again.id, []);
+    expect(gotA.map((m) => [m.id, m.text])).toEqual([[m2.message_id, "new"]]);
+  });
 });

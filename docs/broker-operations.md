@@ -59,7 +59,7 @@
 - 対象は、この broker に直接登録して生きている peer 宛ての pull だけ。push・ping・peer_down・broker 自身の通知・別 broker の複製宛て（転送待ち）は追わない。送り手が broker に居ない（CLI、離脱済み）時は未開封を知らせない。
 - 確かめる周期は間隔の 1/4（最長 15 秒）なので、依頼はその分まで遅れる。追跡は state の file の `receipts` に残り、再起動をまたぐ。`receipts` の無い古い file も読める。
 - 宛先なし（送る時）: `/send-message` の宛先（peer id・名前）に当たる peer が無い時、今まで通りの `ok: false` に加えて、送り手へ「宛先なし」を知らせる。名前が複数に当たる時（ambiguous）と ping は対象外。
-- 宛先なし（送った後）: 宛先が外れて未確認の message を捨てた時、送り手ごとに 1 通知らせる。名前の在る peer の pull・push は held に残る（上の節）ので、知らせるのは名前の無い peer 宛ての分。
+- 宛先なし（送った後）: 宛先が外れて未確認の message を捨てた時、送り手ごとに 1 通知らせる。名前の在る peer の pull・push は held に残る（上の節）ので、外れた時に知らせるのは名前の無い peer 宛ての分。held に残した message を期限切れ・上限超過で捨てた時は、送り手が broker に居れば、送り手と名前ごとに 1 通「宛先なし」を知らせる（捨てた message_id を載せる）。
 
 ## broker の再起動と client の切替の違い（#37 の実測、0.14.5）
 

@@ -199,7 +199,8 @@ export class BrokerHandlers {
 
   /** Drop expired held messages, then enforce the limits (smallest message id first). Returns true when something changed. */
   private pruneHeld(): boolean {
-    const before = this.state.held.length;
+    const prev = this.state.held;
+    const before = prev.length;
     const oldest = new Date(Date.now() - (this.opts.heldTtlMs ?? DEFAULT_HELD_TTL_MS)).toISOString();
     let held = this.state.held.filter((h) => h.held_at > oldest);
     const maxN = this.opts.heldMaxPerName ?? DEFAULT_HELD_MAX_PER_NAME;
@@ -227,8 +228,32 @@ export class BrokerHandlers {
     }
     this.state.held = held;
     const n = before - held.length;
-    if (n) log.info(`Dropped ${n} held message(s) (expired or over the limit)`);
+    if (n) {
+      log.info(`Dropped ${n} held message(s) (expired or over the limit)`);
+      const left = new Set(held);
+      this.notifyHeldDropped(prev.filter((h) => !left.has(h)));
+    }
     return n > 0;
+  }
+
+  /** No destination: held messages were dropped for good (expired or over the limit). One notice per sender and name, for senders that are still known. */
+  private notifyHeldDropped(dropped: HeldMessage[]): void {
+    const groups = new Map<string, { from: string; name: string; ids: number[] }>();
+    for (const h of dropped) {
+      const m = h.message;
+      if (m.from_id === BROKER_FROM_ID || !this.state.peers.has(m.from_id)) continue;
+      const key = `${m.from_id}\n${h.name}`;
+      const g = groups.get(key) ?? { from: m.from_id, name: h.name, ids: [] };
+      g.ids.push(m.id);
+      groups.set(key, g);
+    }
+    for (const g of groups.values()) {
+      g.ids.sort((a, b) => a - b);
+      this.notify(
+        g.from,
+        `宛先なし: ${g.name} 宛てに残していた未開封のメッセージ ${g.ids.length} 件（message_id ${g.ids.join(", ")}）を、期限切れまたは上限超過のため破棄しました。${NOTICE_TAIL}`
+      );
+    }
   }
 
   /** Give `peer` the messages held for its name: id, sender, sent_at and text unchanged; only `to_id` and `delivered` are set. */

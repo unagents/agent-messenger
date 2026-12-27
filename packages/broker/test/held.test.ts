@@ -144,6 +144,30 @@ describe("broker-held-messages (design msg-hold)", () => {
     expect(state.held).toHaveLength(0);
   });
 
+  test("expiry tells a sender that is still registered (one notice, with the message id); an unknown sender gets none", () => {
+    vi.useFakeTimers();
+    const { h, state } = make({ heldTtlMs: 1000 });
+    const a = reg(h, 1, "alice");
+    const s = reg(h, 2, "sam");
+    const r = h.sendMessage({ from_id: s, from_name: "sam", to: "alice", text: "x" }) as any;
+    send(h, "alice", "from an unknown sender");
+    h.unregister({ id: a });
+    expect(state.held).toHaveLength(2);
+    expect(mine(state, s)).toHaveLength(0);
+    vi.advanceTimersByTime(2000);
+    h.cleanStalePeers();
+    expect(state.held).toHaveLength(0);
+    expect(state.peers.has(s)).toBe(true);
+    const got = mine(state, s);
+    expect(got).toHaveLength(1);
+    expect(got[0]).toMatchObject({ from_id: "broker", mode: "push" });
+    expect(got[0]!.text).toContain(`宛先なし: alice 宛てに残していた未開封のメッセージ 1 件（message_id ${r.message_id}）`);
+    expect(state.messages).toHaveLength(1);
+    h.cleanStalePeers(); // a second sweep finds nothing left: no second notice
+    expect(mine(state, s)).toHaveLength(1);
+    expect(state.messages).toHaveLength(1);
+  });
+
   test("default TTL is 12 hours", () => {
     vi.useFakeTimers();
     const { h, state } = make();
