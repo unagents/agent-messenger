@@ -44,6 +44,24 @@
 - エラー: `INVALID_BROKER_URL` / `BROKER_UNREACHABLE`（変更なし）/ `BROKER_SWITCH_FAILED`（旧 broker に復帰）/ `BROKER_SWITCH_BUSY` / `SAVE_FAILED`（切替自体は成功）。
 - ライブラリ: `MessengerClient.getBroker()` / `setBroker(url?, { persist? })`。Nuxt の `useMessenger()` からも同じ。
 
+### 指定した broker の方針の設定・移行・戻し方（Issue #30）
+
+- 何もしなければ `strict` のまま。変数も option も無い構成は、方針が無かった頃と同じ動きをする（指定先が応答しなければ `BROKER_UNREACHABLE`、発見・保存済み・ローカルへ進まない）。更新だけでは挙動は変わらない。
+- `preferred` にする手順（client 側だけの設定。broker 側の設定は変えない）:
+  1. 対象の host（MCP の stdio / Web、ライブラリ、Nuxt）の起動環境に `AGENT_MESSENGER_BROKER_POLICY=preferred` を足す。ライブラリは `brokerPolicy: "preferred"` でもよい（option が環境変数より優先）。
+  2. host を起動し直す。`get_broker` で接続先と決まり方を確かめる。
+  3. ローカル broker の起動まで許すかは `autoStartBroker` で決まる（方針は起動の権限を増やさない）。token は今までと同じ値を使う。別 token の broker と 401 / 403 は迂回しない。
+- 復旧した時の状態:
+  - 指定先が復帰しても、移った先が動いている間は自動では戻らない。戻すには `set_broker()`（url 省略で再解決）か `set_broker(url)` を使う。
+  - fallback broker は常設 broker を見つけると未配送の message を relay して終了する。relay が全件確認できない間は終了せず、手元に残す。
+  - held（外れた名前宛ての保留）は別 broker へ relay しない。fallback に残った held は、その fallback が終了すると回収できない。回収は保証しない。
+  - 保存されていない停止中のデータ、結果が曖昧な送信の自動再送は対象外。
+- 既存版との互換:
+  - `strict` / `preferred` 以外の値は警告を出して `strict` として扱う。
+  - relay 先が `/relay-messages` を持たない古い broker なら `/send-message` へ迂回する。応答に `items` を返さない古い broker では、全件を受理した応答の時だけ手元を消し、一部でも落とした応答では残す。この場合の重複防止は保証しない。
+- 戻し方: `AGENT_MESSENGER_BROKER_POLICY`（または `brokerPolicy` option）を外して host を起動し直すと `strict` に戻る。保存データの変換は無い。`preferred` の間に別の broker へ移っていた host は、起動し直した時に指定先へ繋ぎ直す（指定先が応答しなければ `BROKER_UNREACHABLE`）。
+- 確かめていない事: native 版、macOS 以外、別の物理 host をまたぐ構成、時間設定を既定値のままにした場合。
+
 ## 登録が外れても未読を残す（held、0.14.2）
 
 - 名前の在る peer が外れる（`/unregister`・失効・同じ pid と host の再登録・mesh で複製が消えた時）と、その peer 宛ての未確認の pull・push の message は消さず、名前ごとに broker の state の file（`held`）へ移す。名前の無い peer の分、ping、peer_down は今まで通り消す。

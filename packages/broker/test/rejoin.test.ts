@@ -730,6 +730,46 @@ describe("BR-E rejoin (#31)", () => {
     expect(accepted[0]!.startsWith("fb-reload:p:")).toBe(true);
   });
 
+  test("6k: a longer items list and a partial answer without items delete nothing; a full answer without items (or items null) is the old broker and deletes all", async () => {
+    let n = 0;
+    const stub = createServer(async (req, res) => {
+      const body = await readBody(req);
+      const messages = (JSON.parse(body).messages ?? []) as unknown[];
+      n++;
+      const full = { ok: true, delivered: 0, queued: messages.length, dropped: 0 };
+      // 1: one item more than the snapshot, counts claim full acceptance
+      if (n === 1) res.end(JSON.stringify({ ...full, items: [...messages.map(() => "queued"), "queued"] }));
+      // 2: old broker (no items) that dropped one
+      else if (n === 2) res.end(JSON.stringify({ ok: true, delivered: 0, queued: messages.length - 1, dropped: 1 }));
+      // 3: items null with full counts is read like a missing items
+      else if (n === 3) res.end(JSON.stringify({ ...full, items: null }));
+      // 4: old broker (no items), full counts
+      else res.end(JSON.stringify(full));
+    });
+    const port = await listen(stub);
+    const base = { from_id: "s", from_name: "S", text: "same", mode: "pull" as const, sent_at: "2026-01-01T00:00:00.000Z", queued_at: "2026-01-01T00:00:00.000Z" };
+    const st = new BrokerState(join(tmp(), "s.json"));
+    st.pending.push({ ...base, to_name: "alice" }, { ...base, to_name: "bob" });
+    await relayUndelivered(st, `http://127.0.0.1:${port}`, "", "fb-edge");
+    expect(st.pending).toHaveLength(2);
+    expect(hasRelayable(st)).toBe(true);
+    await relayUndelivered(st, `http://127.0.0.1:${port}`, "", "fb-edge");
+    expect(st.pending).toHaveLength(2);
+    expect(hasRelayable(st)).toBe(true);
+    await relayUndelivered(st, `http://127.0.0.1:${port}`, "", "fb-edge");
+    expect(st.pending).toHaveLength(0);
+    const st2 = new BrokerState(join(tmp(), "s2.json"));
+    st2.pending.push({ ...base, to_name: "alice" }, { ...base, to_name: "bob" });
+    await relayUndelivered(st2, `http://127.0.0.1:${port}`, "", "fb-edge2");
+    expect(st2.pending).toHaveLength(0);
+    expect(n).toBe(4);
+  });
+
+  test("6l: a broker id of spaces only is not empty and is used as it is (existing behaviour, not normalized)", () => {
+    expect(configFromEnv({ AGENT_MESSENGER_BROKER_ID: "  " }).id).toBe("  ");
+    expect(resolveConfig({ id: "  " }).id).toBe("  ");
+  });
+
   test("6j: an empty broker id is the default (hostname); a set id is used as it is", () => {
     expect(configFromEnv({ AGENT_MESSENGER_BROKER_ID: "" }).id).toBe(hostname());
     expect(configFromEnv({}).id).toBe(hostname());
