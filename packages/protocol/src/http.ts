@@ -341,18 +341,32 @@ export interface RelayedMessage {
   sent_at: string;
   meta?: MessageMeta;
   envelope?: Envelope;
+  /**
+   * `<sending broker id>:<message id there>`, same shape as `Message.mesh_key`.
+   * Optional. A receiver that understands it accepts a repeat as a duplicate (no second delivery).
+   * Older brokers ignore the field. A 404 target reached via `/send-message` never sees it, so a
+   * lost response on that path can duplicate on retry. That is not exactly-once.
+   */
+  mesh_key?: string;
 }
 
 export interface RelayMessagesRequest {
   messages: RelayedMessage[];
 }
 
-/** `delivered` = queued for a registered peer, `queued` = held until a peer of that name registers, `dropped` = no usable name. */
+/** Per-item outcome, same order as the request. `duplicate` was already accepted; the sender may drop it. */
+export type RelayItemStatus = "delivered" | "queued" | "dropped" | "duplicate";
+
+/**
+ * `delivered` = queued for a registered peer, `queued` = held until a peer of that name registers, `dropped` = no usable name.
+ * `items` is optional and absent on older brokers. Without it, counts alone cannot say which item was dropped.
+ */
 export interface RelayMessagesResponse {
   ok: true;
   delivered: number;
   queued: number;
   dropped: number;
+  items?: RelayItemStatus[];
 }
 
 /** Extra POST route served by the TypeScript broker. Not in `BROKER_POST_ROUTES` (that table mirrors the legacy broker). */
