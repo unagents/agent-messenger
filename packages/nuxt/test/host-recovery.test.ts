@@ -15,7 +15,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { AgentMessenger } from '@unagents/messenger-core'
 import { baseEnv, listenFree, sleep, startBrokerPort } from '../../client/test/helpers.js'
-import { toMcpToolDefinitions } from '../src/runtime/server/lib/mcp-defs'
+import { toMcpToolDefinitions } from '../src/runtime/server/lib/mcp-defs.js'
 
 interface Result { content: { type: string, text: string }[], isError?: boolean }
 
