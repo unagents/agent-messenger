@@ -44,15 +44,17 @@ startWeb({
   },
 })
   .then((web) => {
-    const stop = () => {
+    const stop = (handover: boolean) => {
       if (stopping) return;
       stopping = true;
-      web.close().then(
+      web.close({ handover }).then(
         () => process.exit(0),
         () => process.exit(1)
       );
     };
-    process.on("SIGINT", stop);
-    process.on("SIGTERM", stop);
+    process.on("SIGINT", () => stop(false));
+    process.on("SIGTERM", () => stop(false));
+    // handover stop: the registration stays at the broker, a successor with the same name takes over the id and unread
+    process.on("SIGUSR2", () => stop(true));
   })
   .catch((e: unknown) => fail(e instanceof Error ? e.message : String(e)));

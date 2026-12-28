@@ -71,7 +71,8 @@ export interface WebHandle {
   path: string;
   sessionCount(): number;
   stats(): { subscriptions: number; queued: number; dropped: number };
-  close(): Promise<void>;
+  /** `handover`: the peer is not unregistered, so a successor that registers the same name takes over its id and unread. */
+  close(opts?: { handover?: boolean }): Promise<void>;
 }
 
 function list(value: string | undefined): string[] {
@@ -216,11 +217,11 @@ export async function startWeb(options: StartWebOptions = {}): Promise<WebHandle
     path: "/mcp",
     sessionCount: () => http.sessionCount(),
     stats: () => hub.stats(),
-    close() {
+    close(opts) {
       closing ??= (async () => {
         await http.close();
         await hub.stop();
-        await client.close();
+        await client.close(undefined, { handover: opts?.handover === true });
       })();
       return closing;
     },

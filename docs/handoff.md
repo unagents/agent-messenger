@@ -1,5 +1,45 @@
 # handoff
 
+## 2026-12-29 04 時台 JST 追記 26（別作業の最新: branch feat/close-handover、Issue #9）: close() の引継ぎ専用 option
+
+対象: branch `feat/close-handover`、worktree `wt-close-handover`、base は `origin/develop` の 630b83f、Gitea Issue #9（OPEN）。下の追記 25 以前は別の branch（`int/broker-recovery-30`）の記録で、そのまま有効です。
+
+### 指示（bantou-board、instructionId bb-cky4ms、from sam-http、2026-12-28T19:22Z 受信）
+
+- `close()` の通常の unregister は維持し、引継ぎ専用の明示的な option の時だけ unregister を省く。この 1 変更だけ。
+- Issue 起票 → 最小 PR → 軽量の独立 review。隔離 fixture で検証（単一 broker・mesh）。通常停止・異常停止・名前重複拒否の回帰確認。
+- 行わない事: 実旧 Mac の停止、本番 broker への登録、同名切替、実購読・公開設定の変更、実秘密、Actions、正式配布。
+
+### 実施内容と確認できた事実（着手 2026-12-28T19:23Z ごろ）
+
+- Issue #9 を起票（2026-12-28T19:29:07Z）。
+- source の変更は 3 ファイル:
+  - `packages/core/src/messenger.ts`: `close(error?, opts?: { handover?: boolean })`。`handover` が true の時だけ `/unregister` を送らない。
+  - `packages/client/src/hosts/web.ts`: `WebHandle.close(opts?: { handover?: boolean })` が client へ渡す。
+  - `packages/client/src/web.ts`: `SIGUSR2` で引継ぎ停止。`SIGINT`・`SIGTERM` は通常の停止のまま。
+- 試験を 2 ファイル追加: `packages/client/test/close-handover.test.ts`（4 件）、`packages/client/test/close-handover-mesh.test.ts`（1 件）。
+- 文書: `docs/broker-operations.md` に「引継ぎ停止」の節（指定方法、条件、試験、正式な切替の手順、確かめていない事）。
+- broker の変更は無し。
+
+### テスト・検証（macOS、2026-12-28T19:36〜19:38Z、文書追記前の内容。ログは `/tmp/close-handover/`）
+
+- 追加した試験: handover 4 件と mesh 1 件、合格（`mesh-test.log`）。
+- build（`final-build.log`）・typecheck（`final-typecheck.log`）: 終了コード 0 と報告済み。
+- npm test（`final-test.log`）: broker 271 件、messenger 55 件、client 597 件、core 339 件、nuxt 81 件、protocol 44 件、失敗 0。
+- 回帰: 通常停止は追加した試験の 2 件（option なし、`{ handover: false }`）で unregister を確認。異常停止と名前重複拒否は既存の試験を含む上の全体回帰で合格。
+
+### 未実施・未実証（この追記を書いた時点）
+
+- commit、push、PR の作成、独立 review、board への結果報告。
+- 停止から 1.5 秒以内に後継を起動した場合、後継が別の broker に登録する場合、実 host、正式な切替の手順そのもの、購読 state の移し替え、stdio host からの指定。
+
+### 次に再開する手順
+
+1. `wt-close-handover` で `git status --short` を読み、未 commit なら 5 ファイル＋文書 2 件を commit する。
+2. `origin` へ `feat/close-handover` を push し、develop 向けの PR を作る（本文に `Closes #9`）。
+3. 独立 review を受け、指摘があれば最小の修正をして全体回帰をやり直す。
+4. board（bb-cky4ms）へ着手時刻・所要・結果・正式な切替の手順を返信し、この節を更新する。
+
 ## 2026-12-28 04 時台 JST 追記 25（統合 branch int/broker-recovery-30 の最新）: sam の残る検査 3 点（#32-1 の summary 保持、旧 master 対照、最終 candidate a074cc99 の全体回帰）
 
 対象: branch `int/broker-recovery-30`、worktree `wt-br-int`、PR #49（develop 向け、OPEN）。下の追記 24 以前は当時の記録です。
