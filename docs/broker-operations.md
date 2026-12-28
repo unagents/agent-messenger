@@ -64,6 +64,29 @@
 - 戻し方: `AGENT_MESSENGER_BROKER_POLICY`（または `brokerPolicy` option）を外して host を起動し直すと `strict` に戻る。保存データの変換は無い。`preferred` の間に別の broker へ移っていた host は、起動し直した時に指定先へ繋ぎ直す（指定先が応答しなければ `BROKER_UNREACHABLE`）。
 - 確かめていない事: native 版、macOS 以外、別の物理 host をまたぐ構成、時間設定を既定値のままにした場合。
 
+### 指定先の経路が落ちた時に別経路へ移るか（Issue #50）
+
+対象の構成: `AGENT_MESSENGER_HOST` が経路 A（例: LAN のアドレス）を指し、発見は off（`AGENT_MESSENGER_DISCOVERY=off`）、旧 `config.json` の `brokers` に経路 A、その後ろに別経路 B（例: Tailscale のアドレス）を書いてある host。
+
+- `strict`（既定）: A が応答しなくても B へは移らない。`config.json` の `brokers` は確かめもしない。稼働中に A が落ちると host は A のまま再試行を続け、tool は接続失敗（`ECONNREFUSED` など）を返す。`get_broker` は `source: env`・`not answering`。プロセスと MCP セッションは終了しない。
+- `preferred`: A が応答しなければ `config.json` の B を使う（`get_broker` は `source: saved`）。起動時に A が無応答なら B で起動する。稼働中に A が落ちた時は、猶予（`AGENT_MESSENGER_GRACE_MS`）の後、同じプロセス・同じ MCP セッションのまま B へ移り、`list_peers`・`send_message`・`check_messages`（B で受けた pull の確認）が B で通る。A が応答する間は A を使い、`config.json` は確かめない。
+- `AGENT_MESSENGER_HOST` が無い host は、`strict` でも `config.json` の `brokers` を先頭から確かめ、応答した最初の物を使う。
+- つまり、上の構成で別経路へ移らせるには `AGENT_MESSENGER_BROKER_POLICY=preferred` が要る。設定の手順と戻し方は前の節と同じ。`preferred` を持たない版の host では、この変数を足しても効かない（0.14.4 の dist には `preferred` が無い事を確かめた）。
+- 試験（どれも隔離環境。source の変更は無い）:
+  - `packages/core/test/route-fallback-50.test.ts`: 解決の層。経路 A・B を loopback の URL にした場合と、非 loopback の URL にした場合（broker への問い合わせは偽物で、実ネットワークへは出ない）。
+  - `packages/client/test/route-fallback-50-web.test.ts`（Web host）、`packages/client/test/route-fallback-50-stdio.test.ts`（stdio host）: `127.0.0.1` の 2 つのポートで別々の broker を経路 A・B に見立てる。
+  - `packages/client/test/route-fallback-50-proxy.test.ts`（Web host、`preferred`）: 1 つの broker の前に TCP proxy を 2 本置き、同じ broker への 2 経路にする。A が起動時に不通の場合と、稼働中に A を切った場合のどちらも、B 経由で登録は 1 件、`send_message` は配達され、pull で受けたメッセージは `check_messages` で読めて broker の未読から消えた。ローカル broker の起動コマンドは実行されなかった（コマンドを印ファイルの作成に差し替えて観測）。
+- 非 loopback の対照（解決の層）: `strict` で A が無応答・B が応答する時、起動は `BROKER_UNREACHABLE` で失敗する。B には問い合わせず、ローカル broker の起動コマンドも実行しない。`preferred` は B を使う（`source: saved`）。
+- A も B も使えない時、401 / 403 が返る時は、既存の試験が扱う（この Issue では足していない）:
+  - `packages/core/test/broker-policy.test.ts`: 「options.brokers all down: BROKER_UNREACHABLE, discovery not taken」「options.brokers: the first answers 401 and the second is alive: the second (also named) is taken」「options.brokers: one answers 401, the other is down: UNAUTHORIZED, discovery not taken」「pin answers 403, env down: UNAUTHORIZED」。
+  - `packages/core/test/discovery-reachability.test.ts`: 「a 401 answer, autoStartBroker on: connect fails UNAUTHORIZED and no local broker is started」。
+  - `packages/client/test/set-broker.test.ts`: 「running, preferred: options.brokers all down: discovery off, autoStartBroker false: no local broker is started」「running, preferred: the env broker answers /health with 401: not gone around」。
+  - `config.json` の A・B が両方無応答の時の `preferred` は、`route-fallback-50.test.ts` の「preferred, A and B both down」が解決の層で確かめる（結果はローカルの段、kind fallback）。
+- `preferred` を含む版: 導入は commit `73dbe12`（#35、2026-12-27）。`develop` の `4d99cc5` に含まれる。手元の tag で見る限り、`v0.14.4`・`v0.14.5` の tag には含まれない（`git tag --contains 73dbe12` に release tag は出ない）。`preferred` を含む正式 release は、この記述の時点では行っていない。
+- 対象にした実 host の起動の形（2026-12-28 に読み取りだけで確認。値は書かない）: `@unagents/messenger-client` 0.14.4 の `dist/web.mjs` を `node` で直接起動した常駐プロセス（親は pid 1。`launchctl list` と `~/Library/LaunchAgents` に該当する job は無い）。設定は環境変数で渡している: `AGENT_MESSENGER_HOST`、`AGENT_MESSENGER_PORT`、`AGENT_MESSENGER_DISCOVERY=off`、`AGENT_MESSENGER_NAME`、`AGENT_MESSENGER_CLIENT_STATE`、`AGENT_MESSENGER_WEB_STATE`、`AGENT_MESSENGER_WEB_ALLOWED_HOSTS`、`AGENT_MESSENGER_WEB_TOKEN`。`AGENT_MESSENGER_BROKER_POLICY` は無い（`strict`）。
+- この構成の host を別経路へ移れるようにする手順（未実施。release と実 host の切替は別に判断する）: (1) `73dbe12` を含む版の client に入れ替える。(2) `config.json` の `brokers` に A、その後ろに B がある事を確かめる。(3) 起動時の環境変数に `AGENT_MESSENGER_BROKER_POLICY=preferred` を足して host を起動し直す。(4) `get_broker` で接続先と `source` を読む。戻す時は、この変数を外して起動し直す（前の節の「戻し方」と同じ）。版も戻すなら、元の版の `dist/web.mjs` を同じ環境変数で起動し直す。
+- 確かめていない事: 実際の LAN と Tailscale の 2 経路、稼働中の実 host、上の手順そのもの、猶予を既定値（30 秒）のままにした場合。非 loopback の URL は解決の層と起動だけで確かめ、host を動かした稼働中の切替は loopback だけで確かめた。loopback の試験では、`strict` の起動時に host がローカル broker の起動を試みて `BROKER_START_FAILED` になる（A が loopback である事による）。2026-12-27 昼に実 host で起きた失敗の原因そのものは特定していない。
+
 ## 登録が外れても未読を残す（held、0.14.2）
 
 - 名前の在る peer が外れる（`/unregister`・失効・同じ pid と host の再登録・mesh で複製が消えた時）と、その peer 宛ての未確認の pull・push の message は消さず、名前ごとに broker の state の file（`held`）へ移す。名前の無い peer の分、ping、peer_down は今まで通り消す。
