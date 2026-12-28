@@ -35,7 +35,9 @@
 - review の反映（2026-12-28T19:50Z）: `packages/client/src/web.ts` の 1 行を `if (process.platform !== "win32") process.on("SIGUSR2", ...)` に変更。Windows での起動は手元（macOS）では確かめていない。修正後の再 review はしていない。
 - reviewer が判断できなかった点の確認: `doClose` は `options.startup` で protocol を宣言している時、引継ぎ停止でも unset-protocol を行う（source を読んで確認、変更なし、`docs/broker-operations.md` に記載）。
 - 反映後の検証（2026-12-28T19:51〜19:53Z、ログは `/tmp/close-handover/fix-*.log`）: build・typecheck は終了コード 0（`error TS` は 0 行）。npm test は broker 21 ファイル 271 件、messenger 4 ファイル 55 件、client 73 ファイル 597 件、core 36 ファイル 339 件、nuxt 10 ファイル 81 件、protocol 4 ファイル 44 件、すべて合格。
-- 未実施（この行を書いた時点）: review 反映の commit と push、board への結果報告。
+- 実施済み（2026-12-28T19:54Z）: review 反映の commit `4e5a0d3` を `origin` の `feat/close-handover` へ push（local と remote の SHA が一致）。
+- 実施済み（上の push の後）: board（l5xjc8hf）へ bb-cky4ms の reply を pull で送信（結果は `Message sent`）。相手の開封と、返信の有無は確かめていない。
+- 未実施: PR #10 の merge、release、review 反映後の再 review。この追記より後の指示は受けていない。
 - 停止から 1.5 秒以内に後継を起動した場合、後継が別の broker に登録する場合、実 host、正式な切替の手順そのもの、購読 state の移し替え、stdio host からの指定。
 
 ### 次に再開する手順
@@ -43,7 +45,8 @@
 1. （実施済み）commit `4d20967`。この節より後の `docs/handoff.md` の追記は未 commit の場合があるので、`wt-close-handover` で `git status --short` を読む。
 2. （実施済み）`origin` へ `feat/close-handover` を push、develop 向けの PR #10（本文に `Closes #9`）。
 3. （実施済み）独立 review の指摘 1 件を反映し、全体回帰をやり直した。`git log --oneline -3` と `git status --short` で、反映の commit が push 済みかを読む。未 commit なら `docs/handoff.md`・`docs/broker-operations.md`・`packages/client/src/web.ts` を commit して push する。
-4. board（bb-cky4ms）へ着手時刻・所要・結果・正式な切替の手順を返信し、この節を更新する。
+4. （実施済み）board（bb-cky4ms）へ着手時刻・所要・結果・正式な切替の手順を返信した。
+5. `check_messages` で board / sam からの返答を読む。merge・release・実 host の切替は指示があるまで行わない（指示 bb-cky4ms の「行わない事」）。
 
 ## 2026-12-28 04 時台 JST 追記 25（統合 branch int/broker-recovery-30 の最新）: sam の残る検査 3 点（#32-1 の summary 保持、旧 master 対照、最終 candidate a074cc99 の全体回帰）
 
