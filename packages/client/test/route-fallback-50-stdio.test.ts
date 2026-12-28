@@ -3,8 +3,8 @@
  * discovery is off, and config.json lists route A first and an alternative route B after it.
  *
  * - preferred: B from config.json is taken, at the start and while running (same process, same MCP session); the
- *   peer list and a send answer on B, a pull received on B is acknowledged at B, A's port stays unanswered (whether
- *   the local broker command runs is observed in the proxy test and the core test, not here).
+ *   peer list and a send answer on B, a pull received on B is acknowledged at B, A's port stays unanswered and the
+ *   local broker command (a marker file here) is not run.
  * - strict (default): A lost while running is kept; B is not taken (control).
  *
  * Isolation: 127.0.0.1 only, OS-picked ports, temp config / state files. Route A is a loopback port here (the real
@@ -12,7 +12,7 @@
  */
 import type { ChildProcess } from "node:child_process";
 import { createSocket } from "node:dgram";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -74,6 +74,7 @@ async function setup(opts: { policy?: string; aAlive: boolean }) {
   const dir = mkdtempSync(join(tmpdir(), "am-route50-stdio-"));
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
   const config = join(dir, "config.json");
+  const marker = join(dir, "local-broker-started");
   const common = {
     ...baseEnv(),
     HOME: dir,
@@ -98,9 +99,11 @@ async function setup(opts: { policy?: string; aAlive: boolean }) {
     AGENT_MESSENGER_STATE: join(dir, "local.json"),
     AGENT_MESSENGER_GRACE_MS: String(GRACE_MS),
     AGENT_MESSENGER_NAME: NAME,
+    // the local broker command only leaves a marker file
+    AGENT_MESSENGER_BROKER_CMD: `touch ${marker}`,
   };
   if (opts.policy !== undefined) clientEnv.AGENT_MESSENGER_BROKER_POLICY = opts.policy;
-  return { clientEnv, portA, portB, procA: a?.proc ?? null, postA: poster(portA), postB: poster(portB), stateB: join(dir, "route-b.json") };
+  return { clientEnv, portA, portB, procA: a?.proc ?? null, postA: poster(portA), postB: poster(portB), stateB: join(dir, "route-b.json"), marker };
 }
 
 /** messages in a broker state file that carry `mark`, split by the acknowledged flag (acknowledged ones are dropped from the store) */
@@ -142,7 +145,7 @@ async function roundOnB(c: McpTestClient, postB: Post, stateB: string, ghostB: s
 
 describe("Issue #50: stdio host, env names route A, config.json lists A then B, discovery off", () => {
   it("preferred, A down at the start: the host starts on B; peer list, send and the acknowledgement of a pull work on B", async () => {
-    const { clientEnv, portA, portB, postB, stateB } = await setup({ policy: "preferred", aAlive: false });
+    const { clientEnv, portA, portB, postB, stateB, marker } = await setup({ policy: "preferred", aAlive: false });
     const c = new McpTestClient(clientEnv);
     cleanups.push(() => c.close().then(() => undefined));
     expect(await c.waitFor(() => /Registered as peer/.test(c.stderrText()), 15000)).toBe(true);
@@ -158,10 +161,12 @@ describe("Issue #50: stdio host, env names route A, config.json lists A then B, 
     expect(r.get_broker).toContain("source: saved");
     expect(await answers(portA)).toBe(false);
     expect(c.proc.exitCode).toBeNull();
+    // no local fallback while B answers: the command (a marker file here) is not run
+    expect(existsSync(marker)).toBe(false);
   }, 60_000);
 
   it("preferred, A lost while running: the same process and MCP session move to B; peer list, send and the acknowledgement of a pull work on B", async () => {
-    const { clientEnv, portA, portB, procA, postA, postB, stateB } = await setup({ policy: "preferred", aAlive: true });
+    const { clientEnv, portA, portB, procA, postA, postB, stateB, marker } = await setup({ policy: "preferred", aAlive: true });
     const c = new McpTestClient(clientEnv);
     cleanups.push(() => c.close().then(() => undefined));
     expect(await c.waitFor(() => /Registered as peer/.test(c.stderrText()), 15000)).toBe(true);
@@ -189,6 +194,8 @@ describe("Issue #50: stdio host, env names route A, config.json lists A then B, 
     expect(c.proc.pid).toBe(pid);
     expect(c.proc.exitCode).toBeNull();
     expect(await answers(portA)).toBe(false);
+    // the move to B does not go through the local step: the command (a marker file here) is not run
+    expect(existsSync(marker)).toBe(false);
   }, 150_000);
 
   it("strict (default), A lost while running: the host stays on A, B is not taken, the tools answer a connection failure", async () => {

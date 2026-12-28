@@ -265,10 +265,13 @@ describe("Issue #50: web host, preferred, route A and route B are two proxies to
     const connsBBefore = b.conns();
     const sessions = web.sessionCount();
 
-    await a.cut();
+    // measured from just before the cut: the grace period starts at the first failure, which cannot come earlier
     const t0 = Date.now();
+    await a.cut();
     expect(await until(async () => (await tool("get_broker")).text.split("\n")[0]!.includes(`127.0.0.1:${b.port}`) || (await tool("list_peers")).isError === false && b.conns() > connsBBefore, 90000)).toBe(true);
     const movedMs = Date.now() - t0;
+    // the host stays on A for the whole grace period before it moves
+    expect(movedMs).toBeGreaterThanOrEqual(GRACE_MS);
     const r = await roundOverB(tool, post, state, ghost, "running");
     console.log("R50_PROXY_RUNNING", JSON.stringify({ portA: a.port, portB: b.port, movedMs, connsA: a.conns(), connsBBefore, connsB: b.conns(), ...r, markerExists: existsSync(marker), logs: logs.slice(-8) }));
     expect(r.held).toBe(true);
