@@ -42,6 +42,8 @@
 - 実施済み（2026-12-28T19:56〜19:59Z）: 履歴を持たない子による独立再 review（対象 HEAD `fd861bf`）。子は worktree を読めず、提示した差分と試験・文書の要約だけで判定した。試験は実行していない。判定は「要修正」、指摘は低 1 件（試験の作り方が「確かめていない事」に無い）。観点 1〜4（SIGUSR2 の win32 guard、通常 close の既存動作、handover 限定、mesh の順序・重複）は「問題なし」。コードの差し戻しは無い。
 - 実施済み（2026-12-28T20:00Z ごろ）: 上の指摘を `docs/broker-operations.md` の「引継ぎ停止」の節へ反映（「試験の作り方による限界」の 1 項目を追加）。変更は文書だけで、source と試験は `fd861bf` から変えていない。全体回帰はやり直していない（直近の実測は上の 19:51〜19:53Z の結果）。
 - 紐付け（読み取りで確認）: PR #10 の本文に `Closes #9`、Issue #9 の timeline に PR からの参照（closes）が出ている。
+- 実施済み（2026-12-28T19:59Z）: 上の文書反映の commit `4b84bfa` を `origin` の `feat/close-handover` へ push（local と remote の SHA が一致）。Gitea API の読み取りで、PR #10 は open、merged=false、mergeable=true、head は `4b84bfa`、本文に `Closes #9`。source と試験を最後に変えた commit は `4e5a0d3`。
+- この行を含む追記の commit の後に、sam-http へ最終 SHA・実測の検証結果・残り条件を報告して停止する。送信の結果と相手の開封は、この文書には書いていない（`git log` でこの追記の commit を読み、会話側の記録で送信結果を確かめる）。
 - 未実施: PR #10 の merge、release、文書反映後の再々 review、実 host の切替。
 - 停止から 1.5 秒以内に後継を起動した場合、後継が別の broker に登録する場合、実 host、正式な切替の手順そのもの、購読 state の移し替え、stdio host からの指定。
 
