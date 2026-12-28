@@ -126,7 +126,8 @@ export interface MessengerClient {
   /** `signal` stops a NAME_PENDING wait (ABORTED), like close() does (design 5.2, form 73). */
   connect(options?: { signal?: AbortSignal }): Promise<void>;
   /** `error` (@internal, attach's give up, form 124 (1)): the error of the `closed` state event. */
-  close(error?: CodedError): Promise<void>;
+  /** `handover`: skip /unregister so that a successor registering the same name takes over the id and the unread. */
+  close(error?: CodedError, opts?: { handover?: boolean }): Promise<void>;
   /** `meta` tags the message with a protocol (both fields required, else INVALID_META). */
   send(to: string, text: string, delivery?: "pull" | "push", meta?: MessageMeta): Promise<SendResult>;
   ping(to: string, subject?: string): Promise<SendResult>;
@@ -817,7 +818,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     return p;
   }
 
-  async function doClose(cp: Promise<void>, error?: CodedError): Promise<void> {
+  async function doClose(cp: Promise<void>, error?: CodedError, handover = false): Promise<void> {
     closed = true;
     stopTouch();
     setLink("closed", error ?? null);
@@ -837,7 +838,9 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       await unsetProtocolDef(protocolEnv).catch(() => {});
     }
     // unregister → wait for the answer → close /events, so watchers see reason "unregistered"
-    if (peer.id) {
+    // handover: the registration stays (name, id, unread), so a successor that registers the same name takes it over
+    if (peer.id && handover) log("Closed without unregister (handover)");
+    if (peer.id && !handover) {
       try {
         await broker.post("/unregister", { id: peer.id });
         log("Unregistered from broker");
@@ -848,7 +851,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     stream.stop();
   }
 
-  function close(error?: CodedError): Promise<void> {
+  function close(error?: CodedError, opts?: { handover?: boolean }): Promise<void> {
     if (closePromise) return closePromise;
     if (!connectPromise) {
       closed = true; // connect() after this rejects with CLOSED (形95)
@@ -857,7 +860,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       inbox.stop();
       return Promise.resolve();
     }
-    closePromise = doClose(connectPromise, error);
+    closePromise = doClose(connectPromise, error, opts?.handover === true);
     return closePromise;
   }
 

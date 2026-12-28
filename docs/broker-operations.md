@@ -87,6 +87,24 @@
 - この構成の host を別経路へ移れるようにする手順（未実施。release と実 host の切替は別に判断する）: (1) `73dbe12` を含む版の client に入れ替える。(2) `config.json` の `brokers` に A、その後ろに B がある事を確かめる。(3) 起動時の環境変数に `AGENT_MESSENGER_BROKER_POLICY=preferred` を足して host を起動し直す。(4) `get_broker` で接続先と `source` を読む。戻す時は、この変数を外して起動し直す（前の節の「戻し方」と同じ）。版も戻すなら、元の版の `dist/web.mjs` を同じ環境変数で起動し直す。
 - 確かめていない事: 実際の LAN と Tailscale の 2 経路、稼働中の実 host、上の手順そのもの、猶予を既定値（30 秒）のままにした場合。非 loopback の URL は解決の層と起動だけで確かめ、host を動かした稼働中の切替は loopback だけで確かめた。loopback の試験では、`strict` の起動時に host がローカル broker の起動を試みて `BROKER_START_FAILED` になる（A が loopback である事による）。2026-12-27 昼に実 host で起きた失敗の原因そのものは特定していない。
 
+## 引継ぎ停止: 登録を残して止める（Issue #9、未 release）
+
+- 通常の停止は今まで通り `/unregister` を送る。名前と id の登録は消え、同じ名前の後継は別の id で登録される。
+- 引継ぎ停止は `/unregister` を送らない。登録（名前・id・未読）は broker に残り、同じ名前で登録した後継が同じ id と未読を引き取る。broker 側の変更は無い。
+- 指定方法:
+  - core: `client.close(undefined, { handover: true })`。
+  - Web host: `web.close({ handover: true })`。
+  - Web の入口（`dist/web.mjs`）: `SIGUSR2` が引継ぎ停止。`SIGINT`・`SIGTERM` は通常の停止のまま。Windows（`process.platform` が `win32`）では `SIGUSR2` の listener を登録しないので、入口からの引継ぎ停止は無い（独立 review の指摘による。Windows での起動は実行して確かめていない）。
+- 引継ぎ停止でも変わらない事: 起動時の指定（`options.startup`）で protocol を宣言している時は、通常の停止と同じく、宣言の取り下げ（unset-protocol）を先に行う（source を読んで確認。試験では確かめていない）。残るのは名前・id・未読で、protocol の宣言は後継が宣言し直す。
+- 後継を待たせずに引き取らせる条件: 旧側の stream が閉じ、旧側からの要求が `FAST_TAKEOVER_MS`（1.5 秒）を超えて無い事（broker の fast takeover）。試験は停止から 2 秒待って後継を起動した。1.5 秒以内に後継を起動した場合（`NAME_PENDING` を経る経路）は確かめていない。
+- 登録が残るのは broker の失効までの間。失効した後は前の節までと同じで、未読は次の節の held に移り、同じ名前の後継は別の id になる。
+- 試験（loopback、OS が選んだポート、discovery off、一時 state。実ネットワークへは出ない）:
+  - `packages/client/test/close-handover.test.ts`（broker 1 台、4 件）: 後継が同じ id を得る。停止前・停止中の名前宛・停止中の旧 id 宛が送った順に 1 回ずつ届き、引き取り後の名前宛・旧 id 宛も届く。同じ host の別 process で戻した時（rollback）も同じ id で未読を読める。option なしの `close()` と `{ handover: false }` は unregister し、後継は別の id になる。
+  - `packages/client/test/close-handover-mesh.test.ts`（broker 2 台、1 件）: 送り手が broker A、旧側と後継が broker B。停止前・停止中（名前宛・旧 id 宛）・引き取り後が送った順に 1 回ずつ届き、後の mesh 同期で 2 回目は届かない。名前の登録は両 broker で 1 件。
+- 正式な切替の手順（未実施。実 host の切替は別に判断する）: (1) 旧側をこの変更を含む版の client にする（`SIGUSR2` を扱うのは旧側）。(2) 新側を同じ名前（`AGENT_MESSENGER_NAME`）、同じ broker で起動できるように用意する。(3) 旧側の process に `kill -USR2 <pid>` を送り、終了を待つ。(4) 2 秒待ってから新側を起動する。(5) `list_peers` で名前の登録が 1 件で id が前と同じ事を読み、`check_messages` で未読を読む。戻す時は、新側を同じく `SIGUSR2` で止め、2 秒待って旧側を同じ名前で起動する。
+- 試験の作り方による限界（独立再 review の指摘で追記）: 旧側・後継・戻した側の client は、すべて試験の 1 つの process の中で作った。別 host は `client.peer.hostname` を書き換えた見立てで、別 process は `instanceId`（broker に渡す pid）を変えた見立て。送り手は `/register` を直接 POST した登録（架空の pid、hostname は `other-host`）で、実際の client ではない。mesh の broker 2 台は試験の process の中で `startBroker` を 2 回呼んだ物で、別の OS process でも別の host でもない。単一 broker の試験の broker は helper の `startBrokerPort` で起動した。実際の別 host、別 OS process の client 同士、別 process・別 host の broker による mesh は確かめていない。mesh で 2 回目の配達が無い事は、mesh の同期間隔の 10 回分を待った範囲だけで見た。
+- 確かめていない事: 実 host、上の手順そのもの、後継が旧側と別の broker に登録する場合、`AGENT_MESSENGER_WEB_STATE`（購読）の移し替え、stdio host からの指定（入口は足していない）。
+
 ## 登録が外れても未読を残す（held、0.14.2）
 
 - 名前の在る peer が外れる（`/unregister`・失効・同じ pid と host の再登録・mesh で複製が消えた時）と、その peer 宛ての未確認の pull・push の message は消さず、名前ごとに broker の state の file（`held`）へ移す。名前の無い peer の分、ping、peer_down は今まで通り消す。

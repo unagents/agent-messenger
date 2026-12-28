@@ -1,5 +1,60 @@
 # handoff
 
+## 2026-12-29 04 時台 JST 追記 26（別作業の最新: branch feat/close-handover、Issue #9）: close() の引継ぎ専用 option
+
+対象: branch `feat/close-handover`、worktree `wt-close-handover`、base は `origin/develop` の 630b83f、Gitea Issue #9（OPEN）。下の追記 25 以前は別の branch（`int/broker-recovery-30`）の記録で、そのまま有効です。
+
+### 指示（bantou-board、instructionId bb-cky4ms、from sam-http、2026-12-28T19:22Z 受信）
+
+- `close()` の通常の unregister は維持し、引継ぎ専用の明示的な option の時だけ unregister を省く。この 1 変更だけ。
+- Issue 起票 → 最小 PR → 軽量の独立 review。隔離 fixture で検証（単一 broker・mesh）。通常停止・異常停止・名前重複拒否の回帰確認。
+- 行わない事: 実旧 Mac の停止、本番 broker への登録、同名切替、実購読・公開設定の変更、実秘密、Actions、正式配布。
+
+### 実施内容と確認できた事実（着手 2026-12-28T19:23Z ごろ）
+
+- Issue #9 を起票（2026-12-28T19:29:07Z）。
+- source の変更は 3 ファイル:
+  - `packages/core/src/messenger.ts`: `close(error?, opts?: { handover?: boolean })`。`handover` が true の時だけ `/unregister` を送らない。
+  - `packages/client/src/hosts/web.ts`: `WebHandle.close(opts?: { handover?: boolean })` が client へ渡す。
+  - `packages/client/src/web.ts`: `SIGUSR2` で引継ぎ停止。`SIGINT`・`SIGTERM` は通常の停止のまま。
+- 試験を 2 ファイル追加: `packages/client/test/close-handover.test.ts`（4 件）、`packages/client/test/close-handover-mesh.test.ts`（1 件）。
+- 文書: `docs/broker-operations.md` に「引継ぎ停止」の節（指定方法、条件、試験、正式な切替の手順、確かめていない事）。
+- broker の変更は無し。
+
+### テスト・検証（macOS、2026-12-28T19:36〜19:38Z、文書追記前の内容。ログは `/tmp/close-handover/`）
+
+- 追加した試験: handover 4 件と mesh 1 件、合格（`mesh-test.log`）。
+- build（`final-build.log`）・typecheck（`final-typecheck.log`）: 終了コード 0 と報告済み。
+- npm test（`final-test.log`）: broker 271 件、messenger 55 件、client 597 件、core 339 件、nuxt 81 件、protocol 44 件、失敗 0。
+- 回帰: 通常停止は追加した試験の 2 件（option なし、`{ handover: false }`）で unregister を確認。異常停止と名前重複拒否は既存の試験を含む上の全体回帰で合格。
+
+### 未実施・未実証（この追記を書いた時点）
+
+- 実施済み（2026-12-28T19:41〜19:42Z）: commit `4d20967`（7 ファイル）、`origin` へ `feat/close-handover` を push、develop 向けの PR #10 を作成（open、作成時 mergeable）。`.gitea/workflows` と `.github/workflows` はどちらも無い事を読み取りで確認した。
+- 独立 review（2026-12-28T19:43〜19:50Z、サブエージェント、差分だけを渡した軽量 review）: 1 回目は判定を返さずに終わったので、道具なしの条件で依頼し直した。2 回目の判定は「要修正」、指摘は 1 件（中）: Windows では `process.on("SIGUSR2")` が例外を出し、通常の起動も落ちる恐れがある（reviewer は未実行、知識に基づく見解）。option なしの経路については指摘なし。
+- review の反映（2026-12-28T19:50Z）: `packages/client/src/web.ts` の 1 行を `if (process.platform !== "win32") process.on("SIGUSR2", ...)` に変更。Windows での起動は手元（macOS）では確かめていない。修正後の再 review はしていない。
+- reviewer が判断できなかった点の確認: `doClose` は `options.startup` で protocol を宣言している時、引継ぎ停止でも unset-protocol を行う（source を読んで確認、変更なし、`docs/broker-operations.md` に記載）。
+- 反映後の検証（2026-12-28T19:51〜19:53Z、ログは `/tmp/close-handover/fix-*.log`）: build・typecheck は終了コード 0（`error TS` は 0 行）。npm test は broker 21 ファイル 271 件、messenger 4 ファイル 55 件、client 73 ファイル 597 件、core 36 ファイル 339 件、nuxt 10 ファイル 81 件、protocol 4 ファイル 44 件、すべて合格。
+- 実施済み（2026-12-28T19:54Z）: review 反映の commit `4e5a0d3` を `origin` の `feat/close-handover` へ push（local と remote の SHA が一致）。
+- 実施済み（上の push の後）: board（l5xjc8hf）へ bb-cky4ms の reply を pull で送信（結果は `Message sent`）。相手の開封と、返信の有無は確かめていない。
+- （古い状態、19:54Z 時点）未実施: PR #10 の merge、release、review 反映後の再 review。
+- sam-http の指示（2026-12-28T19:55Z 受信）: 修正後の独立再 review、Issue / PR の紐付けと Closing keyword、最終 SHA・実測の検証結果・残り条件を報告して停止。merge・release・実 host の操作・Actions は行わない。
+- 実施済み（2026-12-28T19:56〜19:59Z）: 履歴を持たない子による独立再 review（対象 HEAD `fd861bf`）。子は worktree を読めず、提示した差分と試験・文書の要約だけで判定した。試験は実行していない。判定は「要修正」、指摘は低 1 件（試験の作り方が「確かめていない事」に無い）。観点 1〜4（SIGUSR2 の win32 guard、通常 close の既存動作、handover 限定、mesh の順序・重複）は「問題なし」。コードの差し戻しは無い。
+- 実施済み（2026-12-28T20:00Z ごろ）: 上の指摘を `docs/broker-operations.md` の「引継ぎ停止」の節へ反映（「試験の作り方による限界」の 1 項目を追加）。変更は文書だけで、source と試験は `fd861bf` から変えていない。全体回帰はやり直していない（直近の実測は上の 19:51〜19:53Z の結果）。
+- 紐付け（読み取りで確認）: PR #10 の本文に `Closes #9`、Issue #9 の timeline に PR からの参照（closes）が出ている。
+- 実施済み（2026-12-28T19:59Z）: 上の文書反映の commit `4b84bfa` を `origin` の `feat/close-handover` へ push（local と remote の SHA が一致）。Gitea API の読み取りで、PR #10 は open、merged=false、mergeable=true、head は `4b84bfa`、本文に `Closes #9`。source と試験を最後に変えた commit は `4e5a0d3`。
+- この行を含む追記の commit の後に、sam-http へ最終 SHA・実測の検証結果・残り条件を報告して停止する。送信の結果と相手の開封は、この文書には書いていない（`git log` でこの追記の commit を読み、会話側の記録で送信結果を確かめる）。
+- 未実施: PR #10 の merge、release、文書反映後の再々 review、実 host の切替。
+- 停止から 1.5 秒以内に後継を起動した場合、後継が別の broker に登録する場合、実 host、正式な切替の手順そのもの、購読 state の移し替え、stdio host からの指定。
+
+### 次に再開する手順
+
+1. （実施済み）commit `4d20967`。この節より後の `docs/handoff.md` の追記は未 commit の場合があるので、`wt-close-handover` で `git status --short` を読む。
+2. （実施済み）`origin` へ `feat/close-handover` を push、develop 向けの PR #10（本文に `Closes #9`）。
+3. （実施済み）独立 review の指摘 1 件を反映し、全体回帰をやり直した。`git log --oneline -3` と `git status --short` で、反映の commit が push 済みかを読む。未 commit なら `docs/handoff.md`・`docs/broker-operations.md`・`packages/client/src/web.ts` を commit して push する。
+4. （実施済み）board（bb-cky4ms）へ着手時刻・所要・結果・正式な切替の手順を返信した。
+5. `check_messages` で board / sam からの返答を読む。merge・release・実 host の切替は指示があるまで行わない（指示 bb-cky4ms の「行わない事」）。
+
 ## 2026-12-28 04 時台 JST 追記 25（統合 branch int/broker-recovery-30 の最新）: sam の残る検査 3 点（#32-1 の summary 保持、旧 master 対照、最終 candidate a074cc99 の全体回帰）
 
 対象: branch `int/broker-recovery-30`、worktree `wt-br-int`、PR #49（develop 向け、OPEN）。下の追記 24 以前は当時の記録です。
