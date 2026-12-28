@@ -1,8 +1,8 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { loadConfig, resolveBroker } from "../src/index.js";
+import { AgentMessenger, loadConfig, resolveBroker } from "../src/index.js";
 
 // Issue #50: the shape of the real Web host. AGENT_MESSENGER_HOST names route A (LAN), discovery is off, and
 // config.json lists route A first and an alternative route B after it. resolveBroker level, loopback URLs only:
@@ -91,5 +91,58 @@ describe("Issue #50: env names route A, config.json lists A then B, discovery of
     const cfg = setup({ a: 45051, listed: [45051, 45052], host: false });
     const f = fake([45052]);
     expect(await resolveBroker(cfg, f.b, nolog, undefined, null)).toMatchObject({ url: u(45052), kind: "saved" });
+  });
+});
+
+// The real host names a LAN address, not a loopback one. Routes A and B are non-loopback URLs here; the broker client
+// is a fake, so nothing leaves the machine. Only the start (connect) and the resolution are covered at this level.
+describe("Issue #50: route A and route B are not loopback addresses (fake broker client, no network)", () => {
+  const A = "http://10.255.255.1:45061";
+  const B = "http://10.255.255.2:45062";
+
+  function remote(policy?: string) {
+    const configFile = join(dir, `config-${++n}.json`);
+    writeFileSync(configFile, JSON.stringify({ brokers: ["10.255.255.1:45061", "10.255.255.2:45062"] }));
+    const env: Record<string, string> = { AGENT_MESSENGER_DISCOVERY: "off", AGENT_MESSENGER_HOST: "10.255.255.1", AGENT_MESSENGER_PORT: "45061" };
+    if (policy !== undefined) env.AGENT_MESSENGER_BROKER_POLICY = policy;
+    const marker = join(dir, `started-${n}`);
+    const cfg = { ...loadConfig(env), stateDir: join(dir, "state"), clientFile: join(dir, `client-${n}.json`), configFile, brokerCmd: `touch ${marker}` };
+    return { env, cfg, marker };
+  }
+
+  it("strict (default), start with A down and B alive: connect fails BROKER_UNREACHABLE (remote), B is not asked, no local broker command is run", async () => {
+    const { env, cfg, marker } = remote();
+    const f = fake([45062]);
+    const posts: string[] = [];
+    const bc = {
+      ...(f.b as unknown as Record<string, unknown>),
+      post: async (route: string) => {
+        posts.push(route);
+        return { ok: true };
+      },
+    };
+    const m = new AgentMessenger({ env, config: cfg, log: nolog, brokerClient: bc, autoStartBroker: true, startEnvLocalBroker: true } as never);
+    const e = (await m.connect().catch((x: unknown) => x)) as { code?: string; message?: string };
+    await m.close();
+    expect(e?.code).toBe("BROKER_UNREACHABLE");
+    expect(String(e?.message)).toContain(`Remote broker at ${A} is not reachable`);
+    expect(f.probed).toEqual([]);
+    expect(f.asked).not.toContain(B);
+    expect(posts).toEqual([]);
+    expect(existsSync(marker)).toBe(false);
+  }, 15000);
+
+  it("strict (default): the resolution keeps A (kind env, not local)", async () => {
+    const { cfg } = remote();
+    const f = fake([45062]);
+    expect(await resolveBroker(cfg, f.b, nolog, undefined, null)).toMatchObject({ url: A, kind: "env", isLocal: false });
+    expect(f.asked).toEqual([]);
+  });
+
+  it("preferred: the resolution takes B from config.json (kind saved, not local)", async () => {
+    const { cfg } = remote("preferred");
+    const f = fake([45062]);
+    expect(await resolveBroker(cfg, f.b, nolog, undefined, null)).toMatchObject({ url: B, kind: "saved", isLocal: false });
+    expect(f.probed).toEqual([A]);
   });
 });
