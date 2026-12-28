@@ -94,7 +94,8 @@
 - 指定方法:
   - core: `client.close(undefined, { handover: true })`。
   - Web host: `web.close({ handover: true })`。
-  - Web の入口（`dist/web.mjs`）: `SIGUSR2` が引継ぎ停止。`SIGINT`・`SIGTERM` は通常の停止のまま。
+  - Web の入口（`dist/web.mjs`）: `SIGUSR2` が引継ぎ停止。`SIGINT`・`SIGTERM` は通常の停止のまま。Windows（`process.platform` が `win32`）では `SIGUSR2` の listener を登録しないので、入口からの引継ぎ停止は無い（独立 review の指摘による。Windows での起動は実行して確かめていない）。
+- 引継ぎ停止でも変わらない事: 起動時の指定（`options.startup`）で protocol を宣言している時は、通常の停止と同じく、宣言の取り下げ（unset-protocol）を先に行う（source を読んで確認。試験では確かめていない）。残るのは名前・id・未読で、protocol の宣言は後継が宣言し直す。
 - 後継を待たせずに引き取らせる条件: 旧側の stream が閉じ、旧側からの要求が `FAST_TAKEOVER_MS`（1.5 秒）を超えて無い事（broker の fast takeover）。試験は停止から 2 秒待って後継を起動した。1.5 秒以内に後継を起動した場合（`NAME_PENDING` を経る経路）は確かめていない。
 - 登録が残るのは broker の失効までの間。失効した後は前の節までと同じで、未読は次の節の held に移り、同じ名前の後継は別の id になる。
 - 試験（loopback、OS が選んだポート、discovery off、一時 state。実ネットワークへは出ない）:

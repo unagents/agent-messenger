@@ -55,6 +55,6 @@ startWeb({
     process.on("SIGINT", () => stop(false));
     process.on("SIGTERM", () => stop(false));
     // handover stop: the registration stays at the broker, a successor with the same name takes over the id and unread
-    process.on("SIGUSR2", () => stop(true));
+    if (process.platform !== "win32") process.on("SIGUSR2", () => stop(true));
   })
   .catch((e: unknown) => fail(e instanceof Error ? e.message : String(e)));
