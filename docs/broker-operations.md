@@ -64,6 +64,17 @@
 - 戻し方: `AGENT_MESSENGER_BROKER_POLICY`（または `brokerPolicy` option）を外して host を起動し直すと `strict` に戻る。保存データの変換は無い。`preferred` の間に別の broker へ移っていた host は、起動し直した時に指定先へ繋ぎ直す（指定先が応答しなければ `BROKER_UNREACHABLE`）。
 - 確かめていない事: native 版、macOS 以外、別の物理 host をまたぐ構成、時間設定を既定値のままにした場合。
 
+### 指定先の経路が落ちた時に別経路へ移るか（Issue #50）
+
+対象の構成: `AGENT_MESSENGER_HOST` が経路 A（例: LAN のアドレス）を指し、発見は off（`AGENT_MESSENGER_DISCOVERY=off`）、旧 `config.json` の `brokers` に経路 A、その後ろに別経路 B（例: Tailscale のアドレス）を書いてある host。
+
+- `strict`（既定）: A が応答しなくても B へは移らない。`config.json` の `brokers` は確かめもしない。稼働中に A が落ちると host は A のまま再試行を続け、tool は接続失敗（`ECONNREFUSED` など）を返す。`get_broker` は `source: env`・`not answering`。プロセスと MCP セッションは終了しない。
+- `preferred`: A が応答しなければ `config.json` の B を使う（`get_broker` は `source: saved`）。起動時に A が無応答なら B で起動する。稼働中に A が落ちた時は、猶予（`AGENT_MESSENGER_GRACE_MS`）の後、同じプロセス・同じ MCP セッションのまま B へ移り、`list_peers`・`send_message`・`check_messages`（B で受けた pull の確認）が B で通る。A が応答する間は A を使い、`config.json` は確かめない。
+- `AGENT_MESSENGER_HOST` が無い host は、`strict` でも `config.json` の `brokers` を先頭から確かめ、応答した最初の物を使う。
+- つまり、上の構成で別経路へ移らせるには `AGENT_MESSENGER_BROKER_POLICY=preferred` が要る。設定の手順と戻し方は前の節と同じ。`preferred` を持たない版の host では、この変数を足しても効かない（0.14.4 の dist には `preferred` が無い事を確かめた）。
+- 試験: `packages/core/test/route-fallback-50.test.ts`（解決の層）、`packages/client/test/route-fallback-50-web.test.ts`（Web host）、`packages/client/test/route-fallback-50-stdio.test.ts`（stdio host）。
+- 確かめていない事: 試験は `127.0.0.1` の 2 つのポートを経路 A・B に見立てた隔離環境だけで行った。実際の LAN と Tailscale の 2 経路、稼働中の実 host、猶予を既定値（30 秒）のままにした場合は確かめていない。試験では A が loopback なので、`strict` の起動時に host がローカル broker の起動を試みて `BROKER_START_FAILED` になる。A が LAN のアドレスの時の起動時の動きは、この試験では再現していない。
+
 ## 登録が外れても未読を残す（held、0.14.2）
 
 - 名前の在る peer が外れる（`/unregister`・失効・同じ pid と host の再登録・mesh で複製が消えた時）と、その peer 宛ての未確認の pull・push の message は消さず、名前ごとに broker の state の file（`held`）へ移す。名前の無い peer の分、ping、peer_down は今まで通り消す。
