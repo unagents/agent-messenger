@@ -4,7 +4,7 @@
  *
  * - strict (default): A that does not answer is kept; B is not taken (control).
  * - preferred: B from config.json is taken, at the start and while running; the tools answer on B (peer list, send
- *   ACK) and no local broker is started on A's port.
+ *   ACK); at the start the local broker command (a marker file here) is not run.
  *
  * Isolation: 127.0.0.1 only, OS-picked ports, temp config / state files, synthetic tokens of this run only. Route A is
  * a loopback port here (the real one is a LAN address), so A's URL is also the URL of the local step.
@@ -12,7 +12,7 @@
 import type { ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { createSocket } from "node:dgram";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -73,7 +73,15 @@ const answers = (port: number) => fetch(`http://127.0.0.1:${port}/health`).then(
 async function setup(opts: { policy?: string; aAlive: boolean }) {
   const dir = mkdtempSync(join(tmpdir(), "am-route50-web-"));
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  // startWeb runs in this process and the state directory comes from os.homedir(): point HOME at the temp directory
+  const home = process.env.HOME;
+  process.env.HOME = dir;
+  cleanups.push(() => {
+    if (home === undefined) delete process.env.HOME;
+    else process.env.HOME = home;
+  });
   const config = join(dir, "config.json");
+  const marker = join(dir, "local-broker-started");
   const common = {
     ...baseEnv(),
     HOME: dir,
@@ -100,9 +108,11 @@ async function setup(opts: { policy?: string; aAlive: boolean }) {
     AGENT_MESSENGER_NAME: WEB_NAME,
     AGENT_MESSENGER_WEB_TOKEN: WEB_TOKEN,
     AGENT_MESSENGER_WEB_STATE: join(dir, "events.json"),
+    // the local broker command only leaves a marker file
+    AGENT_MESSENGER_BROKER_CMD: `touch ${marker}`,
   };
   if (opts.policy !== undefined) webEnv.AGENT_MESSENGER_BROKER_POLICY = opts.policy;
-  return { webEnv, portA, portB, procA: a?.proc ?? null, postA: poster(portA), postB: poster(portB) };
+  return { webEnv, portA, portB, procA: a?.proc ?? null, postA: poster(portA), postB: poster(portB), marker, home: dir };
 }
 
 /** one MCP HTTP session on the web host; every tool call goes through it */
@@ -141,8 +151,8 @@ function start(webEnv: Record<string, string | undefined>, logs: string[], fatal
 const ghostOn = async (post: Post, name: string) => (await post("/register", { pid: 99999, hostname: "ghost-host", cwd: "/", name })).id as string;
 
 describe("Issue #50: web host, env names route A, config.json lists A then B, discovery off", () => {
-  it("preferred, A down at the start: the host starts on B; peer list and send answer on B; nothing is started on A's port", async () => {
-    const { webEnv, portA, portB, postB } = await setup({ policy: "preferred", aAlive: false });
+  it("preferred, A down at the start: the host starts on B; peer list and send answer on B; the local broker command is not run", async () => {
+    const { webEnv, portA, portB, postB, marker } = await setup({ policy: "preferred", aAlive: false });
     const logs: string[] = [];
     const fatals: string[] = [];
     const web = await start(webEnv, logs, fatals);
@@ -162,12 +172,15 @@ describe("Issue #50: web host, env names route A, config.json lists A then B, di
     console.log("R50_PREFERRED_START", JSON.stringify({ portA, portB, get_broker: gb.text.slice(0, 600) }));
     expect(gb.isError).toBe(false);
     expect(gb.text).toContain(`127.0.0.1:${portB}`);
-    // no local fallback: nothing answers on A's port (the URL of the local step)
+    expect(gb.text).toContain("source: saved");
+    // no local fallback while B answers: the command (a marker file here) is not run, A's port stays unanswered
+    expect(existsSync(marker)).toBe(false);
+    expect(logs.some((l) => l.includes("Starting local broker"))).toBe(false);
     expect(await answers(portA)).toBe(false);
     expect(fatals).toEqual([]);
   }, 60_000);
 
-  it("strict (default), A down at the start: B is not taken, nothing is started on A's port", async () => {
+  it("strict (default), A down at the start: B is not taken", async () => {
     const { webEnv, portA, postB } = await setup({ aAlive: false });
     const logs: string[] = [];
     const fatals: string[] = [];
@@ -181,6 +194,8 @@ describe("Issue #50: web host, env names route A, config.json lists A then B, di
       await (web as Web | null)?.close();
     });
     const outcome = await Promise.race([p, sleep(20000).then(() => "pending" as const)]);
+    // the start must end one way or the other within the window
+    expect(outcome).not.toBe("pending");
     let listText = "";
     if (outcome === "started") {
       const tool = await mcp(web as unknown as Web);
@@ -189,7 +204,8 @@ describe("Issue #50: web host, env names route A, config.json lists A then B, di
       expect(list.isError).toBe(true);
     } else if (outcome === "rejected") {
       // route A is a loopback URL here, so the host tries the local step on A's own port (startEnvLocalBroker); the
-      // test env has no broker command, so that start fails. With the real LAN address no local start is tried.
+      // broker command here only leaves a marker file, so no broker answers and that start fails. With a non-loopback
+      // address no local start is tried (packages/core/test/route-fallback-50.test.ts).
       expect(String((err as Error)?.message ?? err)).toMatch(/BROKER_(START_FAILED|UNREACHABLE)/);
     }
     console.log("R50_STRICT_START", JSON.stringify({ outcome, err: err ? String((err as Error)?.message ?? err).slice(0, 300) : null, listText: listText.slice(0, 300), logs: logs.slice(-6) }));
@@ -229,6 +245,7 @@ describe("Issue #50: web host, env names route A, config.json lists A then B, di
     const gb = await tool("get_broker");
     console.log("R50_PREFERRED_RUNNING", JSON.stringify({ portA, portB, movedMs, get_broker: gb.text.slice(0, 600) }));
     expect(gb.text).toContain(`127.0.0.1:${portB}`);
+    expect(gb.text).toContain("source: saved");
     expect(web.sessionCount()).toBe(sessions);
     expect(await answers(portA)).toBe(false);
     expect(fatals).toEqual([]);
@@ -252,6 +269,10 @@ describe("Issue #50: web host, env names route A, config.json lists A then B, di
     const gb = await tool("get_broker");
     console.log("R50_STRICT_RUNNING", JSON.stringify({ portA, portB, list: list.text.slice(0, 300), get_broker: gb.text.slice(0, 600), logs: logs.slice(-8) }));
     expect(list.isError).toBe(true);
+    expect(list.text).toContain("ECONNREFUSED");
+    expect(gb.text).toContain(`127.0.0.1:${portA}`);
+    expect(gb.text).toContain("(not answering)");
+    expect(gb.text).toContain("source: env");
     expect(list.text).not.toContain("Name: ghost-b");
     expect(await webIdOn(postB)).toBeUndefined();
     expect(await answers(portA)).toBe(false);

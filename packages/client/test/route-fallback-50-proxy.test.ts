@@ -115,6 +115,13 @@ function marked(file: string, mark: string): { unacked: number; total: number } 
 async function setup() {
   const dir = mkdtempSync(join(tmpdir(), "am-route50-proxy-"));
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  // startWeb runs in this process and the state directory comes from os.homedir(): point HOME at the temp directory
+  const home = process.env.HOME;
+  process.env.HOME = dir;
+  cleanups.push(() => {
+    if (home === undefined) delete process.env.HOME;
+    else process.env.HOME = home;
+  });
   const config = join(dir, "config.json");
   const marker = join(dir, "local-broker-started");
   const common = {
@@ -230,6 +237,7 @@ describe("Issue #50: web host, preferred, route A and route B are two proxies to
     expect(r.read).toBe(true);
     expect(r.acked).toBe(true);
     expect(r.get_broker).toContain(`127.0.0.1:${b.port}`);
+    expect(r.get_broker).toContain("source: saved");
     expect(a.conns()).toBe(0);
     expect(b.conns()).toBeGreaterThan(0);
     // no local fallback while B answers
@@ -267,6 +275,7 @@ describe("Issue #50: web host, preferred, route A and route B are two proxies to
     expect(r.read).toBe(true);
     expect(r.acked).toBe(true);
     expect(r.get_broker).toContain(`127.0.0.1:${b.port}`);
+    expect(r.get_broker).toContain("source: saved");
     expect(b.conns()).toBeGreaterThan(connsBBefore);
     expect(web.sessionCount()).toBe(sessions);
     // no local fallback while B answers

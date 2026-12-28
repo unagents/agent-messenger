@@ -3,7 +3,8 @@
  * discovery is off, and config.json lists route A first and an alternative route B after it.
  *
  * - preferred: B from config.json is taken, at the start and while running (same process, same MCP session); the
- *   peer list and a send answer on B, a pull received on B is acknowledged at B, nothing is started on A's port.
+ *   peer list and a send answer on B, a pull received on B is acknowledged at B, A's port stays unanswered (whether
+ *   the local broker command runs is observed in the proxy test and the core test, not here).
  * - strict (default): A lost while running is kept; B is not taken (control).
  *
  * Isolation: 127.0.0.1 only, OS-picked ports, temp config / state files. Route A is a loopback port here (the real
@@ -154,6 +155,7 @@ describe("Issue #50: stdio host, env names route A, config.json lists A then B, 
     expect(r.held).toBe(true);
     expect(r.acked).toBe(true);
     expect(r.get_broker).toContain(`127.0.0.1:${portB}`);
+    expect(r.get_broker).toContain("source: saved");
     expect(await answers(portA)).toBe(false);
     expect(c.proc.exitCode).toBeNull();
   }, 60_000);
@@ -183,6 +185,7 @@ describe("Issue #50: stdio host, env names route A, config.json lists A then B, 
     expect(r.held).toBe(true);
     expect(r.acked).toBe(true);
     expect(r.get_broker).toContain(`127.0.0.1:${portB}`);
+    expect(r.get_broker).toContain("source: saved");
     expect(c.proc.pid).toBe(pid);
     expect(c.proc.exitCode).toBeNull();
     expect(await answers(portA)).toBe(false);
@@ -206,6 +209,10 @@ describe("Issue #50: stdio host, env names route A, config.json lists A then B, 
     const gb = await c.callTool("get_broker");
     console.log("R50_STDIO_STRICT_RUNNING", JSON.stringify({ portA, portB, list: textOf(list).slice(0, 300), get_broker: textOf(gb).slice(0, 600), exit: c.proc.exitCode }));
     expect(list.isError).toBe(true);
+    expect(textOf(list)).toContain("ECONNREFUSED");
+    expect(textOf(gb)).toContain(`127.0.0.1:${portA}`);
+    expect(textOf(gb)).toContain("(not answering)");
+    expect(textOf(gb)).toContain("source: env");
     expect(textOf(list)).not.toContain("Name: ghost-b");
     expect(await idOn(postB)).toBeUndefined();
     expect(await answers(portA)).toBe(false);
