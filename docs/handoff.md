@@ -37,7 +37,12 @@
 - 反映後の検証（2026-12-28T19:51〜19:53Z、ログは `/tmp/close-handover/fix-*.log`）: build・typecheck は終了コード 0（`error TS` は 0 行）。npm test は broker 21 ファイル 271 件、messenger 4 ファイル 55 件、client 73 ファイル 597 件、core 36 ファイル 339 件、nuxt 10 ファイル 81 件、protocol 4 ファイル 44 件、すべて合格。
 - 実施済み（2026-12-28T19:54Z）: review 反映の commit `4e5a0d3` を `origin` の `feat/close-handover` へ push（local と remote の SHA が一致）。
 - 実施済み（上の push の後）: board（l5xjc8hf）へ bb-cky4ms の reply を pull で送信（結果は `Message sent`）。相手の開封と、返信の有無は確かめていない。
-- 未実施: PR #10 の merge、release、review 反映後の再 review。この追記より後の指示は受けていない。
+- （古い状態、19:54Z 時点）未実施: PR #10 の merge、release、review 反映後の再 review。
+- sam-http の指示（2026-12-28T19:55Z 受信）: 修正後の独立再 review、Issue / PR の紐付けと Closing keyword、最終 SHA・実測の検証結果・残り条件を報告して停止。merge・release・実 host の操作・Actions は行わない。
+- 実施済み（2026-12-28T19:56〜19:59Z）: 履歴を持たない子による独立再 review（対象 HEAD `fd861bf`）。子は worktree を読めず、提示した差分と試験・文書の要約だけで判定した。試験は実行していない。判定は「要修正」、指摘は低 1 件（試験の作り方が「確かめていない事」に無い）。観点 1〜4（SIGUSR2 の win32 guard、通常 close の既存動作、handover 限定、mesh の順序・重複）は「問題なし」。コードの差し戻しは無い。
+- 実施済み（2026-12-28T20:00Z ごろ）: 上の指摘を `docs/broker-operations.md` の「引継ぎ停止」の節へ反映（「試験の作り方による限界」の 1 項目を追加）。変更は文書だけで、source と試験は `fd861bf` から変えていない。全体回帰はやり直していない（直近の実測は上の 19:51〜19:53Z の結果）。
+- 紐付け（読み取りで確認）: PR #10 の本文に `Closes #9`、Issue #9 の timeline に PR からの参照（closes）が出ている。
+- 未実施: PR #10 の merge、release、文書反映後の再々 review、実 host の切替。
 - 停止から 1.5 秒以内に後継を起動した場合、後継が別の broker に登録する場合、実 host、正式な切替の手順そのもの、購読 state の移し替え、stdio host からの指定。
 
 ### 次に再開する手順

@@ -102,6 +102,7 @@
   - `packages/client/test/close-handover.test.ts`（broker 1 台、4 件）: 後継が同じ id を得る。停止前・停止中の名前宛・停止中の旧 id 宛が送った順に 1 回ずつ届き、引き取り後の名前宛・旧 id 宛も届く。同じ host の別 process で戻した時（rollback）も同じ id で未読を読める。option なしの `close()` と `{ handover: false }` は unregister し、後継は別の id になる。
   - `packages/client/test/close-handover-mesh.test.ts`（broker 2 台、1 件）: 送り手が broker A、旧側と後継が broker B。停止前・停止中（名前宛・旧 id 宛）・引き取り後が送った順に 1 回ずつ届き、後の mesh 同期で 2 回目は届かない。名前の登録は両 broker で 1 件。
 - 正式な切替の手順（未実施。実 host の切替は別に判断する）: (1) 旧側をこの変更を含む版の client にする（`SIGUSR2` を扱うのは旧側）。(2) 新側を同じ名前（`AGENT_MESSENGER_NAME`）、同じ broker で起動できるように用意する。(3) 旧側の process に `kill -USR2 <pid>` を送り、終了を待つ。(4) 2 秒待ってから新側を起動する。(5) `list_peers` で名前の登録が 1 件で id が前と同じ事を読み、`check_messages` で未読を読む。戻す時は、新側を同じく `SIGUSR2` で止め、2 秒待って旧側を同じ名前で起動する。
+- 試験の作り方による限界（独立再 review の指摘で追記）: 旧側・後継・戻した側の client は、すべて試験の 1 つの process の中で作った。別 host は `client.peer.hostname` を書き換えた見立てで、別 process は `instanceId`（broker に渡す pid）を変えた見立て。送り手は `/register` を直接 POST した登録（架空の pid、hostname は `other-host`）で、実際の client ではない。mesh の broker 2 台は試験の process の中で `startBroker` を 2 回呼んだ物で、別の OS process でも別の host でもない。単一 broker の試験の broker は helper の `startBrokerPort` で起動した。実際の別 host、別 OS process の client 同士、別 process・別 host の broker による mesh は確かめていない。mesh で 2 回目の配達が無い事は、mesh の同期間隔の 10 回分を待った範囲だけで見た。
 - 確かめていない事: 実 host、上の手順そのもの、後継が旧側と別の broker に登録する場合、`AGENT_MESSENGER_WEB_STATE`（購読）の移し替え、stdio host からの指定（入口は足していない）。
 
 ## 登録が外れても未読を残す（held、0.14.2）
