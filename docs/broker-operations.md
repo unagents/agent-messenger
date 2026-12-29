@@ -87,7 +87,7 @@
 - この構成の host を別経路へ移れるようにする手順（未実施。release と実 host の切替は別に判断する）: (1) `73dbe12` を含む版の client に入れ替える。(2) `config.json` の `brokers` に A、その後ろに B がある事を確かめる。(3) 起動時の環境変数に `AGENT_MESSENGER_BROKER_POLICY=preferred` を足して host を起動し直す。(4) `get_broker` で接続先と `source` を読む。戻す時は、この変数を外して起動し直す（前の節の「戻し方」と同じ）。版も戻すなら、元の版の `dist/web.mjs` を同じ環境変数で起動し直す。
 - 確かめていない事: 実際の LAN と Tailscale の 2 経路、稼働中の実 host、上の手順そのもの、猶予を既定値（30 秒）のままにした場合。非 loopback の URL は解決の層と起動だけで確かめ、host を動かした稼働中の切替は loopback だけで確かめた。loopback の試験では、`strict` の起動時に host がローカル broker の起動を試みて `BROKER_START_FAILED` になる（A が loopback である事による）。2026-12-27 昼に実 host で起きた失敗の原因そのものは特定していない。
 
-## 引継ぎ停止: 登録を残して止める（Issue #9、未 release）
+## 引継ぎ停止: 登録を残して止める（Issue #9、0.14.6。client は private 配布のみ）
 
 - 通常の停止は今まで通り `/unregister` を送る。名前と id の登録は消え、同じ名前の後継は別の id で登録される。
 - 引継ぎ停止は `/unregister` を送らない。登録（名前・id・未読）は broker に残り、同じ名前で登録した後継が同じ id と未読を引き取る。broker 側の変更は無い。
