@@ -203,4 +203,29 @@ describe("protocol tools (#52): the real stdio client as the receiver", () => {
       await subject.close().catch(() => {});
     }
   }, 70000);
+
+  it("an offer that arrives before initialize sends no list_changed before it; the tools are listed after it (PR #53 re-review)", async () => {
+    const subject = new AgentMessenger({ env: env("pts-subject4"), log: () => {}, instanceId: 24 });
+    await subject.connect();
+    subject.serveProtocolTools("demo", [
+      { name: "status", description: "Show the status", inputSchema: { type: "object", properties: {} }, handler: () => "ok" },
+    ]);
+    let c: McpTestClient | undefined;
+    try {
+      // registered at the broker, MCP not initialized yet
+      c = (await startClientProcess(env("pts-receiver4"))) as McpTestClient;
+      await subject.sendProtocolEvent({ to: "pts-receiver4", message: "early offer", protocol: "demo", version: "1.0.0", tools: ["status"] });
+      await sleep(2500);
+      expect(c.notifications).toHaveLength(0);
+
+      await c.initialize();
+      await c.confirm();
+      expect(await until(async () => (await toolNames(c!)).includes("demo_1-0_status"), 10000)).toBe(true);
+      expect(await until(() => unread(c!).length > 0, 10000)).toBe(true);
+      expect(textOf(await c.callTool("check_messages", {}))).toContain("early offer");
+    } finally {
+      await stop(c);
+      await subject.close().catch(() => {});
+    }
+  }, 40000);
 });

@@ -1,6 +1,37 @@
 # handoff
 
-## 2026-12-31 06:35 JST 追記 29（最新: branch feat/protocol-tools-52、issue #52、PR #53）: 修正の push と報告、返事待ち
+## 2026-12-31 07:30 JST 追記 30（最新: branch feat/protocol-tools-52、issue #52、PR #53）: 返事の受領、再 review、`initialize` 前の `list_changed` の修正
+
+対象: branch `feat/protocol-tools-52`、worktree `wt-protocol-tools-52`。下の追記 29 の「返事を待っている事」は返事を受領した。この追記が最新です。
+
+### 確認できた事実
+
+- `board-design-wgy` の返事を受領（送信時刻 2026-12-30T21:36:11Z）。以下は相手の報告で、こちらでは再現していない。
+  - board の側の検証を 9dbc42f の dist で流し直し、28 / 28 通過（隔離した broker。前と同じ 17 件 + 実際の stdio の client を子 process で動かす 11 件）。
+  - 相手の未実施: Claude Code の本体が `list_changed` で道具を拾うか、古い broker・古い client・mesh。
+  - 答え 1: web host は道具を出さない形で良い（board は web host を使わない）。
+  - 答え 2: minor の D・E・G・H は、この PR で直すか別の issue にするかをこちらで決めて良い。別の issue にする時は起票して番号を知らせる。
+  - 答え 3: 直した code の再 review を通してから merge・release へ進めて良い（利用者の答え「おｋ」は同じ PR に対する物）。本番の broker には触らない。本番の broker への反映は release の後に相手が利用者へ聞く。release が済んだら、出した package と版の番号を知らせる。
+- 9dbc42f の独立の再 review（別の sub-agent）の結論は「merge を止める指摘なし」。minor のうち「`initialize` の前に `list_changed` が出得る」は code で確かめて直した（下）。再 review の他の minor は、この追記に写していない。
+
+### 実施内容
+
+- `packages/client/src/hosts/stdio.ts`: `initialize` の返事を出す前は `notifications/tools/list_changed` を出さない（`initialized` の印）。`initialize` の後に session が `tools/list` を取るので、その前の通知は出さないだけにした。
+- `packages/client/test/protocol-tools-stdio.test.ts`: 1 件追加（`initialize` の前に届いた道具つきの message で通知が 1 つも出ず、`initialize` と channel の確認の後に道具が `tools/list` に出て、未読の知らせが出て、本文が `check_messages` で読める）。
+
+### テスト・検証（macOS、2026-12-31 07:28 JST、HEAD 1b8750e + 上の変更）
+
+- `npm run build` 終了コード 0、`npm run typecheck` 終了コード 0、`npm test` 終了コード 0: broker 285、messenger 55、client 607、core 350、nuxt 81、protocol 55、失敗 0。
+- 追加した test は、`stdio.ts` の `if (!initialized) return;` を一時的に外すと落ち（`initialize` の前に通知が 1 件出る）、戻すと 5 件とも通る事を確かめた。
+- 未実施: 追記 28 の「未実施」に書いた物（そのまま有効）。この追記の後の test の再実行（文書だけの変更）。
+
+### 残作業・再開の手順
+
+- この追記と上の変更は 1 つの commit にして `origin` の `feat/protocol-tools-52` へ push する予定で、この文を書いた時点では未実施。済んだかは `git log --oneline -3` と `git ls-remote origin refs/heads/feat/protocol-tools-52` を local の HEAD と比べて確かめる。
+- 未実施: PR #53 の merge、release（版の番号と出す package は未定）、issue #52 の close、minor の D・E・G・H の扱いの決定（直すか、別の issue を起票して番号を `board-design-wgy` へ知らせるか）。
+- release の後、出した package と版の番号を agent-messenger で `board-design-wgy` へ知らせる。本番の broker と稼働中の client には触らない。
+
+## 2026-12-31 06:35 JST 追記 29（branch feat/protocol-tools-52、issue #52、PR #53）: 修正の push と報告、返事待ち
 
 対象: branch `feat/protocol-tools-52`、worktree `wt-protocol-tools-52`。下の追記 28 の「残作業」のうち、push と報告は済んだ。この追記が最新です。
 
