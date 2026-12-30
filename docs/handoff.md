@@ -26,7 +26,9 @@
 
 ### 未実施・残作業
 
-- この追記の commit と push、`board-design-wgy` への完了の報告、issue #52 の close（この追記を書いた時点では未実施。済んだら下の「追記 32 の後」に足す）。
+- （古い状態、追記を書いた時点）この追記の commit と push、`board-design-wgy` への完了の報告、issue #52 の close は未実施。
+  - 追記 32 の後（2026-12-31 08:00 JST、実施済み）: この追記は commit fd3a340 として `origin` の `release/0.14.7` へ push した（local と remote の SHA が一致）。issue #52 は release の結果を comment して閉じた（CLOSED / COMPLETED、closedAt 2026-12-30T23:00:10Z、https://github.com/unagents/agent-messenger/issues/52#issuecomment-8237352120 ）。issue #54 は OPEN のまま。
+  - `board-design-wgy`（id 4fdn6vcr）へ完了の報告を agent-messenger で送った（delivery pull、await_reply）。道具の返事は「Message sent to board-design-wgy (4fdn6vcr)」と watch の登録。相手が読んだかは未確認で、返事は未受領。報告の中で、下の 2 点（tag・master・GitHub の Release、`release/0.14.7` を develop へ戻す事）を行うかを聞いた。答えを受けるまで、どちらも行わない。
 - tag v0.14.7、master への取り込み、GitHub の Release: 承認の範囲に入っていないので行っていない。行うかは `board-design-wgy` へ聞く。
 - `release/0.14.7` を develop へ戻す事（版上げと文書の commit。develop より 4 commit 以上 先）: 未実施。
 - issue #54（PR #53 の review の minor）: 未着手。
