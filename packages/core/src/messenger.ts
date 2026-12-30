@@ -1,4 +1,4 @@
-import { NAME_TAKEN } from "@unagents/messenger-protocol";
+import { CONFIRM_TOOL, NAME_TAKEN } from "@unagents/messenger-protocol";
 import type { Envelope, MessageMeta, PeerScope, StreamError, StreamHandlers, StreamState, UnwatchResponse, WatchResponse } from "@unagents/messenger-protocol";
 import { createBrokerClient } from "./broker.js";
 import { createProtocolTools, type ProtocolTools } from "./protocol-toolset.js";
@@ -90,6 +90,12 @@ export interface MessengerClientOptions {
   startEnvLocalBroker?: boolean;
   /** Stdio host only. Library users do not pass this. */
   notifier?: Notifier;
+  /**
+   * Protocol tools on the notifier path (#52; the stdio host sets it, with `notifier`): a message that offers tools
+   * puts them in the set (`protocolTools`) before its unread notice goes out, and the list / call exchanges are not
+   * shown as messages. The host must show `protocolTools.list()` and send list_changed on `protocolTools.onChange`.
+   */
+  protocolToolsOnNotices?: boolean;
   /** Test seam: replaces the HTTP broker client (unit tests run the client against in-memory brokers). Not part of the public API. */
   brokerClient?: BrokerClient;
   /** Receiver hooks (design channel-push 5.3): `message` events and stream state changes, for the host. */
@@ -169,6 +175,8 @@ export interface MessengerClient {
   redeliverKept(): Promise<void>;
   /** @internal protocol tools (#52): hand one kept message to the events again (its tools are in the set now). */
   redeliverOne(id: number): Promise<void>;
+  /** @internal AgentMessenger (#52): its routing takes in the list / call exchanges, so the subject is asked at the protocol notice. */
+  routeProtocolNotices(): void;
   /** @internal protocol tools (#52): the sets of this client and the tools it serves. */
   protocolTools: ProtocolTools;
   /** @internal protocol tools (#52): one pull message with an envelope, sent as it is. */
@@ -257,7 +265,41 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
   const broker = options.brokerClient ?? createBrokerClient(cfg.token);
   const peer = createPeerState({ name: options.name ?? cfg.name, summary: options.summary, instanceId: options.instanceId });
   const protocols = createProtocolState();
-  const inbox = createInbox({ broker, peer, log, notifier, protocols });
+  /** protocol tools on the notifier path (#52): only a host that shows the set asks for it */
+  const toolsOnNotices = options.protocolToolsOnNotices === true && notifier !== undefined;
+  /**
+   * Ask the subject at the protocol notice (#52) only where the answer is taken in: the notifier path above, or
+   * AgentMessenger's routing (`routeProtocolNotices`). Elsewhere (the web host) the list_result would be shown as a message.
+   */
+  let prepareAtNotice = toolsOnNotices;
+  const inbox = createInbox({ broker, peer, log, notifier, protocols, ...(toolsOnNotices ? { intercept: interceptProtocol } : {}) });
+  /**
+   * Notifier path (#52): a part of a list / call exchange is done here; a message that offers tools is held until
+   * the subject's definitions are in the set (or the wait gave up), then its notice goes out.
+   */
+  function interceptProtocol(entry: InboundMessage): "consumed" | "hold" | undefined {
+    if (protocolTools.handleInbound(entry)) return "consumed";
+    const env = entry.envelope;
+    if (!env || env.kind !== "event" || !Array.isArray(env.tools) || env.tools.length === 0) return undefined;
+    const offer = { protocol: env.protocol, ...(env.version !== undefined ? { version: env.version } : {}), subject: entry.from_id, tools: env.tools };
+    // not awaited: the subject's list_result is a message behind this one
+    void protocolTools
+      .ensure(offer)
+      .then(
+        (r) => {
+          if (r.missing.length > 0) log(`protocol tools: message #${entry.id} (${env.protocol}): not in the set: ${r.missing.join(", ")} (${r.reason ?? "unknown"})`);
+          return r.names;
+        },
+        (e): string[] => {
+          // no tool in the set: the usual unread notice (never left held)
+          log(`protocol tools: message #${entry.id} (${env.protocol}): ${errorMessage(e)}`);
+          return [];
+        }
+      )
+      .then((names) => inbox.release(entry, names))
+      .catch((e) => log(`protocol tools: message #${entry.id}: release failed: ${errorMessage(e)}`));
+    return "hold";
+  }
   const registry = createToolRegistry({
     broker,
     peer,
@@ -337,6 +379,8 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       return r && typeof r.to_id === "string" ? { to_id: r.to_id } : undefined;
     },
     log,
+    // a protocol tool never takes the name of a built-in tool (the registry's, or the channel confirm)
+    reserved: (name) => name === CONFIRM_TOOL || registry.list().some((t) => t.name === name),
   });
   /** startup step 6: watches the stream state until the first hello */
   let startWatch: ((s: StreamState, e?: StreamError) => void) | null = null;
@@ -361,7 +405,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
       }
       // a protocol notice (#52): the tools are arranged with the subject at the notice, before the message is fetched.
       // Not awaited: the subject's answer (list_result) comes as a notice on this same stream
-      if (ev.protocol) {
+      if (ev.protocol && prepareAtNotice) {
         const p = ev.protocol;
         void protocolTools
           .prepare({ protocol: p.name, ...(p.version !== undefined ? { version: p.version } : {}), subject: p.subject_id })
@@ -1097,6 +1141,9 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     onAcked: (fn) => inbox.onAcked(fn),
     redeliverKept: () => inbox.redeliverKept(),
     redeliverOne: (id) => inbox.redeliverOne(id),
+    routeProtocolNotices: () => {
+      prepareAtNotice = true;
+    },
     protocolTools,
     sendEnvelope: async (to, text, envelope) => {
       // an older broker drops `tools` without a word (unknown envelope key): the receiver would get an ordinary

@@ -51,9 +51,18 @@ protocol の主体（その protocol を担う側。`set_protocol` 済みの pro
 
 - session に出る名前は `<protocol>_<major>-<minor>_<道具の id>`（例: `demo` の `1.2.0` の `status` → `demo_1-2_status`）。封筒に版が無い時は `<protocol>_<道具の id>`。
 - 組は protocol と major.minor ごと。同じ組の 2 通目の message は、まだ無い道具だけを足す。在る道具の定義は変えない。
-- 定義に `server` の引数が在る道具、名前が 64 文字を超える道具、別の組と名前が重なる道具は、組に足さない（log に出る）。
+- 定義に `server` の引数が在る道具、名前が 64 文字を超える道具、別の組と名前が重なる道具、組み込みの道具（`check_messages` など）や `confirm_channel` と名前が重なる道具は、組に足さない（log に出る）。同じ message の他の道具は足す。例: protocol `check` の道具 `messages` は `check_messages` になるので足さない。
+- 主体が居なくなった後も、足した道具は session が終わるまで組に残る。呼ぶと、送れない時の error か `PROTOCOL_CALL_TIMEOUT` になる。
 - 出る道具の引数には、任意の `server`（呼び出しを送る先の peer）が足される。省けば主体へ送る。
 - 求めた相手ではない peer からの `list_result`・`call_result` は、返事として受け取らない。
+
+道具が出る host:
+
+- stdio の client（`agent-messenger` の本体）: 出る。`capabilities.tools` は `{ listChanged: true }`。`createMessengerClient` の option `protocolToolsOnNotices: true` で有効になり、`tools/list` に protocol の道具を足し、組が変わると `notifications/tools/list_changed` を出す。
+- `AgentMessenger.attach(server)` で載せた MCP の server: 出る。
+- web host（HTTP）: 出ない。HTTP の client へ `list_changed` を出す道が無いため。主体へ `list` を送らないので、`list_result` が未読に混ざる事は無い。道具つきの message は今までと同じ未読の知らせになり、本文は `check_messages` で読める。
+- 主体へ定義を聞いている間（最長 5 秒）、その message の未読の知らせは保留する。この間に知らせの出し直し（channel の確認の直後など）が起きても、知らせは出さない。決まった後（道具が入った、または待ちを諦めた）に 1 度だけ出す。保留中も `check_messages` では読める。
+- `list`・`list_result`・`call`・`call_result` の message は client が受け取って ack し、未読にも `check_messages` にも出さない（時間切れの後に遅れて届いた返事を除く）。
 
 主体の側の口（`AgentMessenger`）:
 

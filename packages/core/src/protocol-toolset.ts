@@ -73,6 +73,8 @@ export interface ProtocolToolsOptions {
   callTimeoutMs?: number;
   /** envelope ids (tests) */
   newId?(): string;
+  /** true = this shown name belongs to somebody else (a built-in tool): a protocol tool never takes it */
+  reserved?(name: string): boolean;
 }
 
 export interface ProtocolTools {
@@ -293,6 +295,7 @@ export function createProtocolTools(opts: ProtocolToolsOptions): ProtocolTools {
       const other = names.get(shown);
       if (isObject(schema.properties) && "server" in schema.properties) refused.push(`${d.name} (its definition has "server")`);
       else if (shown.length > MCP_NAME_MAX) refused.push(`${d.name} (name over ${MCP_NAME_MAX} characters)`);
+      else if (opts.reserved?.(shown)) refused.push(`${d.name} (the name ${shown} is a built-in tool)`);
       else if (other && other.key !== key) refused.push(`${d.name} (the name is taken by ${other.key})`);
       else {
         if (!set) sets.set(key, (set = { protocol: offer.protocol, version: offer.version, subject: from, tools: new Map() }));

@@ -13,7 +13,7 @@ interface Sent {
 }
 
 /** Peers joined by a fake broker: a sent message is handed to the receiver's handleInbound; what it leaves is "unread". */
-function net(opts: { callTimeoutMs?: number; listTimeoutMs?: number; drop?: (s: Sent) => boolean; delay?: (s: Sent) => number } = {}) {
+function net(opts: { callTimeoutMs?: number; listTimeoutMs?: number; drop?: (s: Sent) => boolean; delay?: (s: Sent) => number; reserved?: (name: string) => boolean } = {}) {
   const peers = new Map<string, ProtocolTools>();
   const sent: Sent[] = [];
   const unread: (ProtocolToolsInbound & { to: string })[] = [];
@@ -21,6 +21,7 @@ function net(opts: { callTimeoutMs?: number; listTimeoutMs?: number; drop?: (s: 
     const p = createProtocolTools({
       listTimeoutMs: opts.listTimeoutMs ?? 200,
       callTimeoutMs: opts.callTimeoutMs ?? 200,
+      ...(opts.reserved ? { reserved: opts.reserved } : {}),
       send: async (to, text, envelope) => {
         const s = { from: id, to, text, envelope };
         sent.push(s);
@@ -106,6 +107,21 @@ describe("protocol tools (#52)", () => {
     const r = await receiver.ensure({ protocol: "proto", subject: "S", tools: ["bad"] });
     expect(r.names).toEqual([]);
     expect(r.missing).toEqual(["bad"]);
+  });
+
+  it("a shown name that belongs to a built-in tool is not taken; the other offered tools still get in (PR #53 review C)", async () => {
+    const n = net({ reserved: (name) => name === "check_messages" });
+    n.add("S").serve("check", [
+      { name: "messages", description: "", inputSchema: { type: "object", properties: {} }, handler: async () => "x" },
+      { name: "other", description: "", inputSchema: { type: "object", properties: {} }, handler: async () => "y" },
+    ]);
+    const receiver = n.add("R");
+    expect(exposedName("check", undefined, "messages")).toBe("check_messages");
+    const r = await receiver.ensure({ protocol: "check", subject: "S", tools: ["messages", "other"] });
+    expect(r.names).toEqual(["check_other"]);
+    expect(r.missing).toEqual(["messages"]);
+    expect(receiver.list().map((t) => t.name)).toEqual(["check_other"]);
+    expect(receiver.has("check_messages")).toBe(false);
   });
 
   it("call goes to the subject and its call_result is the tool's result", async () => {

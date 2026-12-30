@@ -63,7 +63,8 @@ describe("mcp stdio", () => {
     // measured from the legacy/src/server.js (@modelcontextprotocol/sdk 1.30.1)
     expect(init).toEqual({
       protocolVersion: "2025-06-18",
-      capabilities: { experimental: { "claude/channel": {} }, tools: {} },
+      // tools.listChanged: protocol tools come in while running (#52)
+      capabilities: { experimental: { "claude/channel": {} }, tools: { listChanged: true } },
       serverInfo: { name: "agent-messenger", version: VERSION },
       instructions: INSTRUCTIONS,
     });

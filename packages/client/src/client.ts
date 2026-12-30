@@ -44,6 +44,8 @@ export async function startClient(options: StartClientOptions = {}): Promise<voi
     // AGENT_MESSENGER_HOST=127.0.0.1 not answering: start the local broker as before (design UC5)
     startEnvLocalBroker: true,
     notifier: host.notifier,
+    // protocol tools (#52): shown in this session's tool list before the unread notice of the message that offers them
+    protocolToolsOnNotices: true,
     // receiver state → the gate: tools answer BROKER_TOO_OLD while the broker has no /events (design 5.3)
     streamHandlers: { onStreamState: (state, error) => host.gate.onStreamState(state, error) },
     // the automatic re-registration lost the name (NAME_TAKEN): stop like a failed start (exit 1), no retry
@@ -52,7 +54,7 @@ export async function startClient(options: StartClientOptions = {}): Promise<voi
     },
   });
   await client.connect();
-  host.attach(client.registry);
+  host.attach(client.registry, client.protocolTools);
   host.connect();
   log("MCP connected");
 

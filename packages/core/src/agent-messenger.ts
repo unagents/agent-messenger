@@ -132,6 +132,8 @@ export class AgentMessenger {
       this.#c = createMessengerClient({ ...rest, startup: this.#startup, onState: (e) => this.#emitState(e) });
       // protocol tools (#52): what was noted for a message goes with its acknowledgement
       this.#c.onAcked((id: number) => void this.#offered.delete(id));
+      // another broker numbers its messages anew: what was noted belongs to the old one
+      this.#c.onBrokerSwitch(() => this.#offered.clear());
     } catch (e) {
       throw toCoded(e, INVALID_ARGUMENT);
     }
@@ -310,6 +312,9 @@ export class AgentMessenger {
           this.#offer(entry, env);
           return KEEP_UNREAD;
         }
+        // still asking the subject (a redelivery came meanwhile, e.g. after the channel confirm): not decided yet,
+        // so no handler and no notice now; #offer hands the message out again when it is done
+        if (names === null) return KEEP_UNREAD;
         // no tool got in the set (no definition in time, refused): the usual unread notice
         if (names.length > 0) entry = { ...entry, protocol_tools: names };
       }
@@ -345,22 +350,31 @@ export class AgentMessenger {
   }
 
   /** protocol tools (#52): message id -> the names of its offered tools in the set ([] = none); absent = not arranged yet */
-  readonly #offered = new Map<number, string[]>();
+  readonly #offered = new Map<number, string[] | null>();
   /** protocol tools (#52): route the received messages also without a message event handler (tools shown, or tools served) */
   #protocolRoute = false;
 
   /** Put the tools a message offers in the set (asking its subject = the sender), then hand the message out again. */
   #offer(entry: InboundMessage, env: Envelope): void {
-    this.#offered.set(entry.id, []);
+    // null = asking the subject (not decided); [] or the names only once the answer is in
+    this.#offered.set(entry.id, null);
+    // decided only while the message is still noted (an acknowledgement or a broker switch takes the note away)
+    const decide = (names: string[]): void => {
+      if (this.#offered.has(entry.id)) this.#offered.set(entry.id, names);
+    };
     const offer = { protocol: env.protocol, ...(env.version !== undefined ? { version: env.version } : {}), subject: entry.from_id, tools: env.tools ?? [] };
     void this.#c.protocolTools
       .ensure(offer)
       .then(
         (r) => {
-          this.#offered.set(entry.id, r.names);
+          decide(r.names);
           if (r.missing.length > 0) this.#log(`protocol tools: message #${entry.id} (${env.protocol}): not in the set: ${r.missing.join(", ")} (${r.reason ?? "unknown"})`);
         },
-        (e) => this.#log(`protocol tools: message #${entry.id} (${env.protocol}): ${e instanceof Error ? e.message : String(e)}`)
+        (e) => {
+          // no tool in the set: the usual unread notice (never left undecided)
+          decide([]);
+          this.#log(`protocol tools: message #${entry.id} (${env.protocol}): ${e instanceof Error ? e.message : String(e)}`);
+        }
       )
       .then(() => (this.#closed ? undefined : this.#c.redeliverOne(entry.id)))
       .catch((e) => this.#log(`protocol tools: message #${entry.id}: redeliver failed: ${e instanceof Error ? e.message : String(e)}`));
@@ -400,6 +414,8 @@ export class AgentMessenger {
 
   #syncInbox(): void {
     const any = this.#protocolRoute || (Object.keys(this.#msgHandlers) as MessageEventName[]).some((k) => this.#msgHandlers[k].length > 0);
+    // the routing takes in the list / call exchanges: the subject is asked at the protocol notice (#52)
+    if (any) this.#c.routeProtocolNotices();
     if (any && !this.#inboxOff) this.#inboxOff = this.#c.onMessage((m) => this.#routeEvent(m) as Promise<void>);
     else if (!any && this.#inboxOff) {
       this.#inboxOff();

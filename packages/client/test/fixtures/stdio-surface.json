@@ -292,6 +292,6 @@
     "experimental": {
       "claude/channel": {}
     },
-    "tools": {}
+    "tools": { "listChanged": true }
   }
 }
