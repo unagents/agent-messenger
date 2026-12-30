@@ -21,7 +21,8 @@
 
 ### 未実施・残作業
 
-- release（版の番号と出す package は未定。npm publish はしていない）。`board-design-wgy` へ範囲の案を送って答えを仰ぐ。この文を書いた時点では未送信で、送ったかは会話の記録か次の追記で確かめる。
+- release（版の番号と出す package は未定。npm publish はしていない）。`board-design-wgy` へ範囲の案を送って答えを仰ぐ。（古い状態、commit 4ab02eb の時点）未送信。
+  - 送信済み（4ab02eb の push の後に実施）: agent-messenger で `board-design-wgy`（id 4fdn6vcr）へ、merge の報告と質問 3 件（release の範囲の案と client の tarball の要否、npm publish まで進めて良いか、issue #52 を閉じる時期）を送った（delivery pull、await_reply）。道具の返事は「Message sent to board-design-wgy (4fdn6vcr)」と watch の登録。相手が読んだかは未確認で、返事は未受領。答えを受けるまで版上げ・publish・issue #52 の close はしない。
   - 案: 版は 0.14.7。protocol・broker・core・nuxt を npm へ publish（release 0.14.5 と同じ形）。client は公開せず、要るなら tarball の private 配布（release 0.14.6 と同じ形）。branch は `develop`（7518e47）から `release/0.14.7`。
 - issue #52 の close（release の後にするか、今閉じるかを `board-design-wgy` へ聞く）。
 - release の後、出した package と版の番号を `board-design-wgy` へ知らせる。本番の broker と稼働中の client には触らない。
