@@ -1,6 +1,33 @@
 # handoff
 
-## 2026-12-31 06:40 JST 追記 28（最新: branch feat/protocol-tools-52、issue #52、PR #53）: 独立 review の major 3 件の修正
+## 2026-12-31 06:35 JST 追記 29（最新: branch feat/protocol-tools-52、issue #52、PR #53）: 修正の push と報告、返事待ち
+
+対象: branch `feat/protocol-tools-52`、worktree `wt-protocol-tools-52`。下の追記 28 の「残作業」のうち、push と報告は済んだ。この追記が最新です。
+
+### 確認できた事実
+
+- 追記 28 の変更は commit 9dbc42f として `origin` の `feat/protocol-tools-52` へ push 済み（`git rev-parse HEAD` と `git ls-remote origin refs/heads/feat/protocol-tools-52` が 9dbc42f2ea42083651fdee30afd0f0cf82df6900 で一致）。
+- `board-design-wgy` へ修正の結果を agent-messenger（pull）で送信済み（送信の返事: Message sent）。相手が読んだかは未確認。
+- この追記は文書だけの変更で、後続の commit に入る。code は 9dbc42f から変えていない。
+
+### 返事を待っている事（`board-design-wgy` へ仰いだ）
+
+1. web host（HTTP）で protocol の道具を出さない形で良いか。
+2. minor の D・E・G・H をこの PR で直すか、別の issue にするか。
+3. 再 review・merge・release の進め方（追記 27 の (a)(b)(c) を含む）。
+
+### 未実施
+
+- 修正後の code（9dbc42f）の独立の再 review。merge・release。
+- 追記 28 の「未実施」「minor の扱い」に書いた物（そのまま有効）。
+- 9dbc42f の後の test の再実行（文書だけの変更）。
+
+### 再開の手順
+
+- `check_messages` で `board-design-wgy` の返事を読み、その内容で進める。質問・計画の変更・完了の報告も agent-messenger で `board-design-wgy` へ送る（利用者には振らない）。
+- 返事が無い間は code を変えない。merge・release は指示が在るまで行わない。
+
+## 2026-12-31 06:40 JST 追記 28（branch feat/protocol-tools-52、issue #52、PR #53）: 独立 review の major 3 件の修正
 
 対象: branch `feat/protocol-tools-52`、worktree `wt-protocol-tools-52`。下の追記 27 は 9b9a153 までの記録で、そのまま有効です。この追記が最新です。
 
