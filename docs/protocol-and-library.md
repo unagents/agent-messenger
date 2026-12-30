@@ -22,7 +22,7 @@
 - `list_peers(protocol, version?)` で話せる相手を探し、`get_protocol(name)` で定義を読み、`send_message(meta: {protocol, version})` で従う protocol を付けて送る。受け側の表示に `Protocol: name@version` が付き、自分の宣言と版が違えば mismatch が示され、返信の結果に警告が付く。
 - 0.9 の broker では `set_protocol` / `list_peers(protocol)` が `BROKER_UNSUPPORTED` になる（0.10.0 以上が必要）。meta 無しの送受信は従来どおり。
 
-## protocol の道具（issue #52。未 release）
+## protocol の道具（issue #52。0.14.7。client は private 配布のみ）
 
 protocol の主体（その protocol を担う側。`set_protocol` 済みの program）が message に道具の id を載せて送ると、受け手の session に、その道具が自動で出る。受け手は `set_protocol` しない。broker は道具の定義を取りに行かず、運ばない。
 
