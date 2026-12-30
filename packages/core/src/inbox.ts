@@ -18,6 +18,8 @@ export interface InboundMessage extends Message {
   protocol_line?: string;
   /** The channel meta `protocol_warning` (design 3.4): the version mismatch, decided with `protocol_line`. */
   protocol_warning?: string;
+  /** Names (as shown in the tool set) of the protocol tools this message offers that are in the set now (#52). */
+  protocol_tools?: string[];
 }
 
 /** The host's way to reach the conversation (stdio: session socket, then channel notification). */
@@ -66,6 +68,17 @@ export interface Inbox {
    * handlers again — attach keeps them before the channel is confirmed and gives them out after it.
    */
   redeliverKept(): Promise<void>;
+  /**
+   * @internal (AgentMessenger, protocol tools #52): hand one message a handler left unread to the handlers again —
+   * a protocol message is kept until its tools are in the set, then given out. Not kept (any more): nothing happens.
+   */
+  redeliverOne(id: number): Promise<void>;
+  /**
+   * @internal (stdio host, protocol tools #52): end the hold of a message `intercept` held and give the unread notice.
+   * `tools` = the names of its tools that are in the set now (the notice points at them). Not held (any more) or
+   * already read: nothing happens.
+   */
+  release(entry: InboundMessage, tools?: string[]): Promise<void>;
   /** Stop polling and dispatching (the client is closing). Pending work ends at its next step. */
   stop(): void;
   /**
@@ -98,8 +111,17 @@ export function createInbox(opts: {
   notifier?: Notifier;
   /** Declared protocols: marks messages with `meta` and remembers who spoke which version. */
   protocols?: ProtocolState;
+  /**
+   * Notifier path only (no handlers; protocol tools #52): asked for every message before it is buffered.
+   * "consumed" = it is done (a part of a list / call exchange): acknowledged, never buffered, shown nowhere.
+   * "hold" = buffered (check_messages takes it), but no unread notice covers it until `release`.
+   */
+  intercept?: (entry: InboundMessage) => "consumed" | "hold" | undefined;
 }): Inbox {
   const { broker, peer, log, protocols } = opts;
+  const intercept = opts.intercept;
+  /** buffered messages no unread notice covers yet (`intercept` said "hold"); `release` takes them out */
+  const held = new WeakSet<InboundMessage>();
   /** set at creation (stdio host) */
   const notifier = opts.notifier;
   /** messages received but not yet acknowledged */
@@ -307,14 +329,19 @@ export function createInbox(opts: {
   async function notifyUnread() {
     if (!notifier) return;
     // peer_down notices are told on their own (like ping), so they are not counted as unread
-    const all = [...carried, ...localBuffer].filter((b) => !isPeerDown(b.mode));
+    // a held one (#52) waits for its tools: no notice covers it until `release`
+    const all = [...carried, ...localBuffer].filter((b) => !isPeerDown(b.mode) && !held.has(b));
     if (all.length === 0) return;
-    if (!localBuffer.some((b) => !notifiedIds.has(b.id)) && (carried.length === 0 || carriedNotified)) return;
-    const latest = all[all.length - 1];
+    const fresh = localBuffer.filter((b) => !notifiedIds.has(b.id) && !held.has(b));
+    const carriedOpen = carried.some((c) => !held.has(c));
+    if (fresh.length === 0 && (!carriedOpen || carriedNotified)) return;
+    // a new message whose protocol tools are in the set names the notice (it points at the tools, UD18), else the last one
+    const offering = fresh.filter((b) => (b.protocol_tools?.length ?? 0) > 0);
+    const latest = offering.length > 0 ? offering[offering.length - 1] : all[all.length - 1];
     const delivered = await notifier.unread(latest, all.length);
     if (delivered) {
-      for (const b of localBuffer) notifiedIds.add(b.id);
-      if (carried.length > 0) carriedNotified = true;
+      for (const b of localBuffer) if (!held.has(b)) notifiedIds.add(b.id);
+      if (carried.some((c) => !held.has(c))) carriedNotified = true;
     }
   }
 
@@ -615,7 +642,26 @@ export function createInbox(opts: {
         await acknowledge(msg.id);
         continue;
       }
+      // protocol tools on the notifier path (#52): a list / call exchange is done here; a message that offers tools
+      // waits for them before its notice goes out
+      let verdict: "consumed" | "hold" | undefined;
+      if (intercept) {
+        try {
+          verdict = intercept(entry);
+        } catch (e) {
+          log(`Message intercept failed for ${msg.id}: ${errorMessage(e)} — shown as a usual message`);
+        }
+      }
+      if (verdict === "consumed") {
+        noteHanded(entry);
+        await acknowledge(msg.id);
+        continue;
+      }
       pushBuffer(entry);
+      if (verdict === "hold") {
+        held.add(entry);
+        continue;
+      }
       if (!push || msg.mode !== "push") continue;
       if (notifier && (await notifier.push(entry))) {
         // delivered: remembered before the acknowledge, which may fail and be dropped by a re-register (#45)
@@ -770,6 +816,27 @@ export function createInbox(opts: {
     await dispatch();
   }
 
+  async function redeliverOne(id: number): Promise<void> {
+    while (dispatching) await running;
+    if (!kept.has(id) || handlers.length === 0 || stopped) return;
+    kept.delete(id);
+    await dispatch();
+  }
+
+  function release(entry: InboundMessage, tools?: string[]): Promise<void> {
+    return exclusive(async () => {
+      if (!held.has(entry)) return;
+      held.delete(entry);
+      const inCarried = carried.indexOf(entry) !== -1;
+      // read meanwhile (check_messages): nothing to tell
+      if (!inCarried && localBuffer.indexOf(entry) === -1) return;
+      if (tools && tools.length > 0) entry.protocol_tools = tools;
+      if (inCarried) carriedNotified = false;
+      if (stopped || handlers.length > 0) return;
+      await notifyUnread();
+    });
+  }
+
   function stop() {
     stopped = true;
     clearRetry();
@@ -798,5 +865,5 @@ export function createInbox(opts: {
     return () => void switchListeners.delete(fn);
   }
 
-  return { poll, checkMessages, onMessage, carryOver, redeliverKept, stop, restore, onAcked, onBrokerSwitch };
+  return { poll, checkMessages, onMessage, carryOver, redeliverKept, redeliverOne, release, stop, restore, onAcked, onBrokerSwitch };
 }

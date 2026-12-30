@@ -1,4 +1,6 @@
-import type { MessageMeta, PeerScope } from "@unagents/messenger-protocol";
+import { randomBytes } from "node:crypto";
+import type { Envelope, MessageMeta, PeerScope } from "@unagents/messenger-protocol";
+import type { ServedProtocolTool } from "./protocol-toolset.js";
 import { BROKER_TOO_OLD, CLOSED, createMessengerClient, NOT_CONNECTED } from "./messenger.js";
 import type { LinkStateEvent, MessengerClient, MessengerClientOptions, SendResult } from "./messenger.js";
 import { CodedError } from "./peer.js";
@@ -17,7 +19,7 @@ import { toCoded } from "./protocol-error.js";
 import { ALREADY_ATTACHED, attachTo, type AttachOptions, type McpServerLike } from "./attach.js";
 import { createToolSet, type ToolSet } from "./tools/toolset.js";
 import { INSTRUCTIONS } from "./tools/defs.js";
-import type { ToolResult } from "./tools/types.js";
+import type { ToolDescriptor, ToolResult } from "./tools/types.js";
 
 /** The events of design 5.16 that carry a received message. */
 export type MessageEventName = "message" | "push" | "ping" | "peer_down";
@@ -128,6 +130,10 @@ export class AgentMessenger {
       this.#startup = { checkFeatures: true, protocols: (protocols ?? []).map(noteOf), pin: null, persist: false };
       this.#log = rest.log ?? ((msg: string) => console.error(`[agent-messenger] ${msg}`));
       this.#c = createMessengerClient({ ...rest, startup: this.#startup, onState: (e) => this.#emitState(e) });
+      // protocol tools (#52): what was noted for a message goes with its acknowledgement
+      this.#c.onAcked((id: number) => void this.#offered.delete(id));
+      // another broker numbers its messages anew: what was noted belongs to the old one
+      this.#c.onBrokerSwitch(() => this.#offered.clear());
     } catch (e) {
       throw toCoded(e, INVALID_ARGUMENT);
     }
@@ -158,7 +164,18 @@ export class AgentMessenger {
    * The joint with the core stage 2 methods: the runner below (today the tool registry) is the one place to change.
    */
   get tools(): ToolSet {
-    if (!this.#toolSet) this.#toolSet = createToolSet({ list: () => this.#c.registry.list(), call: (n, a, o) => this.#runTool(n, a, o) });
+    if (!this.#toolSet) {
+      // the built-in tools, then the protocol tools the subjects gave (#52; their input schema goes out as it is)
+      const set = createToolSet({
+        list: () => [...this.#c.registry.list(), ...(this.#c.protocolTools.list() as unknown as ToolDescriptor[])],
+        call: (n, a, o) => this.#runTool(n, a, o),
+      });
+      this.#c.protocolTools.onChange(() => set.changed());
+      this.#toolSet = set;
+      // the tools are shown: the received messages go through #routeEvent from now on (protocol tools, #52)
+      this.#protocolRoute = true;
+      this.#syncInbox();
+    }
     return this.#toolSet;
   }
 
@@ -183,6 +200,8 @@ export class AgentMessenger {
     if (!this.#closed && !this.#connected && this.#connecting) await this.#connecting.catch(() => {});
     if (this.#closed) return fail(CLOSED, "client closed");
     if (!this.#connected) return fail(NOT_CONNECTED, "call connect() first");
+    // a protocol tool (#52): `call` to its subject, the `call_result` is the result
+    if (this.#c.protocolTools.has(name)) return this.#c.protocolTools.call(name, args, opts);
     const r = await this.#c.registry.call(name, args, opts);
     if (name === "check_messages" && !r.isError) this.#taken();
     return r;
@@ -281,6 +300,25 @@ export class AgentMessenger {
   /** One received message through its event's handlers (outermost first) down to the default action. */
   async #routeEvent(entry: InboundMessage): Promise<unknown> {
     const name = eventOf(entry.mode);
+    if (name === "message") {
+      // protocol tools (#52). A part of a list / call exchange: done here, acknowledged, shown nowhere
+      if (this.#c.protocolTools.handleInbound(entry)) return undefined;
+      const env = entry.envelope;
+      if (env && env.kind === "event" && Array.isArray(env.tools) && env.tools.length > 0) {
+        const names = this.#offered.get(entry.id);
+        if (names === undefined) {
+          // the tools are put in the set first; the message stays unread and comes here again after that.
+          // Not awaited: the subject's list_result is a message behind this one
+          this.#offer(entry, env);
+          return KEEP_UNREAD;
+        }
+        // still asking the subject (a redelivery came meanwhile, e.g. after the channel confirm): not decided yet,
+        // so no handler and no notice now; #offer hands the message out again when it is done
+        if (names === null) return KEEP_UNREAD;
+        // no tool got in the set (no definition in time, refused): the usual unread notice
+        if (names.length > 0) entry = { ...entry, protocol_tools: names };
+      }
+    }
     const hs = this.#msgHandlers[name].slice();
     let keep = false;
     const pending: Promise<void>[] = [];
@@ -311,8 +349,73 @@ export class AgentMessenger {
     return keep ? KEEP_UNREAD : undefined;
   }
 
+  /** protocol tools (#52): message id -> the names of its offered tools in the set ([] = none); absent = not arranged yet */
+  readonly #offered = new Map<number, string[] | null>();
+  /** protocol tools (#52): route the received messages also without a message event handler (tools shown, or tools served) */
+  #protocolRoute = false;
+
+  /** Put the tools a message offers in the set (asking its subject = the sender), then hand the message out again. */
+  #offer(entry: InboundMessage, env: Envelope): void {
+    // null = asking the subject (not decided); [] or the names only once the answer is in
+    this.#offered.set(entry.id, null);
+    // decided only while the message is still noted (an acknowledgement or a broker switch takes the note away)
+    const decide = (names: string[]): void => {
+      if (this.#offered.has(entry.id)) this.#offered.set(entry.id, names);
+    };
+    const offer = { protocol: env.protocol, ...(env.version !== undefined ? { version: env.version } : {}), subject: entry.from_id, tools: env.tools ?? [] };
+    void this.#c.protocolTools
+      .ensure(offer)
+      .then(
+        (r) => {
+          decide(r.names);
+          if (r.missing.length > 0) this.#log(`protocol tools: message #${entry.id} (${env.protocol}): not in the set: ${r.missing.join(", ")} (${r.reason ?? "unknown"})`);
+        },
+        (e) => {
+          // no tool in the set: the usual unread notice (never left undecided)
+          decide([]);
+          this.#log(`protocol tools: message #${entry.id} (${env.protocol}): ${e instanceof Error ? e.message : String(e)}`);
+        }
+      )
+      .then(() => (this.#closed ? undefined : this.#c.redeliverOne(entry.id)))
+      .catch((e) => this.#log(`protocol tools: message #${entry.id}: redeliver failed: ${e instanceof Error ? e.message : String(e)}`));
+  }
+
+  /**
+   * Subject side (#52): serve the tools of a protocol. This client then answers the `list` and `call` envelopes of
+   * that protocol (those messages are acknowledged and not shown). Returns the remover.
+   */
+  serveProtocolTools(protocol: string, tools: ServedProtocolTool[]): () => void {
+    this.#protocolRoute = true;
+    this.#syncInbox();
+    return this.#c.protocolTools.serve(protocol, tools);
+  }
+
+  /**
+   * Subject side (#52): send a message that offers tools of a protocol (an `event` envelope with `tools`). The receiver
+   * gets a protocol notice, asks this client for the definitions and shows the tools in its session.
+   */
+  async sendProtocolEvent(args: { to: string; message: string; protocol: string; version?: string; tools: string[] }): Promise<SendResult> {
+    this.#ready();
+    if (!Array.isArray(args.tools) || args.tools.length === 0) throw new CodedError(`${INVALID_ARGUMENT}: tools must be a non-empty array of tool ids`, INVALID_ARGUMENT);
+    const envelope: Envelope = {
+      v: 1,
+      kind: "event",
+      id: randomBytes(8).toString("hex"),
+      protocol: String(args.protocol),
+      ...(args.version !== undefined ? { version: String(args.version) } : {}),
+      tools: args.tools.map(String),
+    };
+    try {
+      return await this.#c.sendEnvelope(String(args.to), String(args.message), envelope);
+    } catch (e) {
+      throw toCoded(e);
+    }
+  }
+
   #syncInbox(): void {
-    const any = (Object.keys(this.#msgHandlers) as MessageEventName[]).some((k) => this.#msgHandlers[k].length > 0);
+    const any = this.#protocolRoute || (Object.keys(this.#msgHandlers) as MessageEventName[]).some((k) => this.#msgHandlers[k].length > 0);
+    // the routing takes in the list / call exchanges: the subject is asked at the protocol notice (#52)
+    if (any) this.#c.routeProtocolNotices();
     if (any && !this.#inboxOff) this.#inboxOff = this.#c.onMessage((m) => this.#routeEvent(m) as Promise<void>);
     else if (!any && this.#inboxOff) {
       this.#inboxOff();
@@ -422,6 +525,8 @@ export class AgentMessenger {
     this.#closed = true;
     // attach's listeners go with the messenger (form 107 (2)); a second attach stays ALREADY_ATTACHED
     this.#detach?.();
+    // protocol tools (#52): every exchange that waits ends here
+    this.#c.protocolTools.stop();
     return this.#c.close(error);
   }
 

@@ -1,5 +1,160 @@
 # handoff
 
+## 2026-12-31 07:30 JST 追記 30（最新: branch feat/protocol-tools-52、issue #52、PR #53）: 返事の受領、再 review、`initialize` 前の `list_changed` の修正
+
+対象: branch `feat/protocol-tools-52`、worktree `wt-protocol-tools-52`。下の追記 29 の「返事を待っている事」は返事を受領した。この追記が最新です。
+
+### 確認できた事実
+
+- `board-design-wgy` の返事を受領（送信時刻 2026-12-30T21:36:11Z）。以下は相手の報告で、こちらでは再現していない。
+  - board の側の検証を 9dbc42f の dist で流し直し、28 / 28 通過（隔離した broker。前と同じ 17 件 + 実際の stdio の client を子 process で動かす 11 件）。
+  - 相手の未実施: Claude Code の本体が `list_changed` で道具を拾うか、古い broker・古い client・mesh。
+  - 答え 1: web host は道具を出さない形で良い（board は web host を使わない）。
+  - 答え 2: minor の D・E・G・H は、この PR で直すか別の issue にするかをこちらで決めて良い。別の issue にする時は起票して番号を知らせる。
+  - 答え 3: 直した code の再 review を通してから merge・release へ進めて良い（利用者の答え「おｋ」は同じ PR に対する物）。本番の broker には触らない。本番の broker への反映は release の後に相手が利用者へ聞く。release が済んだら、出した package と版の番号を知らせる。
+- 9dbc42f の独立の再 review（別の sub-agent）の結論は「merge を止める指摘なし」。minor のうち「`initialize` の前に `list_changed` が出得る」は code で確かめて直した（下）。再 review の他の minor は、この追記に写していない。
+
+### 実施内容
+
+- `packages/client/src/hosts/stdio.ts`: `initialize` の返事を出す前は `notifications/tools/list_changed` を出さない（`initialized` の印）。`initialize` の後に session が `tools/list` を取るので、その前の通知は出さないだけにした。
+- `packages/client/test/protocol-tools-stdio.test.ts`: 1 件追加（`initialize` の前に届いた道具つきの message で通知が 1 つも出ず、`initialize` と channel の確認の後に道具が `tools/list` に出て、未読の知らせが出て、本文が `check_messages` で読める）。
+
+### テスト・検証（macOS、2026-12-31 07:28 JST、HEAD 1b8750e + 上の変更）
+
+- `npm run build` 終了コード 0、`npm run typecheck` 終了コード 0、`npm test` 終了コード 0: broker 285、messenger 55、client 607、core 350、nuxt 81、protocol 55、失敗 0。
+- 追加した test は、`stdio.ts` の `if (!initialized) return;` を一時的に外すと落ち（`initialize` の前に通知が 1 件出る）、戻すと 5 件とも通る事を確かめた。
+- 未実施: 追記 28 の「未実施」に書いた物（そのまま有効）。この追記の後の test の再実行（文書だけの変更）。
+
+### 残作業・再開の手順
+
+- この追記と上の変更は 1 つの commit にして `origin` の `feat/protocol-tools-52` へ push する予定で、この文を書いた時点では未実施。済んだかは `git log --oneline -3` と `git ls-remote origin refs/heads/feat/protocol-tools-52` を local の HEAD と比べて確かめる。
+- 未実施: PR #53 の merge、release（版の番号と出す package は未定）、issue #52 の close、minor の D・E・G・H の扱いの決定（直すか、別の issue を起票して番号を `board-design-wgy` へ知らせるか）。
+- release の後、出した package と版の番号を agent-messenger で `board-design-wgy` へ知らせる。本番の broker と稼働中の client には触らない。
+
+## 2026-12-31 06:35 JST 追記 29（branch feat/protocol-tools-52、issue #52、PR #53）: 修正の push と報告、返事待ち
+
+対象: branch `feat/protocol-tools-52`、worktree `wt-protocol-tools-52`。下の追記 28 の「残作業」のうち、push と報告は済んだ。この追記が最新です。
+
+### 確認できた事実
+
+- 追記 28 の変更は commit 9dbc42f として `origin` の `feat/protocol-tools-52` へ push 済み（`git rev-parse HEAD` と `git ls-remote origin refs/heads/feat/protocol-tools-52` が 9dbc42f2ea42083651fdee30afd0f0cf82df6900 で一致）。
+- `board-design-wgy` へ修正の結果を agent-messenger（pull）で送信済み（送信の返事: Message sent）。相手が読んだかは未確認。
+- この追記は文書だけの変更で、後続の commit に入る。code は 9dbc42f から変えていない。
+
+### 返事を待っている事（`board-design-wgy` へ仰いだ）
+
+1. web host（HTTP）で protocol の道具を出さない形で良いか。
+2. minor の D・E・G・H をこの PR で直すか、別の issue にするか。
+3. 再 review・merge・release の進め方（追記 27 の (a)(b)(c) を含む）。
+
+### 未実施
+
+- 修正後の code（9dbc42f）の独立の再 review。merge・release。
+- 追記 28 の「未実施」「minor の扱い」に書いた物（そのまま有効）。
+- 9dbc42f の後の test の再実行（文書だけの変更）。
+
+### 再開の手順
+
+- `check_messages` で `board-design-wgy` の返事を読み、その内容で進める。質問・計画の変更・完了の報告も agent-messenger で `board-design-wgy` へ送る（利用者には振らない）。
+- 返事が無い間は code を変えない。merge・release は指示が在るまで行わない。
+
+## 2026-12-31 06:40 JST 追記 28（branch feat/protocol-tools-52、issue #52、PR #53）: 独立 review の major 3 件の修正
+
+対象: branch `feat/protocol-tools-52`、worktree `wt-protocol-tools-52`。下の追記 27 は 9b9a153 までの記録で、そのまま有効です。この追記が最新です。
+
+### 経緯
+
+- PR #53（commit 676ca1a）を別の sub-agent に独立 review させ、major 3 件（A・B・C）と minor（D〜J）の指摘を受けた。`board-design-wgy` へ「同じ branch で直す」計画を送った（送信済み）。
+
+### 実施内容
+
+- A（実 client に protocol の道具が出ない、`list_result` が未読に漏れる）:
+  - `packages/core/src/inbox.ts`: notifier の道に差し込み口 `intercept`（consumed = ack して buffer に入れない / hold = 未読の知らせを保留）と `release(id)` を足した。
+  - `packages/core/src/messenger.ts`: option `protocolToolsOnNotices`。有効な時、`list`・`call` のやり取りを consumed にし、道具つきの event は主体へ聞く間 hold、決まった後に `protocol_tools` を付けて release する。`prepare` はこの option か AgentMessenger の経路が有効な時だけ呼ぶ。
+  - `packages/client/src/hosts/stdio.ts`・`client.ts`: `tools/list` に protocol の道具を合成、`tools/call` を振り分け、`notifications/tools/list_changed` を出す。`capabilities.tools` は `{ listChanged: true }`（`test/e2e.test.ts` と `test/fixtures/stdio-surface.json` の固定値も合わせた）。
+  - web host（HTTP）は道具を出さない形に決めた（`list_changed` を出す道が無い）。主体へ `list` を送らないので `list_result` は漏れない。
+- B（待機中を「道具なしで確定」と誤認）: `agent-messenger.ts` の `#offered` で、待機中を確定の `[]` と別の印にした。
+- C（組み込みの道具名との衝突）: `protocol-toolset.ts` に予約名の option `reserved` を足し、`messenger.ts` から組み込みの道具と `confirm_channel` の名前を渡す。重なる道具は組に足さず、同じ message の他の道具は足す。
+- 文書: `docs/protocol-and-library.md`「protocol の道具」に、道具が出る host、知らせの保留、予約名、主体が居なくなった後の道具を書き足した。
+
+### minor の扱い
+
+- F（主体が消えた後も道具が残る）: 動きは変えず、文書に書いた。
+- I（返答の相手確認で `from_name` を比べる）: 変えていない。名前で宛てた時、送信の返事で id が入る前に届く返答を受けるのに要る。なりすましの対策は範囲の外。
+- J（形の崩れた `list` に全件を返す）: 変えていない。`{}` と同じ扱い。
+- D（`#offered` の掃除漏れ）: `onBrokerSwitch` で clear する行は在る。ack 後の再 set の経路は、この追記の時点で改めて確かめていない。
+- E（`list` が 1 通知で 2 往復、無応答の主体で最長 10 秒）・G（`.tools` を読むだけで handler の経路に切り替わる）・H（`sendProtocolEvent` の入力の検査、`CODED_METHODS` に無い）: 未対応。
+- test の弱さの指摘（古い client を実際に動かす test が無い、sleep に頼る所）: 未対応。
+
+### テスト・検証（macOS、2026-12-31 06:33 JST、HEAD 9b9a153 + 上の変更。文書の追記の前の code）
+
+- `npm run typecheck` 終了コード 0。`npm test` 終了コード 0: broker 285、messenger 55、client 606、core 350、nuxt 81、protocol 55、失敗 0。
+- 追加した test: `packages/client/test/protocol-tools-stdio.test.ts`（実 stdio client の process。4 件: `tools.listChanged` の宣言 / 道具が出る・`list_changed`・知らせの文・call が主体へ届く・list と call の message が未読に出ない / `check` + `messages` が組み込みを置き換えない / 普通の message と、主体が定義を返せない時は今までの知らせ）、`packages/client/test/protocol-tools-redeliver.test.ts`（1 件: 待ちの間の channel の確認で知らせが出ず、決まった後に 1 度だけ出る）、`packages/core/test/protocol-toolset.test.ts` に C の 1 件。
+- 未実施: 古い client（0.14.6 以前）を実際に動かす test、mesh を通した protocol の通知、web host で道具つきの message を受ける test、本番の broker・稼働中の client での確認（行わない決まり）。この追記の後の test の再実行（文書だけの変更）。
+
+### 残作業・再開の手順
+
+- この追記と上の変更は 1 つの commit にして `origin` の `feat/protocol-tools-52` へ push する予定で、この文を書いた時点では未実施。済んだかは `git log --oneline -3` と `git ls-remote origin refs/heads/feat/protocol-tools-52` を local の HEAD と比べて確かめる。
+- `board-design-wgy` へ修正の結果（web host は道具を出さない形にした事、minor の未対応を含む）を agent-messenger で報告する。この文を書いた時点では未送信。
+- 追記 27 の報告で仰いだ判断 (a)(b)(c) と、review・merge・release の進め方は `board-design-wgy` の返事に従う。merge・release は未実施。
+- 作業メモは `.scratch-52/fix-abc.md`（git 管理外。review の原文の要約と A の設計）。
+
+## 2026-12-31 04:29 JST 追記 27（別作業の最新: branch feat/protocol-tools-52、GitHub issue unagents/agent-messenger #52）: protocol の道具
+
+対象: branch `feat/protocol-tools-52`、worktree `wt-protocol-tools-52`、base は `release/0.14.6` の f0ca57b。下の追記 26 以前は別の branch の記録で、そのまま有効です。
+
+### 指示
+
+- 依頼元は peer `board-design-wgy`（bantou-board の設計の session。利用者の指示で送られた）。質疑・計画の変更・完了の報告は agent-messenger で `board-design-wgy` へ送る。利用者には振らない。
+- 仕様の正本は vault の `20_Project/16_tools/10_agent-messenger/changes/protocol-tools/`（`30-decisions.md` 0.3、`20-protocol-definition.md` 7.0）。
+- 本番の broker と稼働中の client は変えない。範囲の外（未決）は作らない。
+
+### 実施内容
+
+- protocol: `Envelope.tools`、`MessageEvent.protocol`、`FEATURE_PROTOCOL_NOTICE`（`packages/protocol/src/events.ts`・`http.ts`）。
+- broker: 封筒の `tools` の検査、protocol の通知（`packages/broker/src/events.ts`・`http.ts`・`protocol.ts`）。
+- core: `packages/core/src/protocol-toolset.ts`（新規。道具の組、`list`・`call` の往復、主体の側の返事）、`messenger.ts`（通知の段階の `prepare`、古い broker を断る `sendEnvelope`）、`agent-messenger.ts`（`serveProtocolTools`・`sendProtocolEvent`、受けた message の振り分け）、`inbox.ts`・`event-stream.ts`・`index.ts`、`channel.ts`（知らせの文）。
+- 文書: `docs/protocol-and-library.md`「protocol の道具」、`docs/channel.md` の `unread` の行、vault の `20-protocol-definition.md` 7.0「実装で決めた形」。
+- 決めた形は `docs/protocol-and-library.md`「protocol の道具」に書いた。
+
+### テスト・検証（macOS、2026-12-31 04:24〜04:30 JST ごろ、文書を書く前の code）
+
+- build・typecheck: 終了コード 0。
+- npm test: broker 285 件、messenger 55 件、client 601 件、core 349 件、nuxt 81 件、protocol 55 件、失敗 0。
+- 追加した test: `packages/broker/test/protocol-notice.test.ts`、`packages/protocol/test/protocol-notice.test.ts`、`packages/core/test/protocol-toolset.test.ts`、`packages/client/test/protocol-tools-real.test.ts`（本物の broker、主体と受け手、MCP の client。4 件）。
+- 未実施: 古い client（0.14.6 以前）を実際に動かす test（通知の `protocol` を読み飛ばす事は code を読んで確かめただけ）。mesh（broker が複数）を通した protocol の通知。本番の broker・稼働中の client での確認（行わない決まり）。文書を書いた後の全体の test の再実行（文書だけの変更）。
+
+### 残作業・再開の手順
+
+- （古い状態、04:29 JST 時点）commit・push・PR・`board-design-wgy` への完了の報告は未実施。
+- 実施済み（2026-12-31 04:31 JST までに実施、読み取りで確認）: commit `676ca1a`（21 ファイル）。`origin`（Gitea）へ `feat/protocol-tools-52` を新規 branch として push（force なし）。約 10 秒後に GitHub の同 branch も `676ca1a`。GitHub に develop 向けの PR #53 を作成（https://github.com/unagents/agent-messenger/pull/53 。OPEN、MERGEABLE / CLEAN、head `676ca1a`、commit 3 件）。merge はしていない。
+- PR #53 は base が `release/0.14.6` の branch なので、`develop`（2033e23）に無い release の commit 2 件（684bde8、f0ca57b）も入る。本文に書いた。
+- PR #53 の本文に `Closes #52` を書いたが、作成直後の読み取りで `closingIssuesReferences` は空。紐付けは出ていない（原因は未確認。default branch は `master`、PR の向き先は `develop`）。merge で issue #52 が自動で閉じるとは扱わない。
+- この追記の commit は `676ca1a` の上に載る文書だけの commit。push の有無は `git ls-remote origin refs/heads/feat/protocol-tools-52` と local の HEAD を比べて確かめる。
+- （古い状態、commit d356dd3 の時点）`board-design-wgy` への完了の報告は未送信。
+- 送信済み（2026-12-31 04:33 JST までに実施）: agent-messenger で `board-design-wgy`（id 4fdn6vcr）へ完了の報告を送った（delivery pull、await_reply）。道具の返事は「Message sent to board-design-wgy (4fdn6vcr)」。相手が読んだかは未確認で、この追記の時点で返事は受け取っていない。
+- 報告で仰いだ判断（返事待ち）: (a) 終了条件 4 の「broker が道具の一覧・定義を保存していない」の読み。道具の id は message の封筒の一部として message と一緒に保存される（定義は保存しない）。(b) 古い client を実際に動かす test と mesh を通した test を PR #53 に足すか。(c) review・merge・release の進め方。
+- （古い状態、commit b835639 の時点の記述）文書の commit の後に再実行したのは broker の test だけ（285 件通過）。
+- 検証（最新、2026-12-31 04:36 JST までに実施、HEAD b835639、作業ツリーに変更なし）: `npm run build` 終了コード 0、`npm run typecheck` 終了コード 0、`npm test` は broker 285、messenger 55、client 601、core 349、nuxt 81、protocol 55、失敗 0。その後の PR #53 の読み取りは OPEN、MERGEABLE / CLEAN、head b835639、comment 0 件、review なし。この追記の commit は文書だけで、その後の再実行はしていない。
+- （古い状態、commit 03429b6 の時点の記述）`board-design-wgy` の返事は未受信。
+- PR #53 の読み取り（03429b6 の push の後）: OPEN、MERGEABLE / CLEAN、head 03429b6、comment 0 件、review なし。
+- `board-design-wgy` の返事を受領（送信時刻 2026-12-30T19:37:52Z、2026-12-31 04:38 JST までに読んだ）。以下は相手の報告で、こちらでは再現していない。
+  - board の側（主体）を head d356dd3 の build に繋ぎ、隔離した broker で検証して 17 / 17 通過（知らせの文、道具 `bantou-board_0-10_reply` の追加と list_changed、呼び出しと返り値、宛先でない peer の呼び出しの拒否、催促、text の返信）。
+  - 相手の未実施: 実際の Claude Code の session が途中の list_changed で増えた道具を拾って呼べるか（SDK の in-memory Client でしか確かめていない）。古い broker・古い client・mesh。
+  - 判断 (a): 利用者の言葉のとおりで、これ以上の読みは足さない（message に道具の id が載る事はそのまま）。
+  - 判断 (b)(c): 利用者の判断。相手が聞いて、同じ経路で答えを返す。未受領。
+  - 相談 1: 主体の口は `@unagents/messenger-core` の `AgentMessenger` にだけ在り、board の今の依存は `@unagents/messenger-client`。どの package に依存するか。
+  - 相談 2: board の反映は broker の release の後にする（protocol-notice の無い broker では sendProtocolEvent が BROKER_TOO_OLD で断る為）。
+- 相談への答えを送信済み（2026-12-31 04:38 JST までに実施。道具の返事は「Message sent to board-design-wgy (4fdn6vcr)」と watch の登録。相手が読んだかは未確認）。
+  - 相談 1 の答え: board は `@unagents/messenger-core` に依存する。client から `AgentMessenger` を出す変更は入れない。読み取りで確かめた根拠: `AgentMessenger` と protocol の道具の定数・型は `packages/core/src/index.ts` の `.` から出る。`packages/client/src` に `AgentMessenger` の参照は 0 件。core の dependencies は空。`npm view` の結果は core 0.14.5、client 0.13.1（repo は両方 0.14.6）。
+  - #52 の入る core の版の番号は未定（release の判断 (c) の後）。0.14.5・0.14.6 には #52 は入っていない。
+  - 相談 2 の答え: そのとおり（broker の release と反映 → board の反映）。
+- 今の待ち: (b)(c) の利用者の答え（`board-design-wgy` 経由）。それまで code の変更・merge・release はしない。
+- 未実施: PR #53 の review・merge、release、issue #52 の close。
+- 再開の手順: (1) `gh pr view 53 -R unagents/agent-messenger` で PR の状態を読む。(2) `check_messages` で `board-design-wgy` の返事を読み、指摘が在れば同じ branch で直して test を再実行する。(3) merge と release は指示を受けてから行う。
+- 範囲の外（未決）: 自分から主体へ話しかける側に道具を出す道、主体が複数の時の組と宛先、`check_messages(protocol)`、なりすましの対策。
+- 作業メモ: `wt-protocol-tools-52/.scratch-52/`（issue の写し、質疑の回答、計画）。
+
 ## 2026-12-29 04 時台 JST 追記 26（別作業の最新: branch feat/close-handover、Issue #9）: close() の引継ぎ専用 option
 
 対象: branch `feat/close-handover`、worktree `wt-close-handover`、base は `origin/develop` の 630b83f、Gitea Issue #9（OPEN）。下の追記 25 以前は別の branch（`int/broker-recovery-30`）の記録で、そのまま有効です。
