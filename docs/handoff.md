@@ -27,7 +27,14 @@
 
 ### 残作業・再開の手順
 
-- この追記の時点で、commit・push・PR・`board-design-wgy` への完了の報告は未実施。状態は `git -C wt-protocol-tools-52 status` と `git log` で確かめる。
+- （古い状態、04:29 JST 時点）commit・push・PR・`board-design-wgy` への完了の報告は未実施。
+- 実施済み（2026-12-31 04:31 JST までに実施、読み取りで確認）: commit `676ca1a`（21 ファイル）。`origin`（Gitea）へ `feat/protocol-tools-52` を新規 branch として push（force なし）。約 10 秒後に GitHub の同 branch も `676ca1a`。GitHub に develop 向けの PR #53 を作成（https://github.com/unagents/agent-messenger/pull/53 。OPEN、MERGEABLE / CLEAN、head `676ca1a`、commit 3 件）。merge はしていない。
+- PR #53 は base が `release/0.14.6` の branch なので、`develop`（2033e23）に無い release の commit 2 件（684bde8、f0ca57b）も入る。本文に書いた。
+- PR #53 の本文に `Closes #52` を書いたが、作成直後の読み取りで `closingIssuesReferences` は空。紐付けは出ていない（原因は未確認。default branch は `master`、PR の向き先は `develop`）。merge で issue #52 が自動で閉じるとは扱わない。
+- この追記の commit は `676ca1a` の上に載る文書だけの commit。push の有無は `git ls-remote origin refs/heads/feat/protocol-tools-52` と local の HEAD を比べて確かめる。
+- `board-design-wgy` への完了の報告は、この追記の commit の時点で未送信（push の後に agent-messenger で送る）。送信の記録がこの節に無ければ、`board-design-wgy` に届いているかを確かめ、届いていなければ送る。
+- 未実施: PR #53 の review・merge、release、issue #52 の close。
+- 再開の手順: (1) `gh pr view 53 -R unagents/agent-messenger` で PR の状態を読む。(2) `check_messages` で `board-design-wgy` の返事を読み、指摘が在れば同じ branch で直して test を再実行する。(3) merge と release は指示を受けてから行う。
 - 範囲の外（未決）: 自分から主体へ話しかける側に道具を出す道、主体が複数の時の組と宛先、`check_messages(protocol)`、なりすましの対策。
 - 作業メモ: `wt-protocol-tools-52/.scratch-52/`（issue の写し、質疑の回答、計画）。
 
