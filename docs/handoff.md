@@ -32,7 +32,10 @@
 - PR #53 は base が `release/0.14.6` の branch なので、`develop`（2033e23）に無い release の commit 2 件（684bde8、f0ca57b）も入る。本文に書いた。
 - PR #53 の本文に `Closes #52` を書いたが、作成直後の読み取りで `closingIssuesReferences` は空。紐付けは出ていない（原因は未確認。default branch は `master`、PR の向き先は `develop`）。merge で issue #52 が自動で閉じるとは扱わない。
 - この追記の commit は `676ca1a` の上に載る文書だけの commit。push の有無は `git ls-remote origin refs/heads/feat/protocol-tools-52` と local の HEAD を比べて確かめる。
-- `board-design-wgy` への完了の報告は、この追記の commit の時点で未送信（push の後に agent-messenger で送る）。送信の記録がこの節に無ければ、`board-design-wgy` に届いているかを確かめ、届いていなければ送る。
+- （古い状態、commit d356dd3 の時点）`board-design-wgy` への完了の報告は未送信。
+- 送信済み（2026-12-31 04:33 JST までに実施）: agent-messenger で `board-design-wgy`（id 4fdn6vcr）へ完了の報告を送った（delivery pull、await_reply）。道具の返事は「Message sent to board-design-wgy (4fdn6vcr)」。相手が読んだかは未確認で、この追記の時点で返事は受け取っていない。
+- 報告で仰いだ判断（返事待ち）: (a) 終了条件 4 の「broker が道具の一覧・定義を保存していない」の読み。道具の id は message の封筒の一部として message と一緒に保存される（定義は保存しない）。(b) 古い client を実際に動かす test と mesh を通した test を PR #53 に足すか。(c) review・merge・release の進め方。
+- 検証の補足: 文書の commit の後に再実行したのは broker の test だけ（285 件通過）。他の package は文書を書く前の code での実行結果。
 - 未実施: PR #53 の review・merge、release、issue #52 の close。
 - 再開の手順: (1) `gh pr view 53 -R unagents/agent-messenger` で PR の状態を読む。(2) `check_messages` で `board-design-wgy` の返事を読み、指摘が在れば同じ branch で直して test を再実行する。(3) merge と release は指示を受けてから行う。
 - 範囲の外（未決）: 自分から主体へ話しかける側に道具を出す道、主体が複数の時の組と宛先、`check_messages(protocol)`、なりすましの対策。
