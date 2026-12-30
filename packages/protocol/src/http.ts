@@ -143,6 +143,12 @@ export interface Envelope {
   version?: string;
   /** Tool name for `call` / `call_result` (required there). `ENVELOPE_TOOL_PATTERN`. */
   tool?: string;
+  /**
+   * Tool ids the sender (the subject of `protocol`) puts on an `event` (#52). Only with `kind: "event"`; not empty,
+   * no duplicates, each `ENVELOPE_TOOL_PATTERN`. The broker stores it as is and turns the notice of this message
+   * into a protocol notice (`MessageEvent.protocol`); it does not put the ids or any definition on the notice.
+   */
+  tools?: string[];
   /** Present (`true`) only when a `call_result` is an error. */
   error?: true;
 }
@@ -154,6 +160,8 @@ export const ENVELOPE_TOOL_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 export const ENVELOPE_MAX_BYTES = 1024;
 /** `features` entry in `/health` of a broker that carries envelopes. */
 export const FEATURE_ENVELOPE = "envelope";
+/** `features` entry in `/health` of a broker that keeps `Envelope.tools` and sends protocol notices (`MessageEvent.protocol`, #52). */
+export const FEATURE_PROTOCOL_NOTICE = "protocol-notice";
 /** Error `code` when `/send-message` has a bad envelope. */
 export const INVALID_ENVELOPE = "INVALID_ENVELOPE" as const;
 

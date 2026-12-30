@@ -74,7 +74,14 @@ export class EventHub {
   notify(m: Message): void {
     const conn = this.conns.get(m.to_id);
     if (!conn) return;
-    if (this.write(m.to_id, conn, { type: "message", message_id: m.id, mode: m.mode ?? "pull", from_id: m.from_id, from_name: m.from_name })) {
+    // protocol notice (#52): an event whose envelope carries tools. The notice names the protocol and its subject
+    // (the sender of the message), nothing else: no tool ids, no definitions.
+    const env = m.envelope;
+    const protocol =
+      env && env.kind === "event" && env.tools?.length
+        ? { name: env.protocol, ...(env.version ? { version: env.version } : {}), subject_id: m.from_id, subject_name: m.from_name }
+        : undefined;
+    if (this.write(m.to_id, conn, { type: "message", message_id: m.id, mode: m.mode ?? "pull", from_id: m.from_id, from_name: m.from_name, ...(protocol ? { protocol } : {}) })) {
       this.handlers?.markDelivered(m);
     }
   }

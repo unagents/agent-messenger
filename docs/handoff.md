@@ -1,5 +1,36 @@
 # handoff
 
+## 2026-12-31 04:29 JST 追記 27（別作業の最新: branch feat/protocol-tools-52、GitHub issue unagents/agent-messenger #52）: protocol の道具
+
+対象: branch `feat/protocol-tools-52`、worktree `wt-protocol-tools-52`、base は `release/0.14.6` の f0ca57b。下の追記 26 以前は別の branch の記録で、そのまま有効です。
+
+### 指示
+
+- 依頼元は peer `board-design-wgy`（bantou-board の設計の session。利用者の指示で送られた）。質疑・計画の変更・完了の報告は agent-messenger で `board-design-wgy` へ送る。利用者には振らない。
+- 仕様の正本は vault の `20_Project/16_tools/10_agent-messenger/changes/protocol-tools/`（`30-decisions.md` 0.3、`20-protocol-definition.md` 7.0）。
+- 本番の broker と稼働中の client は変えない。範囲の外（未決）は作らない。
+
+### 実施内容
+
+- protocol: `Envelope.tools`、`MessageEvent.protocol`、`FEATURE_PROTOCOL_NOTICE`（`packages/protocol/src/events.ts`・`http.ts`）。
+- broker: 封筒の `tools` の検査、protocol の通知（`packages/broker/src/events.ts`・`http.ts`・`protocol.ts`）。
+- core: `packages/core/src/protocol-toolset.ts`（新規。道具の組、`list`・`call` の往復、主体の側の返事）、`messenger.ts`（通知の段階の `prepare`、古い broker を断る `sendEnvelope`）、`agent-messenger.ts`（`serveProtocolTools`・`sendProtocolEvent`、受けた message の振り分け）、`inbox.ts`・`event-stream.ts`・`index.ts`、`channel.ts`（知らせの文）。
+- 文書: `docs/protocol-and-library.md`「protocol の道具」、`docs/channel.md` の `unread` の行、vault の `20-protocol-definition.md` 7.0「実装で決めた形」。
+- 決めた形は `docs/protocol-and-library.md`「protocol の道具」に書いた。
+
+### テスト・検証（macOS、2026-12-31 04:24〜04:30 JST ごろ、文書を書く前の code）
+
+- build・typecheck: 終了コード 0。
+- npm test: broker 285 件、messenger 55 件、client 601 件、core 349 件、nuxt 81 件、protocol 55 件、失敗 0。
+- 追加した test: `packages/broker/test/protocol-notice.test.ts`、`packages/protocol/test/protocol-notice.test.ts`、`packages/core/test/protocol-toolset.test.ts`、`packages/client/test/protocol-tools-real.test.ts`（本物の broker、主体と受け手、MCP の client。4 件）。
+- 未実施: 古い client（0.14.6 以前）を実際に動かす test（通知の `protocol` を読み飛ばす事は code を読んで確かめただけ）。mesh（broker が複数）を通した protocol の通知。本番の broker・稼働中の client での確認（行わない決まり）。文書を書いた後の全体の test の再実行（文書だけの変更）。
+
+### 残作業・再開の手順
+
+- この追記の時点で、commit・push・PR・`board-design-wgy` への完了の報告は未実施。状態は `git -C wt-protocol-tools-52 status` と `git log` で確かめる。
+- 範囲の外（未決）: 自分から主体へ話しかける側に道具を出す道、主体が複数の時の組と宛先、`check_messages(protocol)`、なりすましの対策。
+- 作業メモ: `wt-protocol-tools-52/.scratch-52/`（issue の写し、質疑の回答、計画）。
+
 ## 2026-12-29 04 時台 JST 追記 26（別作業の最新: branch feat/close-handover、Issue #9）: close() の引継ぎ専用 option
 
 対象: branch `feat/close-handover`、worktree `wt-close-handover`、base は `origin/develop` の 630b83f、Gitea Issue #9（OPEN）。下の追記 25 以前は別の branch（`int/broker-recovery-30`）の記録で、そのまま有効です。

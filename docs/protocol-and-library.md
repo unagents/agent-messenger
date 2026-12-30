@@ -22,6 +22,59 @@
 - `list_peers(protocol, version?)` で話せる相手を探し、`get_protocol(name)` で定義を読み、`send_message(meta: {protocol, version})` で従う protocol を付けて送る。受け側の表示に `Protocol: name@version` が付き、自分の宣言と版が違えば mismatch が示され、返信の結果に警告が付く。
 - 0.9 の broker では `set_protocol` / `list_peers(protocol)` が `BROKER_UNSUPPORTED` になる（0.10.0 以上が必要）。meta 無しの送受信は従来どおり。
 
+## protocol の道具（issue #52。未 release）
+
+protocol の主体（その protocol を担う側。`set_protocol` 済みの program）が message に道具の id を載せて送ると、受け手の session に、その道具が自動で出る。受け手は `set_protocol` しない。broker は道具の定義を取りに行かず、運ばない。
+
+流れ:
+
+1. 主体が `sendProtocolEvent({ to, message, protocol, version?, tools })` で送る。封筒は `kind: "event"` で、`tools`（道具の id の配列）が付く。
+2. broker は、その message の通知（`/events` の `message` の行）に `protocol: { name, version?, subject_id, subject_name }` を付ける（protocol の通知）。主体 = 送り手。通知に道具の id と定義は載せない。`protocol` の無い行は普通の通知。
+3. 受け手の client は、protocol の通知を受けた時点で（message を取りに行く前に）、主体へ `kind: "list"` の message を送り、`list_result` を待つ（既定 5 秒。`DEFAULT_LIST_TIMEOUT_MS`）。
+4. 受け手の client は message を取り、封筒の `tools` に在る id の道具だけを道具の組に足し、`notifications/tools/list_changed` を出す。その後で未読の知らせを出す。
+5. 知らせの文は `未読 N 件（…）。protocol <名前> の道具（<道具の名前>・…）で確かめる`。道具が 1 つも足せなかった時は、今までと同じ `…。check_messages で読む`（理由は log に出る）。本文は今までと同じく `check_messages` で読める。
+6. session が道具を呼ぶと、`kind: "call"`・`tool: <道具の id>` の message が主体へ送られ、主体の `call_result` の本文が、そのまま道具の返り値になる（既定 60 秒。`DEFAULT_CALL_TIMEOUT_MS`。時間切れは `PROTOCOL_CALL_TIMEOUT` の error。遅れて届いた `call_result` は普通の message として残る）。
+
+項目の形:
+
+| 置き場 | 形 |
+|---|---|
+| 封筒（`Envelope`）の `tools` | 道具の id の配列。`kind: "event"` の時だけ。空でない・重複なし・各 id は `ENVELOPE_TOOL_PATTERN` |
+| 通知（`MessageEvent`）の `protocol` | `{ name, version?, subject_id, subject_name }`。形の崩れた値は読み捨て、普通の通知として読む |
+| `/health` の `features` | `"protocol-notice"`（`FEATURE_PROTOCOL_NOTICE`） |
+| `list` の本文 | `{}`（主体が出す道具の全部）か `{ "tools": ["<id>", …] }`（その id だけ） |
+| `list_result` の本文 | `{ "tools": [{ "name", "description", "inputSchema" }, …] }`。封筒の `reply_to` = `list` の `id` |
+| `call` の本文 | 引数の JSON（`server` を除く）。封筒の `tool` = 道具の id |
+| `call_result` の本文 | 返り値の文。封筒の `reply_to` = `call` の `id`。失敗は `error: true` |
+
+道具の名前と組:
+
+- session に出る名前は `<protocol>_<major>-<minor>_<道具の id>`（例: `demo` の `1.2.0` の `status` → `demo_1-2_status`）。封筒に版が無い時は `<protocol>_<道具の id>`。
+- 組は protocol と major.minor ごと。同じ組の 2 通目の message は、まだ無い道具だけを足す。在る道具の定義は変えない。
+- 定義に `server` の引数が在る道具、名前が 64 文字を超える道具、別の組と名前が重なる道具は、組に足さない（log に出る）。
+- 出る道具の引数には、任意の `server`（呼び出しを送る先の peer）が足される。省けば主体へ送る。
+- 求めた相手ではない peer からの `list_result`・`call_result` は、返事として受け取らない。
+
+主体の側の口（`AgentMessenger`）:
+
+```ts
+const off = messenger.serveProtocolTools("demo", [
+  { name: "status", description: "…", inputSchema: { type: "object", properties: { task: { type: "string" } } },
+    handler: (args, from) => `status of ${args.task}: open` },
+]);
+await messenger.sendProtocolEvent({ to: "peer", message: "task 7 changed", protocol: "demo", version: "1.2.0", tools: ["status"] });
+```
+
+- `serveProtocolTools` は `list` と `call` に返事を返す（その message は ack し、未読に出さない）。`handler` の返り値は文字列か `{ content, isError? }`。無い道具の `call` には `PROTOCOL_TOOL_UNKNOWN` を `error: true` で返す。
+- `sendProtocolEvent` の `tools` が空なら `INVALID_ARGUMENT`。
+
+古い物が混ざった時:
+
+- broker の `/health` の `features` に `protocol-notice` が無い時、`sendProtocolEvent` は送らずに `BROKER_TOO_OLD` で断る（古い broker は封筒の `tools` を黙って落とすため）。broker に届かない時は `BROKER_UNREACHABLE`。普通の message は今までと同じに送れる。
+- 受け手が古い client の時、通知の `protocol` は読まれず、道具は出ない。今までと同じ未読の知らせになり、本文は `check_messages` で読める。これは 0.14.6 の `decodeEvent` の code を読んで確かめた事で、古い client を実際に動かす test は無い。
+
+この issue で作っていない物（未決）: 自分から主体へ話しかける側に道具を出す道、同じ protocol の主体が複数 在る時の組と宛先、`check_messages(protocol)`、なりすましの対策。
+
 ## ライブラリと Nuxt module（0.8.0〜）
 
 ツール定義と受信処理は stdio MCP から切り離してライブラリとして使える。stdio の挙動（ツール一覧・文言・instructions・capabilities）とは golden fixture で一致を確認している。

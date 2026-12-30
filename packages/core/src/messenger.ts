@@ -1,6 +1,7 @@
 import { NAME_TAKEN } from "@unagents/messenger-protocol";
-import type { MessageMeta, PeerScope, StreamError, StreamHandlers, StreamState, UnwatchResponse, WatchResponse } from "@unagents/messenger-protocol";
+import type { Envelope, MessageMeta, PeerScope, StreamError, StreamHandlers, StreamState, UnwatchResponse, WatchResponse } from "@unagents/messenger-protocol";
 import { createBrokerClient } from "./broker.js";
+import { createProtocolTools, type ProtocolTools } from "./protocol-toolset.js";
 import { isBroker, startLocalBroker } from "./broker-start.js";
 import type { BrokerInfo } from "./broker-info.js";
 import type { BrokerClient } from "./broker.js";
@@ -166,6 +167,12 @@ export interface MessengerClient {
   unwatchPeer(to: string): Promise<UnwatchResponse>;
   /** @internal AgentMessenger.redeliverKept: hand the messages left unread by the events to them again (form 106). */
   redeliverKept(): Promise<void>;
+  /** @internal protocol tools (#52): hand one kept message to the events again (its tools are in the set now). */
+  redeliverOne(id: number): Promise<void>;
+  /** @internal protocol tools (#52): the sets of this client and the tools it serves. */
+  protocolTools: ProtocolTools;
+  /** @internal protocol tools (#52): one pull message with an envelope, sent as it is. */
+  sendEnvelope(to: string, text: string, envelope: Envelope): Promise<SendResult>;
 }
 
 /** The link as the host sees it (design 5.2). `failed`: the automatic re-registration lost the name (形72). */
@@ -323,6 +330,14 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
   let streamGen = 0;
 
   const handlers = options.streamHandlers ?? {};
+  /** protocol tools (#52): the sets of this client and the tools it serves. Requests go out as pull messages with an envelope. */
+  const protocolTools: ProtocolTools = createProtocolTools({
+    send: async (to, text, envelope) => {
+      const r = (await sendMode(to, text, "pull", undefined, envelope)) as unknown as { to_id?: unknown } | undefined;
+      return r && typeof r.to_id === "string" ? { to_id: r.to_id } : undefined;
+    },
+    log,
+  });
   /** startup step 6: watches the stream state until the first hello */
   let startWatch: ((s: StreamState, e?: StreamError) => void) | null = null;
   const stream = createEventStream({
@@ -343,6 +358,14 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
         } catch (e) {
           log(`onEvent failed: ${errorMessage(e)}`);
         }
+      }
+      // a protocol notice (#52): the tools are arranged with the subject at the notice, before the message is fetched.
+      // Not awaited: the subject's answer (list_result) comes as a notice on this same stream
+      if (ev.protocol) {
+        const p = ev.protocol;
+        void protocolTools
+          .prepare({ protocol: p.name, ...(p.version !== undefined ? { version: p.version } : {}), subject: p.subject_id })
+          .catch((e) => log(`protocol tools: prepare failed: ${errorMessage(e)}`));
       }
       await fetchMessages();
     },
@@ -869,12 +892,13 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     return peer.id;
   }
 
-  async function sendMode(to: string, text: string, mode: "pull" | "push" | "ping", meta?: MessageMeta): Promise<SendResult> {
+  async function sendMode(to: string, text: string, mode: "pull" | "push" | "ping", meta?: MessageMeta, envelope?: Envelope): Promise<SendResult> {
     // a closed client sends nothing: the id is still known here after the unregister (Issue #36)
     if (closed) throw hinted(CLOSED, "client closed");
     const id = requireRegistered();
     if (mode === "ping" && typeof text !== "string") throw hinted(INVALID_ARGUMENT, `ping subject must be a string (got ${typeof text})`);
-    const plan = mode === "ping" ? { text, meta, warning: undefined } : planOutgoing(protocols, to, text, meta);
+    // a message with an envelope goes out as it is (no protocol tag added, #52)
+    const plan = mode === "ping" || envelope !== undefined ? { text, meta, warning: undefined } : planOutgoing(protocols, to, text, meta);
     // refuse a too-long push before sending, so an old broker without the check never gets it
     const tooLong = pushBodyError(mode, plan.text);
     if (tooLong !== undefined) throw Object.assign(new Error(`Failed to send: ${tooLong}`), { code: PUSH_BODY_TOO_LONG });
@@ -886,6 +910,7 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
         text: plan.text,
         mode,
         ...(plan.meta === undefined ? {} : { meta: plan.meta }),
+        ...(envelope === undefined ? {} : { envelope }),
       })
       .then((a) => {
         // a 2xx that is not an answer of the protocol is not a success (Issue #36)
@@ -1071,6 +1096,20 @@ export function createMessengerClient(options: MessengerClientOptions = {}): Mes
     onMessage: inbox.onMessage,
     onAcked: (fn) => inbox.onAcked(fn),
     redeliverKept: () => inbox.redeliverKept(),
+    redeliverOne: (id) => inbox.redeliverOne(id),
+    protocolTools,
+    sendEnvelope: async (to, text, envelope) => {
+      // an older broker drops `tools` without a word (unknown envelope key): the receiver would get an ordinary
+      // message and no tool. Refused here instead, before anything is sent (#52)
+      if (envelope.tools !== undefined) {
+        const h = await broker.health();
+        if (!h) throw new CodedError(`${BROKER_UNREACHABLE}: Broker at ${broker.getUrl()} is not reachable`, BROKER_UNREACHABLE);
+        if (!(h.features ?? []).includes("protocol-notice")) {
+          throw new CodedError(`${BROKER_TOO_OLD}: broker at ${broker.getUrl()} does not send protocol notices (no protocol-notice in /health features; upgrade it)`, BROKER_TOO_OLD);
+        }
+      }
+      return sendMode(to, text, "pull", undefined, envelope);
+    },
     streamState: () => ({ state: stream.state(), error: stream.error() }),
     linkState: () => ({ ...link }),
     watchPeer: (to) => postWatch(broker, { id: requireRegistered(), target: to }),

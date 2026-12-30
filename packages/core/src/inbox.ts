@@ -18,6 +18,8 @@ export interface InboundMessage extends Message {
   protocol_line?: string;
   /** The channel meta `protocol_warning` (design 3.4): the version mismatch, decided with `protocol_line`. */
   protocol_warning?: string;
+  /** Names (as shown in the tool set) of the protocol tools this message offers that are in the set now (#52). */
+  protocol_tools?: string[];
 }
 
 /** The host's way to reach the conversation (stdio: session socket, then channel notification). */
@@ -66,6 +68,11 @@ export interface Inbox {
    * handlers again — attach keeps them before the channel is confirmed and gives them out after it.
    */
   redeliverKept(): Promise<void>;
+  /**
+   * @internal (AgentMessenger, protocol tools #52): hand one message a handler left unread to the handlers again —
+   * a protocol message is kept until its tools are in the set, then given out. Not kept (any more): nothing happens.
+   */
+  redeliverOne(id: number): Promise<void>;
   /** Stop polling and dispatching (the client is closing). Pending work ends at its next step. */
   stop(): void;
   /**
@@ -770,6 +777,13 @@ export function createInbox(opts: {
     await dispatch();
   }
 
+  async function redeliverOne(id: number): Promise<void> {
+    while (dispatching) await running;
+    if (!kept.has(id) || handlers.length === 0 || stopped) return;
+    kept.delete(id);
+    await dispatch();
+  }
+
   function stop() {
     stopped = true;
     clearRetry();
@@ -798,5 +812,5 @@ export function createInbox(opts: {
     return () => void switchListeners.delete(fn);
   }
 
-  return { poll, checkMessages, onMessage, carryOver, redeliverKept, stop, restore, onAcked, onBrokerSwitch };
+  return { poll, checkMessages, onMessage, carryOver, redeliverKept, redeliverOne, stop, restore, onAcked, onBrokerSwitch };
 }

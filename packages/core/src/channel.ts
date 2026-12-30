@@ -30,8 +30,11 @@ export function confirmEvent(token: string): ChannelEvent {
 export function unreadEvent(latest: InboundMessage, count: number, seq?: number): ChannelEvent {
   const from = latest.from_name || latest.from_id;
   const notice = seq === undefined ? "" : `・通知 ${seq}`;
+  // protocol tools (#52, UD18): the message offers tools that are in the set now -> point at them, not at check_messages
+  const tools = latest.protocol_tools ?? [];
+  const how = tools.length > 0 ? `protocol ${latest.envelope?.protocol ?? latest.meta?.protocol ?? ""} の道具（${tools.join("・")}）で確かめる` : "check_messages で読む";
   return {
-    content: `未読 ${count} 件（最新 #${latest.id}・${from}${notice}）。check_messages で読む`,
+    content: `未読 ${count} 件（最新 #${latest.id}・${from}${notice}）。${how}`,
     meta: channelMeta({ kind: "unread", count, latest_id: latest.id, seq, from_name: latest.from_name, from_id: latest.from_id, protocol: latest.meta?.protocol, protocol_warning: latest.protocol_warning }),
   };
 }

@@ -31,6 +31,22 @@ import type { Logger } from "./resolve.js";
 
 // --- ndjson decode (copy of protocol/src/events.ts) ---
 
+/** The `protocol` of a message event (#52): present and well formed = a protocol notice; else an ordinary notice. */
+function protocolOf(p: unknown): { protocol?: NonNullable<MessageEvent["protocol"]> } {
+  if (typeof p !== "object" || p === null || Array.isArray(p)) return {};
+  const { name, version, subject_id, subject_name } = p as Record<string, unknown>;
+  if (typeof name !== "string" || name === "") return {};
+  if (typeof subject_id !== "string" || subject_id === "") return {};
+  return {
+    protocol: {
+      name,
+      ...(typeof version === "string" && version !== "" ? { version } : {}),
+      subject_id,
+      subject_name: typeof subject_name === "string" ? subject_name : "",
+    },
+  };
+}
+
 export class EventDecodeError extends Error {
   constructor(
     message: string,
@@ -72,7 +88,7 @@ export function decodeEvent(line: string): StreamEvent {
       if (typeof v.mode !== "string" || !MESSAGE_MODES.includes(v.mode)) bad("mode");
       if (typeof v.from_id !== "string") bad("from_id");
       if (typeof v.from_name !== "string") bad("from_name");
-      return { type: "message", message_id: v.message_id as number, mode: v.mode as MessageMode, from_id: v.from_id as string, from_name: v.from_name as string };
+      return { type: "message", message_id: v.message_id as number, mode: v.mode as MessageMode, from_id: v.from_id as string, from_name: v.from_name as string, ...protocolOf(v.protocol) };
     case "keepalive":
       return { type: "keepalive" };
     case "bye":

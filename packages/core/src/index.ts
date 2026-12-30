@@ -32,3 +32,5 @@ export { CALL_CANCELLED } from "./tools/toolset.js";
 export type { ToolSet } from "./tools/toolset.js";
 export { CHANNEL_UNCONFIRMED } from "./channel.js";
 export type { ToolRegistry } from "./tools/types.js";
+export { DEFAULT_CALL_TIMEOUT_MS, DEFAULT_LIST_TIMEOUT_MS, PROTOCOL_CALL_FAILED, PROTOCOL_CALL_TIMEOUT, PROTOCOL_TOOL_UNKNOWN } from "./protocol-toolset.js";
+export type { ProtocolToolDefinition, ServedProtocolTool } from "./protocol-toolset.js";

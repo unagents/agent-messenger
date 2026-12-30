@@ -11,7 +11,7 @@ import {
   type H3Event,
 } from "h3";
 import type { BrokerErrorResponse, BrokerPostRoute, HealthResponse, ProtocolRoute, RelayMessagesRequest, WatchRoute } from "@unagents/messenger-protocol";
-import { BROKER_POST_ROUTES, EVENTS_ROUTE, FEATURE_ENVELOPE, FEATURE_EVENTS, HEALTH_ROUTE, MESH_SYNC_ROUTE, PROTOCOL_ROUTES, RELAY_ROUTE, WATCH_ROUTES } from "@unagents/messenger-protocol";
+import { BROKER_POST_ROUTES, EVENTS_ROUTE, FEATURE_ENVELOPE, FEATURE_EVENTS, FEATURE_PROTOCOL_NOTICE, HEALTH_ROUTE, MESH_SYNC_ROUTE, PROTOCOL_ROUTES, RELAY_ROUTE, WATCH_ROUTES } from "@unagents/messenger-protocol";
 import { BadRequestError } from "./handlers.js";
 import type { EventHub } from "./events.js";
 import type { BrokerHandlers } from "./handlers.js";
@@ -55,7 +55,8 @@ export function createBrokerApp(opts: HttpAppOptions): App {
     ...(opts.fallback ? { fallback: true as const } : {}),
     ...(opts.mesh ? { mesh: true as const } : {}),
     // envelope (0.14.0) is always carried; events only when the hub is on
-    features: opts.events ? [FEATURE_EVENTS, FEATURE_ENVELOPE] : [FEATURE_ENVELOPE],
+    // protocol notices go out on /events, so the feature is reported only with it
+    features: opts.events ? [FEATURE_EVENTS, FEATURE_ENVELOPE, FEATURE_PROTOCOL_NOTICE] : [FEATURE_ENVELOPE],
   })));
 
   if (opts.events) {
