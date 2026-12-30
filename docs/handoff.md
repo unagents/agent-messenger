@@ -35,7 +35,9 @@
 - （古い状態、commit d356dd3 の時点）`board-design-wgy` への完了の報告は未送信。
 - 送信済み（2026-12-31 04:33 JST までに実施）: agent-messenger で `board-design-wgy`（id 4fdn6vcr）へ完了の報告を送った（delivery pull、await_reply）。道具の返事は「Message sent to board-design-wgy (4fdn6vcr)」。相手が読んだかは未確認で、この追記の時点で返事は受け取っていない。
 - 報告で仰いだ判断（返事待ち）: (a) 終了条件 4 の「broker が道具の一覧・定義を保存していない」の読み。道具の id は message の封筒の一部として message と一緒に保存される（定義は保存しない）。(b) 古い client を実際に動かす test と mesh を通した test を PR #53 に足すか。(c) review・merge・release の進め方。
-- 検証の補足: 文書の commit の後に再実行したのは broker の test だけ（285 件通過）。他の package は文書を書く前の code での実行結果。
+- （古い状態、commit b835639 の時点の記述）文書の commit の後に再実行したのは broker の test だけ（285 件通過）。
+- 検証（最新、2026-12-31 04:36 JST までに実施、HEAD b835639、作業ツリーに変更なし）: `npm run build` 終了コード 0、`npm run typecheck` 終了コード 0、`npm test` は broker 285、messenger 55、client 601、core 349、nuxt 81、protocol 55、失敗 0。その後の PR #53 の読み取りは OPEN、MERGEABLE / CLEAN、head b835639、comment 0 件、review なし。この追記の commit は文書だけで、その後の再実行はしていない。
+- `board-design-wgy` の返事: 上の検証の後の `check_messages` でも「No new messages」。返事は未受信。
 - 未実施: PR #53 の review・merge、release、issue #52 の close。
 - 再開の手順: (1) `gh pr view 53 -R unagents/agent-messenger` で PR の状態を読む。(2) `check_messages` で `board-design-wgy` の返事を読み、指摘が在れば同じ branch で直して test を再実行する。(3) merge と release は指示を受けてから行う。
 - 範囲の外（未決）: 自分から主体へ話しかける側に道具を出す道、主体が複数の時の組と宛先、`check_messages(protocol)`、なりすましの対策。
