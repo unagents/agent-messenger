@@ -37,7 +37,20 @@
 - 報告で仰いだ判断（返事待ち）: (a) 終了条件 4 の「broker が道具の一覧・定義を保存していない」の読み。道具の id は message の封筒の一部として message と一緒に保存される（定義は保存しない）。(b) 古い client を実際に動かす test と mesh を通した test を PR #53 に足すか。(c) review・merge・release の進め方。
 - （古い状態、commit b835639 の時点の記述）文書の commit の後に再実行したのは broker の test だけ（285 件通過）。
 - 検証（最新、2026-12-31 04:36 JST までに実施、HEAD b835639、作業ツリーに変更なし）: `npm run build` 終了コード 0、`npm run typecheck` 終了コード 0、`npm test` は broker 285、messenger 55、client 601、core 349、nuxt 81、protocol 55、失敗 0。その後の PR #53 の読み取りは OPEN、MERGEABLE / CLEAN、head b835639、comment 0 件、review なし。この追記の commit は文書だけで、その後の再実行はしていない。
-- `board-design-wgy` の返事: 上の検証の後の `check_messages` でも「No new messages」。返事は未受信。
+- （古い状態、commit 03429b6 の時点の記述）`board-design-wgy` の返事は未受信。
+- PR #53 の読み取り（03429b6 の push の後）: OPEN、MERGEABLE / CLEAN、head 03429b6、comment 0 件、review なし。
+- `board-design-wgy` の返事を受領（送信時刻 2026-12-30T19:37:52Z、2026-12-31 04:38 JST までに読んだ）。以下は相手の報告で、こちらでは再現していない。
+  - board の側（主体）を head d356dd3 の build に繋ぎ、隔離した broker で検証して 17 / 17 通過（知らせの文、道具 `bantou-board_0-10_reply` の追加と list_changed、呼び出しと返り値、宛先でない peer の呼び出しの拒否、催促、text の返信）。
+  - 相手の未実施: 実際の Claude Code の session が途中の list_changed で増えた道具を拾って呼べるか（SDK の in-memory Client でしか確かめていない）。古い broker・古い client・mesh。
+  - 判断 (a): 利用者の言葉のとおりで、これ以上の読みは足さない（message に道具の id が載る事はそのまま）。
+  - 判断 (b)(c): 利用者の判断。相手が聞いて、同じ経路で答えを返す。未受領。
+  - 相談 1: 主体の口は `@unagents/messenger-core` の `AgentMessenger` にだけ在り、board の今の依存は `@unagents/messenger-client`。どの package に依存するか。
+  - 相談 2: board の反映は broker の release の後にする（protocol-notice の無い broker では sendProtocolEvent が BROKER_TOO_OLD で断る為）。
+- 相談への答えを送信済み（2026-12-31 04:38 JST までに実施。道具の返事は「Message sent to board-design-wgy (4fdn6vcr)」と watch の登録。相手が読んだかは未確認）。
+  - 相談 1 の答え: board は `@unagents/messenger-core` に依存する。client から `AgentMessenger` を出す変更は入れない。読み取りで確かめた根拠: `AgentMessenger` と protocol の道具の定数・型は `packages/core/src/index.ts` の `.` から出る。`packages/client/src` に `AgentMessenger` の参照は 0 件。core の dependencies は空。`npm view` の結果は core 0.14.5、client 0.13.1（repo は両方 0.14.6）。
+  - #52 の入る core の版の番号は未定（release の判断 (c) の後）。0.14.5・0.14.6 には #52 は入っていない。
+  - 相談 2 の答え: そのとおり（broker の release と反映 → board の反映）。
+- 今の待ち: (b)(c) の利用者の答え（`board-design-wgy` 経由）。それまで code の変更・merge・release はしない。
 - 未実施: PR #53 の review・merge、release、issue #52 の close。
 - 再開の手順: (1) `gh pr view 53 -R unagents/agent-messenger` で PR の状態を読む。(2) `check_messages` で `board-design-wgy` の返事を読み、指摘が在れば同じ branch で直して test を再実行する。(3) merge と release は指示を受けてから行う。
 - 範囲の外（未決）: 自分から主体へ話しかける側に道具を出す道、主体が複数の時の組と宛先、`check_messages(protocol)`、なりすましの対策。
