@@ -1,6 +1,44 @@
 # handoff
 
-## 2026-12-31 07:30 JST 追記 30（最新: branch feat/protocol-tools-52、issue #52、PR #53）: 返事の受領、再 review、`initialize` 前の `list_changed` の修正
+## 2026-12-31 07:35 JST 追記 31（最新: issue #52、PR #53）: PR #53 を develop へ merge、minor を issue #54 に起票、release は範囲の返事待ち
+
+対象: branch `feat/protocol-tools-52`、worktree `wt-protocol-tools-52`。下の追記 30 の「未実施」のうち、merge と minor の扱いは済んだ。この追記が最新です。
+
+### 実施内容・確認できた事実
+
+- 追記 30 の commit は 301e384 で、`origin` の `feat/protocol-tools-52` へ push 済み（local と remote の SHA が一致）。
+- merge の前の読み取り: PR #53 は OPEN、MERGEABLE / CLEAN、head 301e384。Gitea と GitHub の `develop` はどちらも 2033e23。Gitea に open の PR は無い。
+- merge（2026-12-30T22:31Z）: merge commit 7518e47（親は 2033e23 と 301e384、tree は 301e384 と同じ。`git commit-tree` で作った）を `origin`（Gitea）の `develop` へ force なしで push した。約 30 秒後の読み取りで GitHub の `develop` も 7518e47、PR #53 は MERGED（mergedAt 2026-12-30T22:31:06Z）。
+- GitHub の側で merge しなかった理由: この worktree の remote は Gitea だけで、`develop` の過去の merge commit は Gitea の PR の形。GitHub の branch は Gitea への push の後に同じ SHA になる。
+- `develop` には release 0.14.6 の commit 2 件（684bde8、f0ca57b）も入った（PR #53 の本文に記載済み）。
+- issue #52 は merge の後も OPEN（自動では閉じなかった）。close はしていない。
+- minor の D・E・G・H と test の不足は GitHub の issue #54 に起票した（https://github.com/unagents/agent-messenger/issues/54 ）。PR #53 では直していない。
+- npm の読み取り: `npm whoami` は tamamushi。`@unagents/messenger-core`・`-broker`・`-protocol` の latest は 0.14.5。
+
+### テスト・検証
+
+- merge commit の tree は 301e384 と同じ（`git diff --quiet` で確認）。301e384 の検証は追記 30 のとおり（code は 1b8750e + `stdio.ts` の修正で、その後は文書だけ）。merge の後に test は再実行していない。
+
+### 未実施・残作業
+
+- release（版の番号と出す package は未定。npm publish はしていない）。`board-design-wgy` へ範囲の案を送って答えを仰ぐ。（古い状態、commit 4ab02eb の時点）未送信。
+  - 送信済み（4ab02eb の push の後に実施）: agent-messenger で `board-design-wgy`（id 4fdn6vcr）へ、merge の報告と質問 3 件（release の範囲の案と client の tarball の要否、npm publish まで進めて良いか、issue #52 を閉じる時期）を送った（delivery pull、await_reply）。道具の返事は「Message sent to board-design-wgy (4fdn6vcr)」と watch の登録。相手が読んだかは未確認で、返事は未受領。答えを受けるまで版上げ・publish・issue #52 の close はしない。
+  - 案: 版は 0.14.7。protocol・broker・core・nuxt を npm へ publish（release 0.14.5 と同じ形）。client は公開せず、要るなら tarball の private 配布（release 0.14.6 と同じ形）。branch は `develop`（7518e47）から `release/0.14.7`。
+- issue #52 の close（release の後にするか、今閉じるかを `board-design-wgy` へ聞く）。
+- release の後、出した package と版の番号を `board-design-wgy` へ知らせる。本番の broker と稼働中の client には触らない。
+- この追記の commit は `feat/protocol-tools-52` に載る文書だけの commit で、`develop`（7518e47）には入っていない。release の branch を切る時に取り込む。
+
+### 戻し方
+
+- merge: `develop` 上で `git revert -m 1 7518e47`（force push なし）。
+
+### 再開の手順
+
+1. `check_messages` で `board-design-wgy` の返事を読む。
+2. 範囲が決まったら、`docs/release-0.14.5.md`・`docs/release-0.14.6.md`・`docs/core-release.md` の手順で版上げ・確かめ・publish を行い、`docs/release-<版>.md` を書く。
+3. 出した package と版の番号を `board-design-wgy` へ知らせる。
+
+## 2026-12-31 07:30 JST 追記 30（branch feat/protocol-tools-52、issue #52、PR #53）: 返事の受領、再 review、`initialize` 前の `list_changed` の修正
 
 対象: branch `feat/protocol-tools-52`、worktree `wt-protocol-tools-52`。下の追記 29 の「返事を待っている事」は返事を受領した。この追記が最新です。
 
