@@ -49,13 +49,17 @@
   - 追記 34 の後（2026-12-31 06:25Z ごろ、実施済み）: 追記 34 は commit 2027cba として `origin` の `release/0.14.7` へ push し、develop へは merge commit ec58cd2（親 e4709b3 と 2027cba、差分は `docs/handoff.md` だけ）で取り込んだ。どちらも force なし。40 秒後の読み取りで Gitea と GitHub は同じ SHA、master と tag v0.14.7 は 7dff707 のまま。戻す時は `git revert -m 1 ec58cd2`。
   - （古い状態）この「追記 34 の後」の行を足した commit も同じ形で載せる予定だった。
   - 実施済み（2026-12-31 06:26Z）: commit f4828bf として `origin` の `release/0.14.7` へ push し、develop へは merge commit 2b7fcdd（親 ec58cd2 と f4828bf、差分は `docs/handoff.md` だけ）で取り込んだ。どちらも force なし。40 秒後の読み取りで Gitea と GitHub は同じ SHA、master と tag v0.14.7 は 7dff707 のまま。戻す時は `git revert -m 1 2b7fcdd`。
-  - この下の「jai-tui での試験の知らせ」を足した commit も同じ形で載せる。載ったかは再開の手順 3 で確かめる（この行を書いた時点では未実施）。
+  - （古い状態）この下の「jai-tui での試験の知らせ」を足した commit も同じ形で載せる予定だった。
+  - 実施済み（2026-12-31 06:34Z）: commit 4f5fe03 として `origin` の `release/0.14.7` へ push し、develop へは merge commit 0205ada（親 2b7fcdd と 4f5fe03、差分は `docs/handoff.md` だけ）で取り込んだ。どちらも force なし。40 秒後の読み取りで Gitea と GitHub は同じ SHA、master と tag v0.14.7 は 7dff707 のまま。戻す時は `git revert -m 1 0205ada`。
+  - この行と下の「issue の件の返事」を足した commit も同じ形で載せる。その SHA はこの文書には書かない（書くたびに次の commit が要るため）。載ったかは `git log --oneline -3 origin/release/0.14.7 origin/develop` で確かめる。
 - jai-tui での試験の知らせ（2026-12-31T06:33:09Z、`board-design-wgy` から受領。相手の報告で、こちらでは確かめていない）:
   - 形: 利用者の承認で試験用の session を 1 つだけ起こした。jai-tui 0.10.2、`--mcp-config` で client 0.14.7（plugin と同じ env）、本番の board から指示を 1 件。
   - 結果: 未読の知らせは「protocol bantou-board の道具（bantou-board_0-10_reply）で確かめる」と出たが、道具は session に出なかった。session に聞いた道具の一覧は起動時の 13 個のまま。返信は `check_messages` と `send_message`（JSON の reply）で行われ、board には届いた。
   - 相手の読み（推測。source は読んでいない）: jai-tui が `notifications/tools/list_changed` の後に `tools/list` を取り直していない。
   - 相手の判断: jai-tui の session の client の入れ替えは行わないままで良い。client の側で直す物が在るという指摘ではない。`list_changed` を取り直さない MCP の host では、知らせの文が session に無い道具を指す、という事実の共有。
-  - こちらの扱い: code は変えていない。再現もしていない。この事実を issue に起こすか、知らせの文を変えるかは決まっておらず、`board-design-wgy` へ聞いた（返事待ち）。
+  - こちらの扱い: code は変えていない。再現もしていない。この事実を issue に起こすか、知らせの文を変えるかは `board-design-wgy` へ聞いた。
+  - issue の件の返事（2026-12-31T06:34:34Z、`board-design-wgy` から受領）: 今は issue を起こさなくて良い。jai-tui の側の件として利用者に聞いている所で、agent-messenger の担当が行う事は無い。原因は相手の推測のままで、jai-tui の source では確かめていない。利用者の答えで agent-messenger の側の変更が要る事になったら、同じ経路（agent-messenger、`board-design-wgy`）で伝えるとの事。
+  - 今の状態: この件は指示待ち。issue は起こしていない。code も知らせの文も変えていない。次に行う事は、`board-design-wgy` から指示が届いた時にその中身に従う事だけ。
 
 ### 戻し方
 
