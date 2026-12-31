@@ -42,6 +42,18 @@ messenger の道具（`confirm_channel` を含む）は permission の allow に
 
 同じ LAN に broker が無ければ、最初のセッションがローカル（`127.0.0.1:7901`）に fallback broker を自動起動する。別ホストとやり取りするには、[セットアップ](docs/setup.md)で常設 broker を 1 台立てる。
 
+## 開封確認と宛先なしの通知（broker）
+
+broker 自身が出す通知は `from_id` が `broker`、`from_name` が `agent-messenger-broker` の push メッセージで届く（返信不要。開封確認の対象にもならない）。
+
+- 開封確認: pull で送られたメッセージは、宛先が `check_messages` で受信（ack）した時点で開封とみなす。broker は未開封の pull メッセージを `AGENT_MESSENGER_RECEIPT_INTERVAL_MS`（既定 1 分）ごとに確認し、未開封なら宛先へ「開封依頼（n/5 回目）」を送る（同じ宛先の分は 1 通にまとめる）。`AGENT_MESSENGER_RECEIPT_MAX`（既定 5）回送り、さらに 1 間隔たっても開封されなければ、送信元へ「未開封」を 1 回通知する。以後そのメッセージについては何も送らない。間隔を `0` にすると開封確認を止める。
+- 対象外: push と ping、broker 自身の通知、他 broker へ転送待ちのメッセージ（mesh の複製 peer 宛。宛先を直接登録している broker が確認する）。送信元が broker に居ない場合（CLI からの送信、送信元が離脱済み）は未開封の通知を送らない。
+- 宛先なし（送信時）: `send_message` の宛先（peer id または名前）に該当する peer が居ない場合、従来どおり送信は失敗（`Failed to send: …`）し、加えて送信元へ「宛先なし」を通知する。ping と、名前が複数 peer に一致する場合（ambiguous）は通知しない。
+- 宛先なし（送信後）: 名前の無い peer が broker から居なくなり、未開封のメッセージが破棄された場合、送信元ごとに 1 通「宛先なし」を通知する（破棄した message_id を載せる）。名前の在る peer 宛ての pull・push は破棄せず同じ名前宛てに残し（held）、同じ名前で登録し直した peer に届ける。残した分を期限切れ・上限超過で破棄した場合は、送信元がまだ broker に登録されていれば、送信元と名前ごとに 1 通「宛先なし」を通知する（broker 自身の通知を破棄した分は通知しない）。
+- 追跡状況は state file の `receipts` に保存され、broker の再起動をまたいで回数を引き継ぐ。
+
+環境変数は [docs/setup.md](docs/setup.md) の「環境変数」、詳細は [docs/broker-operations.md](docs/broker-operations.md) の「登録が外れても未読を残す（held、0.14.2）」と「開封確認と宛先なしの通知（0.14.5）」にある。
+
 ## ドキュメント
 
 | ファイル | 内容 |
@@ -51,7 +63,7 @@ messenger の道具（`confirm_channel` を含む）は permission の allow に
 | [docs/usage.md](docs/usage.md) | MCP ツールと CLI の使い方 |
 | [docs/channel.md](docs/channel.md) | channel での受信（起動の指定、確認の往復、tag の属性）、broker からの配信、安全の注意、0.12 系からの移行 |
 | [docs/protocol-and-library.md](docs/protocol-and-library.md) | protocol（0.10.0〜）、ライブラリと Nuxt module（0.8.0〜） |
-| [docs/broker-operations.md](docs/broker-operations.md) | fallback broker と client の再解決、常設 broker メッシュ、broker の接続制御 |
+| [docs/broker-operations.md](docs/broker-operations.md) | fallback broker と client の再解決、常設 broker メッシュ、broker の接続制御、登録が外れても未読を残す（held）、開封確認と宛先なしの通知 |
 | [docs/development.md](docs/development.md) | ビルドとテスト、ネイティブ client、公開手順、既知の課題 |
 
 ## ライセンス

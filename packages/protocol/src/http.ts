@@ -112,6 +112,14 @@ export interface Message {
   acknowledged: 0 | 1;
   /** Mesh only: `<sender broker id>:<id there>` of a message forwarded by another broker (duplicate guard). */
   mesh_key?: string;
+  /**
+   * Made by the broker that stores the message (random, 32 hex characters); never taken from a request. It names one
+   * message for as long as that broker stores it: unchanged when the broker holds the message for a name and gives it
+   * to the next registration (where `id` alone, per registration, does not tell a message given again from a new
+   * one). A broker that takes the message over (relay / mesh) makes its own. Missing from an older broker: the
+   * receiver then has no duplicate check (#45).
+   */
+  uid?: string;
   /** Protocol tag given to `/send-message`; returned by `/poll-messages` and kept across relay / mesh forwarding. */
   meta?: MessageMeta;
   /** Envelope given to `/send-message` (0.14.0); returned as is and kept across relay / mesh forwarding. */
@@ -135,6 +143,12 @@ export interface Envelope {
   version?: string;
   /** Tool name for `call` / `call_result` (required there). `ENVELOPE_TOOL_PATTERN`. */
   tool?: string;
+  /**
+   * Tool ids the sender (the subject of `protocol`) puts on an `event` (#52). Only with `kind: "event"`; not empty,
+   * no duplicates, each `ENVELOPE_TOOL_PATTERN`. The broker stores it as is and turns the notice of this message
+   * into a protocol notice (`MessageEvent.protocol`); it does not put the ids or any definition on the notice.
+   */
+  tools?: string[];
   /** Present (`true`) only when a `call_result` is an error. */
   error?: true;
 }
@@ -146,6 +160,8 @@ export const ENVELOPE_TOOL_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 export const ENVELOPE_MAX_BYTES = 1024;
 /** `features` entry in `/health` of a broker that carries envelopes. */
 export const FEATURE_ENVELOPE = "envelope";
+/** `features` entry in `/health` of a broker that keeps `Envelope.tools` and sends protocol notices (`MessageEvent.protocol`, #52). */
+export const FEATURE_PROTOCOL_NOTICE = "protocol-notice";
 /** Error `code` when `/send-message` has a bad envelope. */
 export const INVALID_ENVELOPE = "INVALID_ENVELOPE" as const;
 
@@ -341,18 +357,32 @@ export interface RelayedMessage {
   sent_at: string;
   meta?: MessageMeta;
   envelope?: Envelope;
+  /**
+   * `<sending broker id>:<message id there>`, same shape as `Message.mesh_key`.
+   * Optional. A receiver that understands it accepts a repeat as a duplicate (no second delivery).
+   * Older brokers ignore the field. A 404 target reached via `/send-message` never sees it, so a
+   * lost response on that path can duplicate on retry. That is not exactly-once.
+   */
+  mesh_key?: string;
 }
 
 export interface RelayMessagesRequest {
   messages: RelayedMessage[];
 }
 
-/** `delivered` = queued for a registered peer, `queued` = held until a peer of that name registers, `dropped` = no usable name. */
+/** Per-item outcome, same order as the request. `duplicate` was already accepted; the sender may drop it. */
+export type RelayItemStatus = "delivered" | "queued" | "dropped" | "duplicate";
+
+/**
+ * `delivered` = queued for a registered peer, `queued` = held until a peer of that name registers, `dropped` = no usable name.
+ * `items` is optional and absent on older brokers. Without it, counts alone cannot say which item was dropped.
+ */
 export interface RelayMessagesResponse {
   ok: true;
   delivered: number;
   queued: number;
   dropped: number;
+  items?: RelayItemStatus[];
 }
 
 /** Extra POST route served by the TypeScript broker. Not in `BROKER_POST_ROUTES` (that table mirrors the legacy broker). */

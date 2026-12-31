@@ -119,7 +119,8 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): BrokerConfi
     port: parseInt(env[ENV.PORT] ?? String(DEFAULT_HTTP_PORT), 10),
     bind: env[ENV.BIND] ?? DEFAULT_BIND,
     token: env[ENV.TOKEN] ?? "",
-    id: env[ENV.BROKER_ID] ?? hostname(),
+    // an empty value is the default too: an empty id gives relayed messages no stable key (#31 review)
+    id: env[ENV.BROKER_ID] || hostname(),
     stateFile: env[ENV.STATE] ?? DEFAULT_STATE_FILE,
     discovery: (env[ENV.DISCOVERY] ?? "on").toLowerCase() !== "off",
     discoveryPort: parseInt(env[ENV.DISCOVERY_PORT] ?? String(DEFAULT_DISCOVERY_PORT), 10),
@@ -149,5 +150,7 @@ export function resolveConfig(options: BrokerOptions = {}): BrokerConfig {
   const cfg = defu(options, configFromEnv()) as BrokerConfig;
   // a fallback broker always joins the mesh (0.14.0, design 5.17 form 55), also when `fallback` comes as an option
   if (cfg.fallback) cfg.mesh = true;
+  // an empty `id` option is the default (hostname), like an empty AGENT_MESSENGER_BROKER_ID (#31 review)
+  if (!cfg.id) cfg.id = hostname();
   return cfg;
 }

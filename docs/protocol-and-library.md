@@ -22,6 +22,68 @@
 - `list_peers(protocol, version?)` で話せる相手を探し、`get_protocol(name)` で定義を読み、`send_message(meta: {protocol, version})` で従う protocol を付けて送る。受け側の表示に `Protocol: name@version` が付き、自分の宣言と版が違えば mismatch が示され、返信の結果に警告が付く。
 - 0.9 の broker では `set_protocol` / `list_peers(protocol)` が `BROKER_UNSUPPORTED` になる（0.10.0 以上が必要）。meta 無しの送受信は従来どおり。
 
+## protocol の道具（issue #52。0.14.7。client は private 配布のみ）
+
+protocol の主体（その protocol を担う側。`set_protocol` 済みの program）が message に道具の id を載せて送ると、受け手の session に、その道具が自動で出る。受け手は `set_protocol` しない。broker は道具の定義を取りに行かず、運ばない。
+
+流れ:
+
+1. 主体が `sendProtocolEvent({ to, message, protocol, version?, tools })` で送る。封筒は `kind: "event"` で、`tools`（道具の id の配列）が付く。
+2. broker は、その message の通知（`/events` の `message` の行）に `protocol: { name, version?, subject_id, subject_name }` を付ける（protocol の通知）。主体 = 送り手。通知に道具の id と定義は載せない。`protocol` の無い行は普通の通知。
+3. 受け手の client は、protocol の通知を受けた時点で（message を取りに行く前に）、主体へ `kind: "list"` の message を送り、`list_result` を待つ（既定 5 秒。`DEFAULT_LIST_TIMEOUT_MS`）。
+4. 受け手の client は message を取り、封筒の `tools` に在る id の道具だけを道具の組に足し、`notifications/tools/list_changed` を出す。その後で未読の知らせを出す。
+5. 知らせの文は `未読 N 件（…）。protocol <名前> の道具（<道具の名前>・…）で確かめる`。道具が 1 つも足せなかった時は、今までと同じ `…。check_messages で読む`（理由は log に出る）。本文は今までと同じく `check_messages` で読める。
+6. session が道具を呼ぶと、`kind: "call"`・`tool: <道具の id>` の message が主体へ送られ、主体の `call_result` の本文が、そのまま道具の返り値になる（既定 60 秒。`DEFAULT_CALL_TIMEOUT_MS`。時間切れは `PROTOCOL_CALL_TIMEOUT` の error。遅れて届いた `call_result` は普通の message として残る）。
+
+項目の形:
+
+| 置き場 | 形 |
+|---|---|
+| 封筒（`Envelope`）の `tools` | 道具の id の配列。`kind: "event"` の時だけ。空でない・重複なし・各 id は `ENVELOPE_TOOL_PATTERN` |
+| 通知（`MessageEvent`）の `protocol` | `{ name, version?, subject_id, subject_name }`。形の崩れた値は読み捨て、普通の通知として読む |
+| `/health` の `features` | `"protocol-notice"`（`FEATURE_PROTOCOL_NOTICE`） |
+| `list` の本文 | `{}`（主体が出す道具の全部）か `{ "tools": ["<id>", …] }`（その id だけ） |
+| `list_result` の本文 | `{ "tools": [{ "name", "description", "inputSchema" }, …] }`。封筒の `reply_to` = `list` の `id` |
+| `call` の本文 | 引数の JSON（`server` を除く）。封筒の `tool` = 道具の id |
+| `call_result` の本文 | 返り値の文。封筒の `reply_to` = `call` の `id`。失敗は `error: true` |
+
+道具の名前と組:
+
+- session に出る名前は `<protocol>_<major>-<minor>_<道具の id>`（例: `demo` の `1.2.0` の `status` → `demo_1-2_status`）。封筒に版が無い時は `<protocol>_<道具の id>`。
+- 組は protocol と major.minor ごと。同じ組の 2 通目の message は、まだ無い道具だけを足す。在る道具の定義は変えない。
+- 定義に `server` の引数が在る道具、名前が 64 文字を超える道具、別の組と名前が重なる道具、組み込みの道具（`check_messages` など）や `confirm_channel` と名前が重なる道具は、組に足さない（log に出る）。同じ message の他の道具は足す。例: protocol `check` の道具 `messages` は `check_messages` になるので足さない。
+- 主体が居なくなった後も、足した道具は session が終わるまで組に残る。呼ぶと、送れない時の error か `PROTOCOL_CALL_TIMEOUT` になる。
+- 出る道具の引数には、任意の `server`（呼び出しを送る先の peer）が足される。省けば主体へ送る。
+- 求めた相手ではない peer からの `list_result`・`call_result` は、返事として受け取らない。
+
+道具が出る host:
+
+- stdio の client（`agent-messenger` の本体）: 出る。`capabilities.tools` は `{ listChanged: true }`。`createMessengerClient` の option `protocolToolsOnNotices: true` で有効になり、`tools/list` に protocol の道具を足し、組が変わると `notifications/tools/list_changed` を出す。
+- `AgentMessenger.attach(server)` で載せた MCP の server: 出る。
+- web host（HTTP）: 出ない。HTTP の client へ `list_changed` を出す道が無いため。主体へ `list` を送らないので、`list_result` が未読に混ざる事は無い。道具つきの message は今までと同じ未読の知らせになり、本文は `check_messages` で読める。
+- 主体へ定義を聞いている間（最長 5 秒）、その message の未読の知らせは保留する。この間に知らせの出し直し（channel の確認の直後など）が起きても、知らせは出さない。決まった後（道具が入った、または待ちを諦めた）に 1 度だけ出す。保留中も `check_messages` では読める。
+- `list`・`list_result`・`call`・`call_result` の message は client が受け取って ack し、未読にも `check_messages` にも出さない（時間切れの後に遅れて届いた返事を除く）。
+
+主体の側の口（`AgentMessenger`）:
+
+```ts
+const off = messenger.serveProtocolTools("demo", [
+  { name: "status", description: "…", inputSchema: { type: "object", properties: { task: { type: "string" } } },
+    handler: (args, from) => `status of ${args.task}: open` },
+]);
+await messenger.sendProtocolEvent({ to: "peer", message: "task 7 changed", protocol: "demo", version: "1.2.0", tools: ["status"] });
+```
+
+- `serveProtocolTools` は `list` と `call` に返事を返す（その message は ack し、未読に出さない）。`handler` の返り値は文字列か `{ content, isError? }`。無い道具の `call` には `PROTOCOL_TOOL_UNKNOWN` を `error: true` で返す。
+- `sendProtocolEvent` の `tools` が空なら `INVALID_ARGUMENT`。
+
+古い物が混ざった時:
+
+- broker の `/health` の `features` に `protocol-notice` が無い時、`sendProtocolEvent` は送らずに `BROKER_TOO_OLD` で断る（古い broker は封筒の `tools` を黙って落とすため）。broker に届かない時は `BROKER_UNREACHABLE`。普通の message は今までと同じに送れる。
+- 受け手が古い client の時、通知の `protocol` は読まれず、道具は出ない。今までと同じ未読の知らせになり、本文は `check_messages` で読める。これは 0.14.6 の `decodeEvent` の code を読んで確かめた事で、古い client を実際に動かす test は無い。
+
+この issue で作っていない物（未決）: 自分から主体へ話しかける側に道具を出す道、同じ protocol の主体が複数 在る時の組と宛先、`check_messages(protocol)`、なりすましの対策。
+
 ## ライブラリと Nuxt module（0.8.0〜）
 
 ツール定義と受信処理は stdio MCP から切り離してライブラリとして使える。stdio の挙動（ツール一覧・文言・instructions・capabilities）とは golden fixture で一致を確認している。
@@ -29,6 +91,8 @@
 - `@unagents/messenger-client/tools`: `TOOL_DEFS` / `INSTRUCTIONS` / `toolDescriptors()` / `createToolRegistry(ctx)`（`list()` と `call(name, args)`）/ `formatPeer` / `formatMessage`
 - `@unagents/messenger-client`（`"."`）の `createMessengerClient(options?)`。`connect()` / `close()` / `send` / `ping` / `listPeers` / `setName` / `setSummary` / `checkMessages` / `onMessage(handler)` / `getBroker()` / `setBroker(url?, { persist? })`。`autoStartBroker` の既定は `false`
 - 受信 handler の再配信は同一プロセス・同一 peer id の範囲のみ（失敗した handler の配り直しは 1・2・4・8・16・30 秒の間を置き、その後は 30 秒。poll では早く配り直さず、後ろの message もその配り直しまで待つ）。プロセス再起動や再登録（新 id）を跨いだ再配信はしない。handler は冪等にし、恒久的に失敗する入力は自分で握りつぶす（失敗し続ける handler は無制限に再試行される）
+- メッセージの `uid`（#45、`Message.uid`、optional）: broker が保存するメッセージごとに作る hex 32 桁（`randomBytes(16)`、形は `/^[0-9a-f]{32}$/`）。`/poll-messages` などで返すメッセージに付く。送信者は指定できない（`/send-message` に付けた値は採らず、broker が必ず上書きする）。名前で held して次の登録へ渡す時と broker の再起動では同じ値のまま。mesh・relay（fallback）で別の broker から引き取ったメッセージは、引き取った broker が新しい値を作る。`uid` の無い旧 state file は、load の時に 1 回だけ発番して保存する
+  - 受け側（core の inbox）は、一度渡した（handler・push の配信・`checkMessages`）メッセージの `uid` を覚え、同じ `uid` がもう一度来たら表示せず acknowledge する（acknowledge が broker に届かないまま再登録した時の、既読の再表示を防ぐ）。`uid` が無い、または形の違うメッセージ（旧 broker）は抑止せず、常に表示する。ping は対象外
 - 1 プロセスに `createMessengerClient` を複数作らない（broker は同じ pid + hostname を 1 peer として扱う）。0.14.0〜は、下の `instanceId` を名前ごとに別の値にすれば複数作れる
   - 0.14.0〜: 1 プロセスで複数の名前を持つ時は、`createMessengerClient` / `AgentMessenger` の option `instanceId`（1〜400 の整数）を名前ごとに別の値にする。`/register` の `pid` が整数の `process.pid + instanceId × 10,000,000`（例: pid 1234・`instanceId` 2 → `20001234`）になり、broker（0.13.1 以前も）は別の登録として全てを残す。pid は整数のまま（u32 に収まる）。本物の pid（Linux の上限 4,194,304、macOS の 99,998）より大きい桁なので他の process の登録を外さない。本物の pid は `pid % 10,000,000`。broker は pid で生存を確かめない（`last_seen` だけ）。`list_peers` の `PID` にはこの値が出る。同じ process で同じ値を 2 つに渡すと外し合う。範囲の外は、`new AgentMessenger` では `CodedError`（code `INVALID_ARGUMENT`、message は `INVALID_ARGUMENT: …`）。`createMessengerClient` と `registrationPid()` は `RangeError`。渡さない時は今のまま（`process.pid`）
 

@@ -72,6 +72,23 @@ export interface MessageEvent {
   mode: MessageMode;
   from_id: string;
   from_name: string;
+  /**
+   * Present: a protocol notice (#52). Absent: an ordinary notice. The broker sets it for a message whose envelope
+   * is an `event` with `tools`. It names the protocol and its subject, nothing else (no tool ids, no definitions):
+   * the receiver asks the subject before it fetches the message.
+   */
+  protocol?: MessageEventProtocol;
+}
+
+/** What a protocol notice carries (#52). */
+export interface MessageEventProtocol {
+  /** Protocol name (the envelope's `protocol`). */
+  name: string;
+  /** The envelope's `version`, when it had one. */
+  version?: string;
+  /** The subject of the protocol for this message: the peer to ask for the tools. */
+  subject_id: string;
+  subject_name: string;
 }
 
 /** Sent every `KEEPALIVE_INTERVAL_MS`. */
@@ -90,6 +107,20 @@ export interface ByeEvent {
 }
 
 export type StreamEvent = HelloEvent | MessageEvent | KeepaliveEvent | ByeEvent;
+
+/** `protocol` of a `message` line. A malformed value is dropped: the line then reads as an ordinary notice. */
+function decodeMessageProtocol(p: unknown): MessageEventProtocol | undefined {
+  if (typeof p !== "object" || p === null || Array.isArray(p)) return undefined;
+  const { name, version, subject_id, subject_name } = p as Record<string, unknown>;
+  if (typeof name !== "string" || name === "") return undefined;
+  if (typeof subject_id !== "string" || subject_id === "") return undefined;
+  return {
+    name,
+    ...(typeof version === "string" && version !== "" ? { version } : {}),
+    subject_id,
+    subject_name: typeof subject_name === "string" ? subject_name : "",
+  };
+}
 
 // --- Client receive side → host (unit c → unit d) ---
 
@@ -228,7 +259,17 @@ export function decodeEvent(line: string): StreamEvent {
       if (typeof v.mode !== "string" || !MESSAGE_MODES.includes(v.mode)) bad("mode");
       if (typeof v.from_id !== "string") bad("from_id");
       if (typeof v.from_name !== "string") bad("from_name");
-      return { type: "message", message_id: v.message_id as number, mode: v.mode as MessageMode, from_id: v.from_id as string, from_name: v.from_name as string };
+      {
+        const protocol = decodeMessageProtocol(v.protocol);
+        return {
+          type: "message",
+          message_id: v.message_id as number,
+          mode: v.mode as MessageMode,
+          from_id: v.from_id as string,
+          from_name: v.from_name as string,
+          ...(protocol ? { protocol } : {}),
+        };
+      }
     case "keepalive":
       return { type: "keepalive" };
     case "bye":

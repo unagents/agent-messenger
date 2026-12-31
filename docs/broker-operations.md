@@ -35,9 +35,75 @@
 - `get_broker` は現在の接続先・決まり方・保存済み・発見中の broker を返す。発見は呼ぶたびに 1 回実行する。
 - `set_broker(url, persist?)` の手順: 新 URL の `/health`（2 秒）→ 旧 broker の未読を手元へ退避（`check_messages` で読める）→ 旧 broker に unregister → 新 broker に名前・summary・protocol 宣言を引き継いで登録。新 broker に登録できなければ旧 broker へ戻す。
 - 固定（pin）は `AGENT_MESSENGER_HOST` より優先する。固定先が落ちても猶予（`AGENT_MESSENGER_GRACE_MS`）の間は同じ URL を再試行し、猶予が尽きたら固定を外して通常の解決順で別の broker に移る。固定先が復帰しても自動では戻らない。
+- 指定した broker の方針（`AGENT_MESSENGER_BROKER_POLICY`、ライブラリは `MessengerClientOptions.brokerPolicy`。優先順は option → 環境変数 → 既定 `strict`）。指定した broker とは、`set_broker` の固定、`AGENT_MESSENGER_HOST`、ライブラリの `brokers` の事。
+  - `strict`（既定、設定が無かった頃と同じ）: 指定先だけを使う。応答しなくても発見やローカル broker へは進まず、同じ指定先を再試行する（接続後の `set_broker` の固定だけは、上のとおり猶予後に外れる）。
+  - `preferred`: 指定先を、固定 → `AGENT_MESSENGER_HOST` → `brokers`（書いた順）の順に `/health` で確かめ、最初に応答した物を使う。応答しない物は飛ばし、どれも応答しない時だけ、保存済み（`brokers` 指定時は除く）→ 発見 → ローカルへ進む。ローカル broker を起動するのは `autoStartBroker` が許す時だけ（方針は起動の権限を増やさない）。
+  - `preferred` でも迂回しない場合: 指定先が `/health` に 401 / 403 を返す（`UNAUTHORIZED`）、または broker の応答でない物を返す（`BROKER_UNREACHABLE`）。他に使える指定先が無ければ、発見やローカルへ進まずエラーにする。`close()` の後は解決も登録もしない。
+  - 戻り方の規約: 移った先の broker が動いている間は、指定先が復帰しても自動では戻らない。次に再解決が起きた時（移った先が猶予を超えて落ちた時、`set_broker()`）は、また指定先から順に確かめる。
 - `set_broker()`（url 省略）は固定を外して再解決する。`persist: true` を付けると保存した接続先（`client.json`）を書き換える（url 省略時は削除）。
 - エラー: `INVALID_BROKER_URL` / `BROKER_UNREACHABLE`（変更なし）/ `BROKER_SWITCH_FAILED`（旧 broker に復帰）/ `BROKER_SWITCH_BUSY` / `SAVE_FAILED`（切替自体は成功）。
 - ライブラリ: `MessengerClient.getBroker()` / `setBroker(url?, { persist? })`。Nuxt の `useMessenger()` からも同じ。
+
+### 指定した broker の方針の設定・移行・戻し方（Issue #30）
+
+- 何もしなければ `strict` のまま。変数も option も無い構成は、方針が無かった頃と同じ動きをする（指定先が応答しなければ `BROKER_UNREACHABLE`、発見・保存済み・ローカルへ進まない）。更新だけでは挙動は変わらない。
+- `preferred` にする手順（client 側だけの設定。broker 側の設定は変えない）:
+  1. 対象の host（MCP の stdio / Web、ライブラリ、Nuxt）の起動環境に `AGENT_MESSENGER_BROKER_POLICY=preferred` を足す。ライブラリは `brokerPolicy: "preferred"` でもよい（option が環境変数より優先）。
+  2. host を起動し直す。`get_broker` で接続先と決まり方を確かめる。
+  3. ローカル broker の起動まで許すかは `autoStartBroker` で決まる（方針は起動の権限を増やさない）。token は今までと同じ値を使う。別 token の broker と 401 / 403 は迂回しない。
+- 復旧した時の状態:
+  - 指定先が復帰しても、移った先が動いている間は自動では戻らない。戻すには `set_broker()`（url 省略で再解決）か `set_broker(url)` を使う。
+  - fallback broker は常設 broker を見つけると未配送の message を relay して終了する。relay が全件確認できない間は終了せず、手元に残す。
+  - held（外れた名前宛ての保留）は別 broker へ relay しない。fallback に残った held は、その fallback が終了すると回収できない。回収は保証しない。
+  - 保存されていない停止中のデータ、結果が曖昧な送信の自動再送は対象外。
+- 既存版との互換:
+  - `strict` / `preferred` 以外の値は警告を出して `strict` として扱う。
+  - relay 先が `/relay-messages` を持たない古い broker なら `/send-message` へ迂回する。応答に `items` を返さない古い broker では、全件を受理した応答の時だけ手元を消し、一部でも落とした応答では残す。応答の `items` が `null`・配列以外・件数違いの時は古い broker とは見なさず、何も消さない。
+  - 古い broker への迂回（`/send-message`）は残す。この経路は message に論理 ID を付けないので、古い broker が受理した後にその応答が失われると、再試行で同じ message がもう一度届き得る（重複防止は保証しない。試験 `rejoin.test.ts` 6o）。応答を得た分は 1 件ずつ手元から消すので、応答を得た message は再送しない（6m）。
+  - `/relay-messages` を持つ broker は、受理した message の論理 ID を直近 4000 件まで覚え、その ID が未読・保留（pending / held）に残っている間も重複として扱う。受け手が読み終えてどこにも残らず、かつ 4000 件の記録からも落ちた後に同じ ID の再試行が届いた場合は、新しい message として受理する（重複抑止の保証外）。記録を無期限には持たない。
+- 戻し方: `AGENT_MESSENGER_BROKER_POLICY`（または `brokerPolicy` option）を外して host を起動し直すと `strict` に戻る。保存データの変換は無い。`preferred` の間に別の broker へ移っていた host は、起動し直した時に指定先へ繋ぎ直す（指定先が応答しなければ `BROKER_UNREACHABLE`）。
+- 確かめていない事: native 版、macOS 以外、別の物理 host をまたぐ構成、時間設定を既定値のままにした場合。
+
+### 指定先の経路が落ちた時に別経路へ移るか（Issue #50）
+
+対象の構成: `AGENT_MESSENGER_HOST` が経路 A（例: LAN のアドレス）を指し、発見は off（`AGENT_MESSENGER_DISCOVERY=off`）、旧 `config.json` の `brokers` に経路 A、その後ろに別経路 B（例: Tailscale のアドレス）を書いてある host。
+
+- `strict`（既定）: A が応答しなくても B へは移らない。`config.json` の `brokers` は確かめもしない。稼働中に A が落ちると host は A のまま再試行を続け、tool は接続失敗（`ECONNREFUSED` など）を返す。`get_broker` は `source: env`・`not answering`。プロセスと MCP セッションは終了しない。
+- `preferred`: A が応答しなければ `config.json` の B を使う（`get_broker` は `source: saved`）。起動時に A が無応答なら B で起動する。稼働中に A が落ちた時は、猶予（`AGENT_MESSENGER_GRACE_MS`）の後、同じプロセス・同じ MCP セッションのまま B へ移り、`list_peers`・`send_message`・`check_messages`（B で受けた pull の確認）が B で通る。A が応答する間は A を使い、`config.json` は確かめない。
+- `AGENT_MESSENGER_HOST` が無い host は、`strict` でも `config.json` の `brokers` を先頭から確かめ、応答した最初の物を使う。
+- つまり、上の構成で別経路へ移らせるには `AGENT_MESSENGER_BROKER_POLICY=preferred` が要る。設定の手順と戻し方は前の節と同じ。`preferred` を持たない版の host では、この変数を足しても効かない（0.14.4 の dist には `preferred` が無い事を確かめた）。
+- 試験（どれも隔離環境。source の変更は無い）:
+  - `packages/core/test/route-fallback-50.test.ts`: 解決の層。経路 A・B を loopback の URL にした場合と、非 loopback の URL にした場合（broker への問い合わせは偽物で、実ネットワークへは出ない）。
+  - `packages/client/test/route-fallback-50-web.test.ts`（Web host）、`packages/client/test/route-fallback-50-stdio.test.ts`（stdio host）: `127.0.0.1` の 2 つのポートで別々の broker を経路 A・B に見立てる。
+  - `packages/client/test/route-fallback-50-proxy.test.ts`（Web host、`preferred`）: 1 つの broker の前に TCP proxy を 2 本置き、同じ broker への 2 経路にする。A が起動時に不通の場合と、稼働中に A を切った場合のどちらも、B 経由で登録は 1 件、`send_message` は配達され、pull で受けたメッセージは `check_messages` で読めて broker の未読から消えた。ローカル broker の起動コマンドは実行されなかった（コマンドを印ファイルの作成に差し替えて観測）。
+- 非 loopback の対照（解決の層）: `strict` で A が無応答・B が応答する時、起動は `BROKER_UNREACHABLE` で失敗する。B には問い合わせず、ローカル broker の起動コマンドも実行しない。`preferred` は B を使う（`source: saved`）。
+- A も B も使えない時、401 / 403 が返る時は、既存の試験が扱う（この Issue では足していない）:
+  - `packages/core/test/broker-policy.test.ts`: 「options.brokers all down: BROKER_UNREACHABLE, discovery not taken」「options.brokers: the first answers 401 and the second is alive: the second (also named) is taken」「options.brokers: one answers 401, the other is down: UNAUTHORIZED, discovery not taken」「pin answers 403, env down: UNAUTHORIZED」。
+  - `packages/core/test/discovery-reachability.test.ts`: 「a 401 answer, autoStartBroker on: connect fails UNAUTHORIZED and no local broker is started」。
+  - `packages/client/test/set-broker.test.ts`: 「running, preferred: options.brokers all down: discovery off, autoStartBroker false: no local broker is started」「running, preferred: the env broker answers /health with 401: not gone around」。
+  - `config.json` の A・B が両方無応答の時の `preferred` は、`route-fallback-50.test.ts` の「preferred, A and B both down」が解決の層で確かめる（結果はローカルの段、kind fallback）。
+- `preferred` を含む版: 導入は commit `73dbe12`（#35、2026-12-27）。`develop` の `4d99cc5` に含まれる。手元の tag で見る限り、`v0.14.4`・`v0.14.5` の tag には含まれない（`git tag --contains 73dbe12` に release tag は出ない）。`preferred` を含む正式 release は、この記述の時点では行っていない。
+- 対象にした実 host の起動の形（2026-12-28 に読み取りだけで確認。値は書かない）: `@unagents/messenger-client` 0.14.4 の `dist/web.mjs` を `node` で直接起動した常駐プロセス（親は pid 1。`launchctl list` と `~/Library/LaunchAgents` に該当する job は無い）。設定は環境変数で渡している: `AGENT_MESSENGER_HOST`、`AGENT_MESSENGER_PORT`、`AGENT_MESSENGER_DISCOVERY=off`、`AGENT_MESSENGER_NAME`、`AGENT_MESSENGER_CLIENT_STATE`、`AGENT_MESSENGER_WEB_STATE`、`AGENT_MESSENGER_WEB_ALLOWED_HOSTS`、`AGENT_MESSENGER_WEB_TOKEN`。`AGENT_MESSENGER_BROKER_POLICY` は無い（`strict`）。
+- この構成の host を別経路へ移れるようにする手順（未実施。release と実 host の切替は別に判断する）: (1) `73dbe12` を含む版の client に入れ替える。(2) `config.json` の `brokers` に A、その後ろに B がある事を確かめる。(3) 起動時の環境変数に `AGENT_MESSENGER_BROKER_POLICY=preferred` を足して host を起動し直す。(4) `get_broker` で接続先と `source` を読む。戻す時は、この変数を外して起動し直す（前の節の「戻し方」と同じ）。版も戻すなら、元の版の `dist/web.mjs` を同じ環境変数で起動し直す。
+- 確かめていない事: 実際の LAN と Tailscale の 2 経路、稼働中の実 host、上の手順そのもの、猶予を既定値（30 秒）のままにした場合。非 loopback の URL は解決の層と起動だけで確かめ、host を動かした稼働中の切替は loopback だけで確かめた。loopback の試験では、`strict` の起動時に host がローカル broker の起動を試みて `BROKER_START_FAILED` になる（A が loopback である事による）。2026-12-27 昼に実 host で起きた失敗の原因そのものは特定していない。
+
+## 引継ぎ停止: 登録を残して止める（Issue #9、0.14.6。client は private 配布のみ）
+
+- 通常の停止は今まで通り `/unregister` を送る。名前と id の登録は消え、同じ名前の後継は別の id で登録される。
+- 引継ぎ停止は `/unregister` を送らない。登録（名前・id・未読）は broker に残り、同じ名前で登録した後継が同じ id と未読を引き取る。broker 側の変更は無い。
+- 指定方法:
+  - core: `client.close(undefined, { handover: true })`。
+  - Web host: `web.close({ handover: true })`。
+  - Web の入口（`dist/web.mjs`）: `SIGUSR2` が引継ぎ停止。`SIGINT`・`SIGTERM` は通常の停止のまま。Windows（`process.platform` が `win32`）では `SIGUSR2` の listener を登録しないので、入口からの引継ぎ停止は無い（独立 review の指摘による。Windows での起動は実行して確かめていない）。
+- 引継ぎ停止でも変わらない事: 起動時の指定（`options.startup`）で protocol を宣言している時は、通常の停止と同じく、宣言の取り下げ（unset-protocol）を先に行う（source を読んで確認。試験では確かめていない）。残るのは名前・id・未読で、protocol の宣言は後継が宣言し直す。
+- 後継を待たせずに引き取らせる条件: 旧側の stream が閉じ、旧側からの要求が `FAST_TAKEOVER_MS`（1.5 秒）を超えて無い事（broker の fast takeover）。試験は停止から 2 秒待って後継を起動した。1.5 秒以内に後継を起動した場合（`NAME_PENDING` を経る経路）は確かめていない。
+- 登録が残るのは broker の失効までの間。失効した後は前の節までと同じで、未読は次の節の held に移り、同じ名前の後継は別の id になる。
+- 試験（loopback、OS が選んだポート、discovery off、一時 state。実ネットワークへは出ない）:
+  - `packages/client/test/close-handover.test.ts`（broker 1 台、4 件）: 後継が同じ id を得る。停止前・停止中の名前宛・停止中の旧 id 宛が送った順に 1 回ずつ届き、引き取り後の名前宛・旧 id 宛も届く。同じ host の別 process で戻した時（rollback）も同じ id で未読を読める。option なしの `close()` と `{ handover: false }` は unregister し、後継は別の id になる。
+  - `packages/client/test/close-handover-mesh.test.ts`（broker 2 台、1 件）: 送り手が broker A、旧側と後継が broker B。停止前・停止中（名前宛・旧 id 宛）・引き取り後が送った順に 1 回ずつ届き、後の mesh 同期で 2 回目は届かない。名前の登録は両 broker で 1 件。
+- 正式な切替の手順（未実施。実 host の切替は別に判断する）: (1) 旧側をこの変更を含む版の client にする（`SIGUSR2` を扱うのは旧側）。(2) 新側を同じ名前（`AGENT_MESSENGER_NAME`）、同じ broker で起動できるように用意する。(3) 旧側の process に `kill -USR2 <pid>` を送り、終了を待つ。(4) 2 秒待ってから新側を起動する。(5) `list_peers` で名前の登録が 1 件で id が前と同じ事を読み、`check_messages` で未読を読む。戻す時は、新側を同じく `SIGUSR2` で止め、2 秒待って旧側を同じ名前で起動する。
+- 試験の作り方による限界（独立再 review の指摘で追記）: 旧側・後継・戻した側の client は、すべて試験の 1 つの process の中で作った。別 host は `client.peer.hostname` を書き換えた見立てで、別 process は `instanceId`（broker に渡す pid）を変えた見立て。送り手は `/register` を直接 POST した登録（架空の pid、hostname は `other-host`）で、実際の client ではない。mesh の broker 2 台は試験の process の中で `startBroker` を 2 回呼んだ物で、別の OS process でも別の host でもない。単一 broker の試験の broker は helper の `startBrokerPort` で起動した。実際の別 host、別 OS process の client 同士、別 process・別 host の broker による mesh は確かめていない。mesh で 2 回目の配達が無い事は、mesh の同期間隔の 10 回分を待った範囲だけで見た。
+- 確かめていない事: 実 host、上の手順そのもの、後継が旧側と別の broker に登録する場合、`AGENT_MESSENGER_WEB_STATE`（購読）の移し替え、stdio host からの指定（入口は足していない）。
 
 ## 登録が外れても未読を残す（held、0.14.2）
 
@@ -54,4 +120,32 @@
 - 対象は、この broker に直接登録して生きている peer 宛ての pull だけ。push・ping・peer_down・broker 自身の通知・別 broker の複製宛て（転送待ち）は追わない。送り手が broker に居ない（CLI、離脱済み）時は未開封を知らせない。
 - 確かめる周期は間隔の 1/4（最長 15 秒）なので、依頼はその分まで遅れる。追跡は state の file の `receipts` に残り、再起動をまたぐ。`receipts` の無い古い file も読める。
 - 宛先なし（送る時）: `/send-message` の宛先（peer id・名前）に当たる peer が無い時、今まで通りの `ok: false` に加えて、送り手へ「宛先なし」を知らせる。名前が複数に当たる時（ambiguous）と ping は対象外。
-- 宛先なし（送った後）: 宛先が外れて未確認の message を捨てた時、送り手ごとに 1 通知らせる。名前の在る peer の pull・push は held に残る（上の節）ので、知らせるのは名前の無い peer 宛ての分。
+- 宛先なし（送った後）: 宛先が外れて未確認の message を捨てた時、送り手ごとに 1 通知らせる。名前の在る peer の pull・push は held に残る（上の節）ので、外れた時に知らせるのは名前の無い peer 宛ての分。held に残した message を期限切れ・上限超過で捨てた時は、送り手が broker に居れば、送り手と名前ごとに 1 通「宛先なし」を知らせる（捨てた message_id を載せる）。
+
+## broker の再起動と client の切替の違い（#37 の実測、0.14.5）
+
+隔離 E2E（`packages/client/test/recovery-e2e.test.ts`）で、再起動しない stdio host 2 つを相手に確かめた範囲を書く。
+
+- 再起動（同じ URL で、猶予 `AGENT_MESSENGER_GRACE_MS` の内に戻る）: client は同じ URL を再試行してつなぎ直す。別の broker へは移らず、ローカル broker も起動しない。実測では state file を引き継いだ再起動の後、peer の登録 id は停止前と同じだった。
+- 切替（猶予を過ぎても戻らない）: client は再解決して別の broker（発見した常設 broker、無ければローカルの fallback）へ登録し直す。登録 id は切替のたびに新しくなる。名前と protocol の宣言は引き継がれ、`list_peers` の同じ名前は 1 件だった。
+- 切替の後の ACK: `check_messages` の ACK は、その時点でつながっている broker の、現在の登録 id に対して行われる。各段階で、その broker に現在の id 宛ての未 ACK が `check_messages` の前に 1 件、後に 0 件であることを確かめた。
+- 停止中の送信: broker に届かなかった送信はエラーで返り、復帰後に届くことは無かった（再送しない）。送り直しは利用者の判断で行う。
+- fallback につながっている間に送られて未読のまま残った pull 1 件は、常設 broker の復帰後に受信側が `check_messages` で 1 回受け取った。
+- 戻り方: 常設 broker が復帰すると fallback は自己終了し、client は猶予の後に常設 broker へ登録し直す。復帰から戻るまでは、猶予の分だけ掛かる。
+
+実測値（2026-12-27 の 1 回、猶予 6000 ms、`AGENT_MESSENGER_FALLBACK_INTERVAL_MS` 300、`AGENT_MESSENGER_DISCOVERY_TIMEOUT_MS` 300。既定値での値ではない）:
+
+| 段階 | 値 |
+| --- | --- |
+| 短い停止から同じ broker に再びつながるまで | 599 ms |
+| 長い停止から別の常設 broker へ移るまで | 7529 ms |
+| 全 broker 停止からローカル fallback につながるまで | 8126 ms、8037 ms（fallback の起動は各 1 回） |
+| 常設 broker の復帰から戻るまで | 8877 ms |
+
+測定範囲と未実証:
+
+- 実測は Node の stdio host 2 つ、broker の実プロセス、開発機の Mac 1 台、`127.0.0.1` の空き port と一時 directory でのもの。本番の broker と既定の port は使っていない。
+- 「1 回だけ届く」は試験の観測窓の内での確認で、窓の後に来る重複までは見ていない（配信の重複は送信の後 0.7 秒、`peer_down` の重複は最初の 1 件から 1.5 秒）。
+- 送信の成否が分からない場合（`SEND_UNCONFIRMED`）と ACK の回数は `recovery-evidence-e2e.test.ts`、指定先が応答しない・認証で断られる場合は `negative-e2e.test.ts` にある。
+- 未実証: native binary（この作業ツリーの `packages/client-darwin-arm64` には binary が無く、build はしていない）、Windows / Linux、別の物理 host 2 台、既定値（猶予 30 秒、fallback の周期 10 秒）での所要時間。Web MCP は Issue #36 の範囲。SDK と Nuxt は、それぞれの既存の試験（`packages/core/test`、`packages/nuxt/test/host-recovery.test.ts`）の範囲で、この段階を通した E2E は行っていない。
+- 試験が空き port を取ってから使うまでの間に他のプロセスがその port を取る競合はあり得る。再現は無く、手当てしていない。

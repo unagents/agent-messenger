@@ -33,7 +33,7 @@ function setup(routes: Record<string, Handler>, notifier?: Notifier) {
   return { registry, calls, inbox };
 }
 
-const SEND = () => ({ ok: true, to_id: "b-id", to_name: "bob" });
+const SEND = () => ({ ok: true, to_id: "b-id", to_name: "bob", message_id: 1 });
 const WATCH = () => ({ ok: true, target_id: "b-id", target_name: "bob" });
 
 describe("watch_peer / unwatch_peer", () => {

@@ -113,7 +113,7 @@ export function checkEnvelope(envelope: unknown): { ok: true; envelope: Envelope
     return bad("not JSON");
   }
   if (Buffer.byteLength(raw, "utf8") > ENVELOPE_MAX_BYTES) return bad(`over ${ENVELOPE_MAX_BYTES} bytes`);
-  const { v, kind, id, reply_to, protocol, version, tool, error } = envelope;
+  const { v, kind, id, reply_to, protocol, version, tool, tools, error } = envelope;
   if (v !== ENVELOPE_VERSION) return bad(`v must be ${ENVELOPE_VERSION}`);
   if (typeof kind !== "string" || !ENVELOPE_KINDS.includes(kind)) return bad("unknown kind");
   if (typeof id !== "string" || !ENVELOPE_ID_PATTERN.test(id)) return bad("invalid id");
@@ -121,6 +121,13 @@ export function checkEnvelope(envelope: unknown): { ok: true; envelope: Envelope
   if (typeof protocol !== "string" || !PROTOCOL_NAME_PATTERN.test(protocol)) return bad("invalid protocol");
   if (version !== undefined && (typeof version !== "string" || version.length > PROTOCOL_META_MAX_LENGTH)) return bad("invalid version");
   if (tool !== undefined && (typeof tool !== "string" || !ENVELOPE_TOOL_PATTERN.test(tool))) return bad("invalid tool");
+  // tools (#52): ids the subject puts on an event. Stored as is; the notice of the message becomes a protocol notice.
+  if (tools !== undefined) {
+    if (kind !== "event") return bad("tools is only for kind event");
+    if (!Array.isArray(tools) || tools.length === 0) return bad("tools must be a non-empty array");
+    if (tools.some((t) => typeof t !== "string" || !ENVELOPE_TOOL_PATTERN.test(t))) return bad("invalid tools");
+    if (new Set(tools).size !== tools.length) return bad("duplicate tools");
+  }
   if (error !== undefined && error !== true) return bad("error must be true");
   if ((kind === "list_result" || kind === "call_result") && reply_to === undefined) return bad(`${kind} needs reply_to`);
   if ((kind === "call" || kind === "call_result") && tool === undefined) return bad(`${kind} needs tool`);
@@ -132,6 +139,7 @@ export function checkEnvelope(envelope: unknown): { ok: true; envelope: Envelope
     protocol,
     ...(version !== undefined ? { version: version as string } : {}),
     ...(tool !== undefined ? { tool: tool as string } : {}),
+    ...(tools !== undefined ? { tools: [...(tools as string[])] } : {}),
     ...(error === true ? { error: true as const } : {}),
   };
   return { ok: true, envelope: out };

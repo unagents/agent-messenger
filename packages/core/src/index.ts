@@ -7,7 +7,7 @@ export { resolveBroker, discoverBrokers, readConfigBrokers, normalizeBrokerUrl, 
 export type { ResolvedBroker, DiscoveredBroker, BrokerKind, Logger } from "./resolve.js";
 export { readSavedBroker, writeSavedBroker } from "./saved-broker.js";
 export { VERSION } from "./version.js";
-export { createMessengerClient, BROKER_START_FAILED, BROKER_TOO_OLD, BROKER_UNREACHABLE, CLOSED, NOT_CONNECTED, PROTOCOL_LOAD_FAILED } from "./messenger.js";
+export { createMessengerClient, BROKER_START_FAILED, BROKER_TOO_OLD, BROKER_UNREACHABLE, CLOSED, NOT_CONNECTED, PROTOCOL_LOAD_FAILED, SEND_UNCONFIRMED } from "./messenger.js";
 export { AgentMessenger } from "./agent-messenger.js";
 export { loadProtocol } from "./load.js";
 export type { LoadedDefinition, LoadProtocolOptions } from "./load.js";
@@ -17,6 +17,8 @@ export type { BrokerInfo } from "./broker-info.js";
 export type { LinkState, LinkStateEvent, MessengerClient, MessengerClientOptions, SendResult } from "./messenger.js";
 export type { PeerProtocolFilter, ProtocolDetail, ProtocolInfo, ProtocolPeer } from "./protocols.js";
 export type { InboundMessage, MessageHandler, Notifier } from "./inbox.js";
+/** @internal (the web host's events): a message handler that resolves with this leaves the message unread. */
+export { KEEP_UNREAD } from "./inbox.js";
 export type { PeerState } from "./peer.js";
 export { ABORTED, CodedError } from "./peer.js";
 export { BROKER_TOO_OLD_MESSAGE } from "./event-stream.js";
@@ -30,3 +32,5 @@ export { CALL_CANCELLED } from "./tools/toolset.js";
 export type { ToolSet } from "./tools/toolset.js";
 export { CHANNEL_UNCONFIRMED } from "./channel.js";
 export type { ToolRegistry } from "./tools/types.js";
+export { DEFAULT_CALL_TIMEOUT_MS, DEFAULT_LIST_TIMEOUT_MS, PROTOCOL_CALL_FAILED, PROTOCOL_CALL_TIMEOUT, PROTOCOL_TOOL_UNKNOWN } from "./protocol-toolset.js";
+export type { ProtocolToolDefinition, ServedProtocolTool } from "./protocol-toolset.js";
