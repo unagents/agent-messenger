@@ -40,9 +40,14 @@
 ### 範囲の外・残作業
 
 - jai-tui の session（10 個。この担当 session も jai-tui）は plugin の定義を通らないので、今回の変更は効かない。入れ替えるかは `board-design-wgy` へ聞いた（返事待ち）。
+  - 追記 34 の後（2026-12-31T06:25:15Z、`board-design-wgy` から返事を受領）: jai-tui の session を 0.14.7 にするかは利用者に聞く、答えが出るまで行わないままで良い、との事。指示待ちで、行っていない。
+  - 同じ返事（相手の報告で、こちらでは確かめていない）: `--dangerously-load-development-channels=plugin:messenger@agent-messenger` つきで Claude Code 2.1.358 の対話の session を 1 つ新しく起こした。道具の表示は `confirm_channel (v0.14.7)`、確認の往復は ok。起動時の確認（kind=confirm）の channel の通知は 0.14.7 で出た。未読の知らせは、この plugin の形では試していない（tarball を直に起こした前の試験では出た）。試験の session は終了した。
+  - 上の「未実施・未確認」の内、対話の session の起動と起動時の確認の通知は、この報告で相手側が確かめた扱い。plugin の形での未読の知らせ、`list_peers` の件、tarball を消した時の動きは未確認のまま。
 - 0.14.4 の 3 個（sam-http など）、この Mac 以外の host: 行っていない。
 - issue #54: OPEN、未着手、指示待ち。
-- この追記の commit の develop への取り込み: この追記を書いた時点では未実施。
+- （古い状態、追記を書いた時点）この追記の commit の develop への取り込みは未実施だった。
+  - 追記 34 の後（2026-12-31 06:25Z ごろ、実施済み）: 追記 34 は commit 2027cba として `origin` の `release/0.14.7` へ push し、develop へは merge commit ec58cd2（親 e4709b3 と 2027cba、差分は `docs/handoff.md` だけ）で取り込んだ。どちらも force なし。40 秒後の読み取りで Gitea と GitHub は同じ SHA、master と tag v0.14.7 は 7dff707 のまま。戻す時は `git revert -m 1 ec58cd2`。
+  - この「追記 34 の後」の行を足した commit も同じ形で `release/0.14.7` と develop へ載せる。載ったかは再開の手順 3 で確かめる。
 
 ### 戻し方
 
