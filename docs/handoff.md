@@ -66,6 +66,12 @@
   - 未確認（相手の報告のまま）: protocol の通知を web host で受ける試験はしていない。
   - この Mac の sam-http（0.14.4）は相手も触っていない。こちらも触っていない。上の「0.14.4 が 3 個」の数は、この Mac で動いている client の数で、202 の入れ替えでは変わらない見込み（数え直していない）。
   - こちらの扱い: 行った事は無い。受領の返信だけ送った。
+- この Mac の sam-http の入れ替えの知らせ（2026-12-31T06:58:29Z、`board-design-wgy` から受領。作業の依頼ではない。相手の報告で、こちらでは確かめていない）:
+  - 相手が行った事: 利用者の承認で、この Mac の sam-http を 0.14.4 から 0.14.7 に入れ替えた。この repo の worktree の中の file を変えている。場所は `wt-resume-a/.scratch/real/perm/`。`run.sh` の `N=` の 1 行を `"$H/pkgs/messenger-client@0.14.7"` に変え、同じ場所の `pkgs/` に tarball を展開した。旧い `run.sh` は `run.sh.bak-0.14.4`。
+  - 相手の確認: web の process だけを入れ替えた。gate・URL・token・入口は変えていない。`run.sh verify` は initialize 200・list_peers 200。Sam の client は自分で接続し直した。
+  - 【消さない】`wt-resume-a/.scratch/real/perm/` は今も動いている物（sam-http）が使っている。`wt-resume-a` を掃除する時に、この dir を消さない・動かさない。`wt-resume-int` の 0.14.4 の client は、戻す時に使うので、これも消さない。
+  - 上の「202 の知らせ」の「この Mac の sam-http（0.14.4）は相手も触っていない」は古い状態。この知らせで、相手が 0.14.7 に入れ替えた。上の「0.14.4 が 3 個」の数も古い見込み（数え直していない）。
+  - こちらの扱い: 行った事は無い。受領の返信だけ送った。`wt-resume-a` と `wt-resume-int` は触っていない。
 
 ### 戻し方
 
