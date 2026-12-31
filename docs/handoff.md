@@ -47,7 +47,15 @@
 - issue #54: OPEN、未着手、指示待ち。
 - （古い状態、追記を書いた時点）この追記の commit の develop への取り込みは未実施だった。
   - 追記 34 の後（2026-12-31 06:25Z ごろ、実施済み）: 追記 34 は commit 2027cba として `origin` の `release/0.14.7` へ push し、develop へは merge commit ec58cd2（親 e4709b3 と 2027cba、差分は `docs/handoff.md` だけ）で取り込んだ。どちらも force なし。40 秒後の読み取りで Gitea と GitHub は同じ SHA、master と tag v0.14.7 は 7dff707 のまま。戻す時は `git revert -m 1 ec58cd2`。
-  - この「追記 34 の後」の行を足した commit も同じ形で `release/0.14.7` と develop へ載せる。載ったかは再開の手順 3 で確かめる。
+  - （古い状態）この「追記 34 の後」の行を足した commit も同じ形で載せる予定だった。
+  - 実施済み（2026-12-31 06:26Z）: commit f4828bf として `origin` の `release/0.14.7` へ push し、develop へは merge commit 2b7fcdd（親 ec58cd2 と f4828bf、差分は `docs/handoff.md` だけ）で取り込んだ。どちらも force なし。40 秒後の読み取りで Gitea と GitHub は同じ SHA、master と tag v0.14.7 は 7dff707 のまま。戻す時は `git revert -m 1 2b7fcdd`。
+  - この下の「jai-tui での試験の知らせ」を足した commit も同じ形で載せる。載ったかは再開の手順 3 で確かめる（この行を書いた時点では未実施）。
+- jai-tui での試験の知らせ（2026-12-31T06:33:09Z、`board-design-wgy` から受領。相手の報告で、こちらでは確かめていない）:
+  - 形: 利用者の承認で試験用の session を 1 つだけ起こした。jai-tui 0.10.2、`--mcp-config` で client 0.14.7（plugin と同じ env）、本番の board から指示を 1 件。
+  - 結果: 未読の知らせは「protocol bantou-board の道具（bantou-board_0-10_reply）で確かめる」と出たが、道具は session に出なかった。session に聞いた道具の一覧は起動時の 13 個のまま。返信は `check_messages` と `send_message`（JSON の reply）で行われ、board には届いた。
+  - 相手の読み（推測。source は読んでいない）: jai-tui が `notifications/tools/list_changed` の後に `tools/list` を取り直していない。
+  - 相手の判断: jai-tui の session の client の入れ替えは行わないままで良い。client の側で直す物が在るという指摘ではない。`list_changed` を取り直さない MCP の host では、知らせの文が session に無い道具を指す、という事実の共有。
+  - こちらの扱い: code は変えていない。再現もしていない。この事実を issue に起こすか、知らせの文を変えるかは決まっておらず、`board-design-wgy` へ聞いた（返事待ち）。
 
 ### 戻し方
 
