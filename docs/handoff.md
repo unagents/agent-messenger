@@ -1,6 +1,60 @@
 # handoff
 
-## 2026-12-31 15:10 JST 追記 33（最新: issue #52、release 0.14.7 の仕上げ）: master への取り込み、tag v0.14.7、GitHub の Release、develop へ戻す事
+## 2026-12-31 15:25 JST 追記 34（最新: この Mac の Claude Code の session の client を 0.14.7 にする配り方）
+
+対象: branch `release/0.14.7`、worktree `wt-rel-0147`（文書だけ。code の変更は無い）。この追記が最新です。下の追記 33 の「稼働中の client を 0.14.7 にする事: 範囲の外」は古い状態で、この Mac の Claude Code の session の分は依頼を受けて行った。
+
+### 依頼
+
+- `board-design-wgy`（id 4fdn6vcr）から 2026-12-31T06:16:24Z に受領。利用者の原文「おｋ」（聞いた文: 普段使っている Claude Code の session の agent-messenger client を 0.14.7 へ入れ替える作業を、agent-messenger の担当 session に依頼してよいか）。
+- 依頼: この Mac の Claude Code の session が、次に起動した時から client 0.14.7 で動く様にする。
+- 範囲の外（依頼に明記）: client や native の binary の公開、動いている session の終了・再起動（利用者が行う）、この Mac 以外の host、issue #54。
+
+### 実施内容・確認できた事実
+
+- 変えた file は 1 つ: `~/.claude/plugins/cache/agent-messenger/messenger/0.13.1/.mcp.json`。env を `AGENT_MESSENGER_CLIENT_SPEC=file:/Users/koube/.agent-messenger/dist/unagents-messenger-client-0.14.7.tgz` と `AGENT_MESSENGER_CLIENT=node` にした。command と args（`npx -y @unagents/messenger@0.13.1 mcp`）は変えていない。変更後の sha256 は c28e4f5c…。
+- 変える前の写し: `~/.agent-messenger/dist/plugin-messenger-0.13.1.mcp.json.orig`（sha256 ee410c7c…）。
+- tarball: `~/.agent-messenger/dist/unagents-messenger-client-0.14.7.tgz`（sha256 e71ec699e67843d3427bbc66e456f7b32cba588447f319f40d8cdcaa51d1a1c1、release 0.14.7 の物と同じ）。
+- この形にした理由: client 0.14.7 は npm に無く（公開は範囲の外）、repo の plugin の定義に host ごとの tarball の path は書けない。cli 0.13.1 は `file:` の spec をそのまま npm に渡す。`AGENT_MESSENGER_CLIENT=node` は native の client を探させないための指定（code を読んだ結果）。
+- marketplace の clone（`~/.claude/plugins/marketplaces/agent-messenger/plugins/messenger/.mcp.json`）、cache の 0.12.2、`installed_plugins.json`、repo の plugin の定義は変えていない。
+- 変更の時点で動いていた client は 19 個（ps と親 process の env を読んだ結果）: Claude Code の session 6 個（plugin の定義、`CLIENT_SPEC=0.13.1`、native 0.13.1）、jai-tui の session 10 個（env の指定なし、native `@latest`、中身は 0.13.1）、0.14.4 の node client 3 個（sam-http など別の起動）。
+
+### テスト・検証
+
+- 変えた file の command・args・env をそのまま使って stdio で起こした（自作の harness、cwd は `/tmp/rel0147` の下）: `initialize` の serverInfo は `agent-messenger 0.14.7`、stderr に `ready: @unagents/messenger-client@0.14.7` と `Registered as peer iwesw7hx`（broker は 202、本番）、確認の出来事が届き `confirm_channel` は `{"ok":true}`、`get_broker` は 202・210 とも v0.14.7、tools は 14。終了 code 0、`Unregistered from broker`。
+- Claude Code 2.1.358 の `claude mcp list` を repo の root（信頼済みの folder）で実行: `plugin:messenger:agent-messenger: npx -y @unagents/messenger@0.13.1 mcp - ✔ Connected`。その間に起きた client の process は `pkgs/messenger-client@file__…unagents-messenger-client-0.14.7.tgz` の `dist/ma…`（表示は途中で切った）だけ。信頼されていない folder（`/tmp` の下）では `Not checked` で、確かめにならなかった。
+- 試験の後、試験の process の残りは 0。動いている client は 0.13.1 が 6、`@latest` が 10、0.14.4 が 3 で、変更の前と同じ数。
+- 未実施・未確認:
+  - 対話の Claude Code の session を新しく起こして 0.14.7 で動く事の確かめ（session の起動・再起動は利用者が行う）。確かめたのは `claude mcp list` の接続確認まで。
+  - `--dangerously-load-development-channels=plugin:messenger@agent-messenger` つきの session で、通知（channel）が 0.14.7 でも出る事。
+  - harness の `list_peers` に自分が出なかった理由（一覧が自分を含まないためと見ているが、確かめていない）。
+  - tarball を消した・動かした時の動き。
+
+### 利用者が行う操作
+
+- 各 Claude Code の session を終了して起こし直すだけ。install は済んでいる（`~/.agent-messenger/pkgs/messenger-client@file__…` に 0.14.7）。
+- 起こし直すまで、動いている session は 0.13.1 のまま動く。
+- plugin を更新・入れ直すと、cache の file が元に戻る、または別の版の folder が使われて、この変更は効かなくなる見込み（未確認）。
+- `~/.agent-messenger/dist/` の tarball は消さない・動かさない。
+
+### 範囲の外・残作業
+
+- jai-tui の session（10 個。この担当 session も jai-tui）は plugin の定義を通らないので、今回の変更は効かない。入れ替えるかは `board-design-wgy` へ聞いた（返事待ち）。
+- 0.14.4 の 3 個（sam-http など）、この Mac 以外の host: 行っていない。
+- issue #54: OPEN、未着手、指示待ち。
+- この追記の commit の develop への取り込み: この追記を書いた時点では未実施。
+
+### 戻し方
+
+- `cp -p ~/.agent-messenger/dist/plugin-messenger-0.13.1.mcp.json.orig ~/.claude/plugins/cache/agent-messenger/messenger/0.13.1/.mcp.json`。次に起こした session から native 0.13.1 に戻る。動いている session は起こし直すまで変わらない。
+
+### 再開の手順
+
+1. `shasum -a 256 ~/.claude/plugins/cache/agent-messenger/messenger/0.13.1/.mcp.json` が c28e4f5c… か（変更後のままか）を見る。
+2. `check_messages` で `board-design-wgy` の返事（jai-tui の session の扱い、issue #54）を読む。
+3. `cd wt-rel-0147 && git status --short && git log --oneline -3 && git ls-remote origin refs/heads/develop refs/heads/release/0.14.7` で、この追記の commit が `release/0.14.7` と develop に入っているかを見る。
+
+## 2026-12-31 15:10 JST 追記 33（当時の記録。最新は上の追記 34。issue #52、release 0.14.7 の仕上げ）: master への取り込み、tag v0.14.7、GitHub の Release、develop へ戻す事
 
 対象: branch `release/0.14.7`、worktree `wt-rel-0147`。この追記が最新です。下の追記 32 の「未実施・残作業」の内、tag・master・GitHub の Release と develop へ戻す事は済んだ（追記 32 の「行っていない」「未実施」「返事待ち」は古い状態）。詳細の正本は [`release-0.14.7.md`](release-0.14.7.md) の「master・tag・GitHub の Release・develop」の節。
 
