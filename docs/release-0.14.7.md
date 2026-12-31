@@ -1,20 +1,20 @@
 # リリース 0.14.7（protocol の道具、issue #52）
 
-protocol の主体が message に載せた道具を、受け手の session に自動で出す仕組み（issue #52、PR #53）を入れた版。protocol・core・broker・nuxt を npm へ publish し、client は tarball を private に配布し、常設の broker 2 台（202 mini10、210 air-7）を 0.14.7 に入れ替えた（2026-12-30 UTC、2026-12-31 JST）。tag v0.14.7、master への取り込み、GitHub の Release は行っていない。
+protocol の主体が message に載せた道具を、受け手の session に自動で出す仕組み（issue #52、PR #53）を入れた版。protocol・core・broker・nuxt を npm へ publish し、client は tarball を private に配布し、常設の broker 2 台（202 mini10、210 air-7）を 0.14.7 に入れ替えた（2026-12-30 UTC、2026-12-31 JST）。その後、利用者の答えを受けて、master への取り込み・tag v0.14.7・GitHub の Release・develop へ戻す事を行った（2026-12-31 06:09〜06:10Z。下の「master・tag・GitHub の Release・develop」の節）。
 
 ## 承認
 
 - 依頼元の session `board-design-wgy`（agent-messenger の peer、id 4fdn6vcr）が中継した利用者の答え。
   - npm への publish と client の tarball の private 配布: 利用者の原文「おｋ」。範囲は「0.14.7 として protocol・broker・core・nuxt を npm へ publish、client は tarball の private 配布」。
   - 常設の broker の入れ替え: 利用者の原文「反映おｋ」。
-- tag・master への取り込み・GitHub の Release は承認の範囲に入っていないので行っていない。
+- tag・master への取り込み・GitHub の Release と、`release/0.14.7` を develop へ戻す事: 上の 2 つの承認の範囲には入っていなかったので、`board-design-wgy` へ聞いた。`board-design-wgy` が中継した利用者の答えは原文「ok」（両方を行う）。
 
 ## 出す物と版
 
 - npm へ出した物: `@unagents/messenger-protocol`・`@unagents/messenger-core`・`@unagents/messenger-broker`・`@unagents/messenger-nuxt` の 0.14.7。
 - private に配布した物: `@unagents/messenger-client` 0.14.7 の tarball。npm には出していない。
 - source: branch release/0.14.7 の commit 16d07cf（`release 0.14.7: protocol tools on notices (#52), bump protocol/broker/core/client/nuxt`、tree dd918a4）。出した tarball 5 つは、この commit から作り直した物と sha256 が一致した。この commit より後に同じ branch へ入る commit は文書だけの変更。
-- 土台: develop 7518e47（PR #53 の merge commit）。release/0.14.7 は develop より 4 commit 先で、develop へは戻していない。
+- 土台: develop 7518e47（PR #53 の merge commit）。publish の時点では release/0.14.7 は develop より先で、develop へは戻していなかった（その後 develop へ戻した。下の「master・tag・GitHub の Release・develop」の節）。
 - 版上げの範囲は release 0.14.6 と同じ 12 ファイル: 6 package（protocol・broker・core・client・nuxt・cli）の package.json、core と client の `version.ts`、package-lock.json、scripts/nuxt-release-check.mjs、docs/core-release.md、docs/nuxt-release.md。
 - cli（`@unagents/messenger` 0.13.1）は依存の版を上げただけで、出していない。
 
@@ -79,5 +79,19 @@ protocol の主体が message に載せた道具を、受け手の session に�
 
 - 常設の broker: 各 host で `agent-messenger-broker.service.bak-0.14.5` を unit へ写し戻し、`systemctl --user daemon-reload` と `restart`。0.14.5 に戻すと、道具つきの message の通知に `protocol` が付かなくなり、`sendProtocolEvent` は `BROKER_TOO_OLD` で断る。
 - npm: `npm dist-tag add <名>@0.14.5 latest`（4 つとも）。unpublish は原則使わず `npm deprecate` で知らせる。
-- 版上げ: release/0.14.7 は専用の branch で、develop と tag には入っていない。取り消すなら branch の上で 16d07cf を `git revert` する（force push なし）。
+- 版上げ: 16d07cf は master（7dff707）・develop（70bee53）・tag v0.14.7 に入っている。取り消すなら各 branch の上で `git revert` する（force push なし）。
+- master への取り込み: master 上で `git revert -m 1 7dff707`（force push なし）。
+- develop へ戻した merge: develop 上で `git revert -m 1 70bee53`（force push なし）。
+- tag v0.14.7: remote（Gitea。GitHub は Gitea の後に同じになる）と local から消す。GitHub の Release は `gh release delete v0.14.7`（tag は残る）。
+
+## master・tag・GitHub の Release・develop（2026-12-31 06:09〜06:10Z）
+
+- 形は 0.14.5 と同じ: master に `Merge branch 'release/0.14.7'` の merge commit を作り、その commit に注釈つきの tag を打った。merge commit は `git commit-tree` で作った（`main`・`develop` の worktree は触っていない）。
+- 前提: release/0.14.7 の head 5ae29e7 は master 27c509c と develop 7518e47 の両方を含んでいた。版上げ 16d07cf の後の差分は docs の 3 ファイルだけ。
+- master: 7dff7073b2446c6c21d5b6e7149e85df44bc332e（親は 27c509c と 5ae29e7、tree 23628e8 は 5ae29e7 と同じ）。
+- tag: `v0.14.7`（注釈つき、文は `agent-messenger 0.14.7`、tag の object 6d38ef2c7783f6e081ebd217fe10c1bb1b797c66）が 7dff707 を指す。
+- develop: 70bee5323ce900eee67d67f2d2c07bf255c5ecdc（`Merge branch 'master' into develop (release 0.14.7)`、親は 7518e47 と 7dff707、tree は同じ 23628e8）。
+- push: 3 つとも `origin`（Gitea）へ force なしで送った。40 秒後の読み取りで GitHub の master・develop・tag も同じ SHA。branch の数は Gitea・GitHub とも 101。
+- GitHub の Release: https://github.com/unagents/agent-messenger/releases/tag/v0.14.7 （題 `agent-messenger 0.14.7`、publishedAt 2026-12-31T06:10:16Z、draft でも prerelease でもない、添付 0）。この repo で初めての Release。client の tarball は載せていない。本文から張った docs の 2 つの URL は HTTP 200。
+- この節を足した文書の commit は tag v0.14.7 より後で、master には入っていない（release/0.14.7 と develop に在る）。
 - PR #53 の merge: develop 上で `git revert -m 1 7518e47`（force push なし）。
