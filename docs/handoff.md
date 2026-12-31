@@ -60,6 +60,12 @@
   - こちらの扱い: code は変えていない。再現もしていない。この事実を issue に起こすか、知らせの文を変えるかは `board-design-wgy` へ聞いた。
   - issue の件の返事（2026-12-31T06:34:34Z、`board-design-wgy` から受領）: 今は issue を起こさなくて良い。jai-tui の側の件として利用者に聞いている所で、agent-messenger の担当が行う事は無い。原因は相手の推測のままで、jai-tui の source では確かめていない。利用者の答えで agent-messenger の側の変更が要る事になったら、同じ経路（agent-messenger、`board-design-wgy`）で伝えるとの事。
   - 今の状態: この件は指示待ち。issue は起こしていない。code も知らせの文も変えていない。次に行う事は、`board-design-wgy` から指示が届いた時にその中身に従う事だけ。
+- 202 の web host の入れ替えの知らせ（2026-12-31T06:56:59Z、`board-design-wgy` から受領。作業の依頼ではない。相手の報告で、こちらでは確かめていない）:
+  - 相手が行った事: 利用者の依頼で、202 の `agent-messenger-web.service`（peer sam-http-202）を 0.14.4 から 0.14.7 に入れ替えた。202 の `~/messenger-releases/0.14.7/` の tarball（`sha256sum -c` は OK）を `~/.local/share/agent-messenger-web/app` に展開。旧版は同じ場所の `app.bak-0.14.4`。unit・web.env・token は変えていない。
+  - 相手の確認: log は v0.14.7・connected、MCP の initialize の serverInfo は 0.14.7、gate と broker は動作中。restart から応答まで約 0.6 秒。
+  - 未確認（相手の報告のまま）: protocol の通知を web host で受ける試験はしていない。
+  - この Mac の sam-http（0.14.4）は相手も触っていない。こちらも触っていない。上の「0.14.4 が 3 個」の数は、この Mac で動いている client の数で、202 の入れ替えでは変わらない見込み（数え直していない）。
+  - こちらの扱い: 行った事は無い。受領の返信だけ送った。
 
 ### 戻し方
 
