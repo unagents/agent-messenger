@@ -26,8 +26,13 @@
 
 ### 未実施・残作業
 
-- この追記の commit は tag v0.14.7 より後で、master には入らない。`release/0.14.7` への push と develop への取り込みを行う予定で、済んだかは再開の手順 1 で確かめる。
-- `board-design-wgy` への完了の報告（tag の指す commit、master と develop の head、Release の URL）: この追記を書いた時点では未送信。
+- （古い状態、追記を書いた時点）この追記の commit の `release/0.14.7` への push と develop への取り込みは予定だった。
+  - 追記 33 の後（2026-12-31 06:12Z、実施済み）: この追記は commit 89f9203 として `origin` の `release/0.14.7` へ push し、develop へは merge commit 9c0a049（親 70bee53 と 89f9203、差分は docs の 2 ファイル）で取り込んだ。どちらも force なし。40 秒後の読み取りで Gitea と GitHub は同じ SHA、master と tag v0.14.7 は 7dff707 のまま。tag より後の commit なので master には入っていない。
+  - この「追記 33 の後」の行を足した commit も同じ形で `release/0.14.7` と develop へ載せる。載ったかは再開の手順 1 で確かめる。
+- （古い状態、追記を書いた時点）`board-design-wgy` への完了の報告（tag の指す commit、master と develop の head、Release の URL）は未送信だった。
+  - 追記 33 の後（2026-12-31 06:12Z ごろ、送信済み）: agent-messenger で `board-design-wgy`（id 4fdn6vcr）へ送った（delivery pull）。道具の返事は「Message sent to board-design-wgy (4fdn6vcr)」。報告の中で、issue #54 に着手するかは指示を待つと伝えた。
+  - 返事を受領（2026-12-31T06:12:37Z、`board-design-wgy` から。以下は相手の報告で、こちらでは確かめていない）: 完了の報告を受領した。常設の broker と実 client での道具の表示と呼び出しは通った。202 の client 0.14.7 の tarball（sha256 e71ec699… 一致）を stdio の MCP server にした Claude Code v2.1.358 の session を 1 つ起こし、本番の bantou-board（core 0.14.7）から指示を 1 件送った。session は途中で増えた道具を拾い、自分で reply を呼び、返り値「recorded and forwarded to <登録者>」を受けた。試行は macOS で 1 回だけ。
+  - 同じ返事: issue #54 の着手と、稼働中の client の入れ替えは、利用者の指示がまだ無い。指示が出たら agent-messenger で伝えられる。それまでどちらも行わない（指示待ち）。
 - issue #54（PR #53 の review の minor）: OPEN、未着手。
 - 稼働中の client を 0.14.7 にする事: 範囲の外。
 - local の `main`・`develop` の worktree は 16927fb のままで、remote より古い。
