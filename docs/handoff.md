@@ -1,6 +1,48 @@
 # handoff
 
-## 2026-12-31 08:00 JST 追記 32（最新: issue #52、release 0.14.7）: npm publish、client の tarball の配置、常設 broker 2 台の入れ替え
+## 2026-12-31 15:10 JST 追記 33（最新: issue #52、release 0.14.7 の仕上げ）: master への取り込み、tag v0.14.7、GitHub の Release、develop へ戻す事
+
+対象: branch `release/0.14.7`、worktree `wt-rel-0147`。この追記が最新です。下の追記 32 の「未実施・残作業」の内、tag・master・GitHub の Release と develop へ戻す事は済んだ（追記 32 の「行っていない」「未実施」「返事待ち」は古い状態）。詳細の正本は [`release-0.14.7.md`](release-0.14.7.md) の「master・tag・GitHub の Release・develop」の節。
+
+### 実施内容・確認できた事実
+
+- `board-design-wgy`（id 4fdn6vcr）から答えを受領した: 利用者の原文「ok」。1 = tag v0.14.7・master への取り込み・GitHub の Release、2 = `release/0.14.7` を develop へ戻す。受領は agent-messenger で返した。
+- master: merge commit 7dff707（`Merge branch 'release/0.14.7'`、親 27c509c と 5ae29e7、tree は 5ae29e7 と同じ）を `origin`（Gitea）へ force なしで push した。
+- tag: 注釈つきの `v0.14.7`（object 6d38ef2）が 7dff707 を指す。`origin` へ push した。
+- develop: merge commit 70bee53（`Merge branch 'master' into develop (release 0.14.7)`、親 7518e47 と 7dff707、tree は同じ）を `origin` へ force なしで push した。
+- 40 秒後の読み取りで、GitHub の master・develop・tag も Gitea と同じ SHA だった。branch の数は Gitea・GitHub とも 101。
+- GitHub の Release を作った: https://github.com/unagents/agent-messenger/releases/tag/v0.14.7 （publishedAt 2026-12-31T06:10:16Z、draft でない、添付 0、`releases/latest` は v0.14.7）。作った後も master・develop・tag の SHA は同じ。
+- merge commit は `git commit-tree` で作った。`main`・`develop` の worktree（どちらも 16927fb）は触っていない。
+
+### 変更ファイル
+
+- この追記の commit: `docs/release-0.14.7.md`（先頭の文、承認、土台、戻し方を直し、「master・tag・GitHub の Release・develop」の節を足した）、`docs/handoff.md`。code の変更は無い。
+
+### テスト・検証
+
+- この追記では test を走らせていない。master・develop の merge commit の tree は、検証済みの `release/0.14.7`（5ae29e7。版上げ 16d07cf の後は docs の 3 ファイルだけの差分）と同じ 23628e8。
+- push の後は `git ls-remote` で Gitea と GitHub の SHA を読み、Release は `gh release view` で読み戻した。
+- 未実施（追記 32 のまま）: 常設の broker と実 client での protocol の道具の表示と呼び出し、0.14.7 の client の tarball の host での受け入れ、mesh 越しの protocol の通知、linux・Windows での試験、入れ替え後の client ごとの再接続の確かめ。
+
+### 未実施・残作業
+
+- この追記の commit は tag v0.14.7 より後で、master には入らない。`release/0.14.7` への push と develop への取り込みを行う予定で、済んだかは再開の手順 1 で確かめる。
+- `board-design-wgy` への完了の報告（tag の指す commit、master と develop の head、Release の URL）: この追記を書いた時点では未送信。
+- issue #54（PR #53 の review の minor）: OPEN、未着手。
+- 稼働中の client を 0.14.7 にする事: 範囲の外。
+- local の `main`・`develop` の worktree は 16927fb のままで、remote より古い。
+
+### 戻し方
+
+- [`release-0.14.7.md`](release-0.14.7.md) の「戻し方」の節（master は `git revert -m 1 7dff707`、develop は `git revert -m 1 70bee53`、tag と Release の消し方）。
+
+### 再開の手順
+
+1. `cd wt-rel-0147 && git status --short && git log --oneline -3 && git ls-remote origin refs/heads/master refs/heads/develop refs/heads/release/0.14.7 'refs/tags/v0.14.7^{}'` で、この追記の commit が `release/0.14.7` と develop に入っているかを見る。
+2. `check_messages` で `board-design-wgy` の返事を読む。完了の報告が未送信なら送る。
+3. 続きの作業は issue #54。develop の最新から専用の branch・worktree を作る。
+
+## 2026-12-31 08:00 JST 追記 32（当時の記録。最新は上の追記 33: issue #52、release 0.14.7）: npm publish、client の tarball の配置、常設 broker 2 台の入れ替え
 
 対象: branch `release/0.14.7`、worktree `wt-rel-0147`（develop 7518e47 から。`feat/protocol-tools-52` の文書の commit を取り込み済み）。この追記が最新です。下の追記 31 の「未実施・残作業」の release は済んだ。詳細の正本は [`release-0.14.7.md`](release-0.14.7.md)。
 
